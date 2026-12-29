@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { withPrivateLibrary } from "../src/config.js";
 import { runInvocation } from "../src/process-runner.js";
 import { TRUSTED } from "../src/schema.js";
-import { loginLaunch } from "../src/semantic-auth.js";
+import { executable, loginLaunch } from "../src/semantic-auth.js";
 import type { SemanticRequest } from "../src/semantic-contract.js";
 import { createSemanticInvoker } from "../src/semantic-invoker.js";
 import { trustedLaunch } from "../src/semantic-trusted.js";
@@ -74,9 +74,19 @@ it("rejects mismatched models, extra context and revoked access before launch", 
   expect(run).not.toHaveBeenCalled();
 });
 
-function codexOutput(value: unknown, extra: unknown[] = []) {
+const warning = {
+  type: "item.completed",
+  item: {
+    type: "error",
+    severity: "warning",
+    message: "Code Mode is unavailable because failed to spawn code-mode host codex-code-mode-host: " +
+      "host executable was not found. Code mode will fail closed; enable `features.code_mode_host` and install `codex-code-mode-host`.",
+  },
+};
+function codexOutput(value: unknown, extra: unknown[] = [], beforeTurn: unknown[] = []) {
   return [
     { type: "thread.started", thread_id: "thread-1" },
+    ...beforeTurn,
     { type: "turn.started" },
     ...extra,
     {
@@ -121,6 +131,7 @@ const codexFeatures = ["apps", "memories", "multi_agent", "shell_tool", "unified
 it.each([options, claude])(
   "isolates each $runtime launch and returns only transport identity and usage",
   async (config) => {
+    vi.stubEnv("SSL_CERT_FILE", "/untrusted.pem");
     vi.stubEnv("NODE_OPTIONS", "SESSION_SECRET");
     vi.stubEnv("CODEX_HOME", "/private-old");
     vi.stubEnv("CLAUDE_CONFIG_DIR", "/private-old");
@@ -135,6 +146,7 @@ it.each([options, claude])(
         expect(fs.readdirSync(inv.cwd)).toEqual([]);
         expect(inv.env?.HOME).toBe(opts.logDir);
         expect(inv.env?.[codex ? "CODEX_HOME" : "CLAUDE_CONFIG_DIR"]).toMatch(opts.logDir);
+        expect(inv.env?.SSL_CERT_FILE).toBeUndefined();
         expect(inv.env?.NODE_OPTIONS).toBeUndefined();
         expect(inv.args).not.toContain("--resume");
         expect(inv.args.join(" ")).not.toContain("SESSION_SECRET");
@@ -226,6 +238,28 @@ it.each([options, claude])(
     expect(run.mock.calls[0]![0].cwd).not.toBe(run.mock.calls[1]![0].cwd);
   },
 );
+
+it("rejects other warnings, retries, tools and ambiguous answers even with a Code Mode warning", async () => {
+  const changed = (fields: object) => ({ ...warning, item: { ...warning.item, ...fields } });
+  const invoke = createSemanticInvoker(options);
+  for (const stdout of [
+    codexOutput(answer, [], [warning, warning]),
+    codexOutput(answer, [], [changed({ severity: "error" })]),
+    codexOutput(answer, [], [changed({ severity: undefined })]),
+    codexOutput(answer, [], [{ ...warning, type: "item.started" }]),
+    codexOutput(answer, [], [changed({ type: "command_execution" })]),
+    codexOutput(answer, [], [changed({ message: "unrelated warning" })]),
+    codexOutput(answer, [], [changed({ message: warning.item.message.replace("Code mode will fail closed", "Falling back to direct tools") })]),
+    codexOutput(answer, [], [changed({ message: warning.item.message.replace("not found", "denied") })]),
+    codexOutput(answer, [warning]),
+    codexOutput(answer, [{ type: "turn.started" }], [warning]),
+    codexOutput(answer, [{ type: "item.completed", item: { type: "command_execution" } }], [warning]),
+    codexOutput(answer, [{ type: "item.completed", item: { type: "agent_message", text: JSON.stringify(answer) } }], [warning]),
+  ]) {
+    respond(stdout);
+    expect(await trusted(() => invoke(request))).toMatchObject({ answer: null, usage: { inputTokens: 50 } });
+  }
+});
 
 it("retains receipts but not invalid, tool-contaminated, or unsuccessful answers", async () => {
   const invoke = createSemanticInvoker(options);
@@ -480,12 +514,15 @@ it.each([
       '(subpath (param "SCRATCH")) (literal (param "BIN"))',
       '(subpath "/System") (subpath "/usr") (subpath "/bin") (subpath "/dev")',
       '(subpath "/private/etc") (subpath "/opt/homebrew")',
+      ...(cmd === "codex" ? ['(literal "/private/var/run/resolv.conf")'] : []),
       ...(login ? ['(literal (param "LOGIN"))'] : []),
       ...(cmd === "claude" ? ['(literal (param "ICU"))'] : []),
       ")))",
-      login
-        ? '(deny file-read* (require-all (subpath (param "CONFIG")) (require-not (literal (param "LOGIN")))))'
-        : '(deny file-read* (subpath (param "CONFIG")))',
+      cmd === "codex"
+        ? '(deny file-read* (require-all (subpath (param "CONFIG")) (require-not (require-any (literal (param "LOGIN")) (literal (param "BIN"))))))'
+        : login
+          ? '(deny file-read* (require-all (subpath (param "CONFIG")) (require-not (literal (param "LOGIN")))))'
+          : '(deny file-read* (subpath (param "CONFIG")))',
     ].join(" "));
   } finally {
     Object.defineProperty(process, "platform", original);
@@ -615,6 +652,8 @@ it.each([
   try {
     Object.defineProperty(process, "platform", { ...original, value: platform });
     vi.stubEnv("HOME", home);
+    vi.stubEnv("SSL_CERT_FILE", "/untrusted.pem");
+    vi.stubEnv("SSL_CERT_DIR", "/untrusted");
     for (const key of ["CODEX_HOME", "CLAUDE_CONFIG_DIR", "CODEX_API_KEY", "ANTHROPIC_API_KEY"]) {
       vi.stubEnv(key, undefined);
     }
@@ -626,6 +665,8 @@ it.each([
     run.mockImplementation(async (inv, opts) => {
       expect(inv.env?.HOME).toBe(opts.logDir);
       expect(inv.env?.HOME).not.toBe(home);
+      expect(inv.env?.SSL_CERT_FILE).toBe(codex && platform === "darwin" ? "/etc/ssl/cert.pem" : undefined);
+      expect(inv.env?.SSL_CERT_DIR).toBeUndefined();
       // A private file alone cannot protect the original from CLI refresh writes.
       if (platform === "linux") expect(inv.cmd).not.toBe(codex ? "codex" : "claude");
       const isolated = inv.env![codex ? "CODEX_HOME" : "CLAUDE_CONFIG_DIR"]!;
@@ -685,6 +726,7 @@ const fs = require("node:fs"), path = require("node:path");
 const { env, argv } = process;
 const refuse = (text) => { fs.writeSync(2, text); process.exit(1); };
 if (${codex}) {
+  if (env.SSL_CERT_FILE !== "/etc/ssl/cert.pem") refuse("missing system CA");
   const known = ${JSON.stringify(codexFeatures)};
   for (const [i, arg] of argv.entries()) {
     const key = argv[i - 1] === "-c" && /^features\\.([^.=]+)=/.exec(arg)?.[1];
@@ -719,8 +761,10 @@ it.each([
     fs.mkdirSync(dir, { mode: 0o700 });
     if (codex) fs.writeFileSync(path.join(dir, "auth.json"), "fake-login", { mode: 0o600 });
     mockRuntime(home, codex, true);
-    const output = purpose === "evaluate" ? answer : choice;
-    fs.writeFileSync(path.join(home, name), startup(codex, codex ? codexOutput(output) : claudeOutput(output)));
+    const output = purpose === "evaluate" ? answer : {
+      ...choice, outcome: "selected", selected: ["c0"], deferred: [], basis: "matches",
+    };
+    fs.writeFileSync(path.join(home, name), startup(codex, codex ? codexOutput(output, [], [warning]) : claudeOutput(output)));
     vi.stubEnv("PATH", [home, path.dirname(process.execPath), "/usr/bin", "/bin"].join(path.delimiter));
     let change = (inv: Parameters<typeof spawnRun>[0]) => inv;
     const errors: string[] = [];
@@ -1038,5 +1082,82 @@ try remove /bin/rm "$HOME/.lyceum/team.yaml"
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
     fs.rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+it("skips unusable PATH entries and distinguishes executable, login, directory and guard errors", () => {
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "path-")));
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const dirs = ["invalid", "folder", "valid"].map(name => path.join(home, name));
+    for (const dir of dirs) fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dirs[0]!, "claude"), "", { mode: 0o600 });
+    fs.mkdirSync(path.join(dirs[1]!, "claude"));
+    const bin = path.join(dirs[2]!, "claude");
+    fs.writeFileSync(bin, "fixture", { mode: 0o700 });
+    const env = { HOME: home, CLAUDE_CONFIG_DIR: home, PATH: dirs.join(path.delimiter) };
+    expect(executable("claude", env)).toBe(bin);
+    const launch = () => loginLaunch(false, home, home, "claude", [], env);
+    expect(launch).toThrow("login file");
+    fs.writeFileSync(path.join(home, ".credentials.json"), "private", { mode: 0o600 });
+    fs.unlinkSync(bin);
+    expect(launch).toThrow("invalid executable");
+    fs.chmodSync(home, 0o777);
+    expect(launch).toThrow("directory permissions");
+    fs.chmodSync(home, 0o700);
+    mockRuntime(home, false, false);
+    env.PATH = home;
+    expect(launch).toThrow("sandbox guard unavailable");
+    expect(JSON.stringify(warn.mock.calls)).not.toContain(home);
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+it.each([
+  ["models refresh connection failed", "models refresh failed"],
+  ["workspace routing discovery failed", "workspace routing discovery failed"],
+  ["sandbox_apply: Operation not permitted", "sandbox refused"],
+])("only retains an allowlisted diagnostic for %s", async (stderr, reason) => {
+  run.mockImplementationOnce(async inv => ({
+    ...inv.parse({ stdout: "", stderr: stderr + " token=SECRET /Users/private", code: 1 }),
+    exitCode: 1, timedOut: false,
+  }));
+  await expect(trusted(() => createSemanticInvoker(options)(request))).rejects.toMatchObject({
+    message: "Missing semantic receipt", reason,
+  });
+});
+
+it.skipIf(process.platform !== "darwin")("guards a standalone Codex binary inside CONFIG without exposing siblings", () => {
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "codex-policy-")));
+  const config = path.join(home, ".codex");
+  const bin = path.join(config, "packages", "standalone", "bin");
+  const scratch = path.join(home, "scratch");
+  try {
+    fs.mkdirSync(bin, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(scratch);
+    fs.writeFileSync(path.join(config, "auth.json"), "fixture", { mode: 0o600 });
+    fs.writeFileSync(path.join(config, "settings"), "private");
+    fs.writeFileSync(path.join(bin, "other"), "private");
+    fs.writeFileSync(path.join(bin, "codex"), '#!/bin/sh\nexec /bin/sh "$@"\n', { mode: 0o700 });
+    const script = [
+      'test "$(cat auth.json)" = fixture || exit 1',
+      'cat /etc/resolv.conf > resolver || exit 2',
+      'if cat "$1/settings" > denied; then exit 3; fi',
+      'if cat "$2/other" > denied; then exit 4; fi',
+      'if echo overwrite > auth.json; then exit 5; fi',
+      'if echo outside > "$1/new"; then exit 6; fi',
+      'exit 0',
+    ].join("\n");
+    const { cmd, args } = loginLaunch(true, scratch, scratch, "codex", ["-c", script, "probe", config, bin],
+      { HOME: home, PATH: bin });
+    const child = spawnSync(cmd, args, {
+      cwd: scratch, env: { HOME: scratch, PATH: "/usr/bin:/bin" }, timeout: 5000, encoding: "utf8",
+    });
+    expect(child.status, child.stderr).toBe(0);
+    expect(fs.readFileSync(path.join(config, "auth.json"), "utf8")).toBe("fixture");
+    expect(fs.existsSync(path.join(config, "new"))).toBe(false);
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
   }
 });

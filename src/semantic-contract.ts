@@ -1,3 +1,4 @@
+import { SemanticFailure } from "./semantic-diagnostic.js";
 import { requirement, type lifecycle } from "./semantic-history.js";
 import type { expectation } from "./skill-assessment.js";
 import { z } from "zod";
@@ -264,6 +265,7 @@ export type SemanticResult = {
   lifecycle?: z.infer<typeof lifecycle>;
   selection: SemanticSelection | null;
   receipts: readonly (SemanticReceipt & { purpose: SemanticRequest["purpose"] })[];
+  reason?: string;
   gap: "snapshot" | "evaluate" | "select" | null;
 };
 
@@ -330,7 +332,8 @@ export async function decideSemantics(
     )
       throw Error("invalid choice");
     return freeze({ binding, evaluation, needs, lifecycle, selection: choice, receipts, gap: null });
-  } catch {
-    return freeze({ binding, evaluation, needs, lifecycle, selection: null, receipts, gap });
+  } catch (error) {
+    const reason = error instanceof SemanticFailure ? error.reason : "invalid or missing response";
+    return freeze({ binding, evaluation, needs, lifecycle, selection: null, receipts, gap, reason });
   }
 }

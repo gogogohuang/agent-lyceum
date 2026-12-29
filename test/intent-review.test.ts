@@ -1,3 +1,4 @@
+import { script } from "./semantic-fixture.js";
 vi.mock("../src/semantic-invoker.js",()=>import("./semantic-fixture.js"));
 import { write } from "./helpers.js";
 import fs from "node:fs";
@@ -114,6 +115,7 @@ it("records a read-only review plan before selection", async () => {
     instanceId: "fe-member",
     taskId: "rev-1",
   });
+  expect(rows[0]?.sources).toContainEqual(expect.objectContaining({ id: "skill:change-review", sent: "full" }));
   expect(rows[0]?.skill_expectation?.role).toBe("reviewer");
   expect(rows[0]?.skill_plan?.map((s) => s.id)).toEqual([
     "skill:change-review",
@@ -165,4 +167,31 @@ it("leaves the expectation unknown without an authorized reviewer method", async
   const row = readContextCalls(fx.runDir).rows[0]!;
   expect(row.skill_plan).toBeUndefined();
   expect(row.skill_tasks?.at(-1)?.plan.groups).toMatchObject([{ mode: "unknown" }]);
+});
+
+it("blocks a pass when a required review skill never reaches the prompt", async () => {
+  const { submit } = setup();
+  write(path.join(fx.env.project().paths.skillsDir, "change-review", "SKILL.md"),
+    "---\ndescription: Review code changes\nlyceum: {reviewers: [fe-member]}\n---\ncheck the diff");
+  const result = await submit(i => answer({ ...i, observePrompt: (system) => i.observePrompt?.(system, "") }));
+  expect(result).toMatchObject({ ok: false, skillIssue: "未載入 Skill（必要 Skill 未載入）" });
+  expect(fs.existsSync(fx.ledger)).toBe(false);
+});
+
+it("refuses a review without a selection receipt before invoking the reviewer", async () => {
+  const { submit } = setup();
+  script.fault = "selection failure";
+  const call = vi.fn(answer);
+  const result = await submit(call);
+  expect(result).toMatchObject({ ok: false, skillIssue: expect.stringContaining("未載入 Skill（選取失敗，select") });
+  expect(call).not.toHaveBeenCalled();
+  expect(fs.existsSync(fx.ledger)).toBe(false);
+});
+
+it("distinguishes a final insufficient selection from no_match", async () => {
+  script.fault = "insufficient";
+  const { submit } = setup();
+  const call = vi.fn(answer);
+  expect(await submit(call)).toMatchObject({ ok: false, skillIssue: "未載入 Skill（必要 Skill 不足）" });
+  expect(call).not.toHaveBeenCalled();
 });

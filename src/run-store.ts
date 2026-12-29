@@ -170,6 +170,7 @@ export interface RunState {
   /** Solo pipeline: a person has to look at this delivery before it is merged. */
   needs_human_review?: boolean;
   /** Why `review` is `skipped` (spec 36 D-11). Absent otherwise and on older runs. */
+  skill_issue?: string;
   review_reason?: string;
   review_rounds?: number;
   workflow?: WorkflowState;
@@ -358,6 +359,7 @@ const WireState = z
     commit_block: z.string().optional(),
     review: z.enum(["pass", "exhausted", "fail", "skipped"]).optional(),
     needs_human_review: z.boolean().optional(),
+    skill_issue: z.string().optional(),
     review_reason: z.string().optional(),
     review_rounds: z.number().int().nonnegative().optional(),
     workflow: WorkflowState.optional(),

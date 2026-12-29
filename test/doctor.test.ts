@@ -142,6 +142,18 @@ describe("probeRuntime", () => {
 });
 
 describe("diagnoseProject", () => {
+  it("reports separate worker and pipeline reviewer Skill launch checks without a model request", async () => {
+    env = makeEnv();
+    const { bin } = fakeBin(env.root);
+    const project = env.project();
+    project.pipeline.reviewer = "fe-member";
+    const report = await diagnoseProject(project, { env: { ...envWith(bin, "full"), CODEX_API_KEY: "SECRET", ANTHROPIC_API_KEY: "SECRET" } });
+    const checks = report.checks.filter(c => c.subject.startsWith("Skill selection"));
+    expect(checks.map(c => c.subject)).toEqual(["Skill selection worker", "Skill selection reviewer"]);
+    expect(checks[1]?.message).toContain("missing semantic CLI flags");
+    expect(JSON.stringify(checks)).not.toContain("SECRET");
+  });
+
   it("never runs an agent: only --version and --help are called", async () => {
     env = makeEnv();
     const { bin, calls } = fakeBin(env.root);

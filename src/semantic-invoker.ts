@@ -1,3 +1,4 @@
+import { receiptFailure, SemanticFailure } from "./semantic-diagnostic.js";
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
@@ -68,6 +69,15 @@ const id = z.string().regex(/^[a-zA-Z0-9_.:-]{1,256}$/);
 const event = z.record(z.string(), z.unknown());
 type Reply = Awaited<ReturnType<SemanticInvoker>>;
 
+// Codex 0.180 can report a missing optional host before starting the turn.
+// Only the fail-closed variant is harmless. A fallback to direct tools is not.
+function missingCodeModeHost(e: Record<string, unknown> | undefined) {
+  if (e?.type !== "item.completed") return false;
+  const item = event.safeParse(e.item).data;
+  return item?.type === "error" && item.severity === "warning" && typeof item.message === "string" &&
+    /^Code Mode is unavailable because failed to spawn code-mode host(?: [^:\r\n]+)?: host executable was not found\. Code mode will fail closed(?:; enable `features\.code_mode_host` and install `codex-code-mode-host`)?\.?$/.test(item.message);
+}
+
 function decode(stdout: string, model: SemanticReceipt["model"], purpose: SemanticRequest["purpose"]): Reply {
   if (Buffer.byteLength(stdout) > 512 * 1024) throw Error("Oversized semantic response");
   let receipt: SemanticReceipt;
@@ -91,8 +101,9 @@ function decode(stdout: string, model: SemanticReceipt["model"], purpose: Semant
     };
     // One fresh turn. Reject tool events, retries and ambiguous final messages.
     const messages = [];
-    let valid = events[1]?.type === "turn.started";
-    for (const e of events.slice(2, -1)) {
+    const turn = missingCodeModeHost(events[1]) ? 2 : 1;
+    let valid = events[turn]?.type === "turn.started";
+    for (const e of events.slice(turn + 1, -1)) {
       const item = event.safeParse(e.item).data;
       if (e.type === "item.completed" && item?.type === "agent_message") messages.push(item.text);
       else if (e.type !== "item.completed" || item?.type !== "reasoning") valid = false;
@@ -133,6 +144,19 @@ function decode(stdout: string, model: SemanticReceipt["model"], purpose: Semant
   return { ...receipt, answer: schema.safeParse(raw).data ?? null };
 }
 
+export function resolveSemanticModel(runtime: string | undefined, configured: string | undefined) {
+  const resolved = runtime === "codex" && (configured === undefined || configured === "astra")
+    ? "gpt-6.3-astra"
+    : runtime === "claude-code" && (configured === undefined || configured === "opus")
+    ? "claude-opus-5-6"
+    : configured;
+  const parsed = semanticModel.safeParse(resolved);
+  if (!parsed.success || runtime !== (parsed.data === "gpt-6.3-astra" ? "codex" : "claude-code")) {
+    throw new SemanticFailure("Unsupported semantic runtime or model");
+  }
+  return parsed.data;
+}
+
 export function createSemanticInvoker({
   home,
   runtime,
@@ -142,17 +166,7 @@ export function createSemanticInvoker({
   isolated = false,
 }: Options): SemanticInvoker {
   return async (input) => {
-    const resolved = runtime === "codex" && (configured === undefined || configured === "astra")
-      ? "gpt-6.3-astra"
-      : runtime === "claude-code" && (configured === undefined || configured === "opus")
-        ? "claude-opus-5-6"
-        : configured;
-    const parsed = semanticModel.safeParse(resolved);
-    if (!parsed.success || runtime !== (parsed.data === "gpt-6.3-astra" ? "codex" : "claude-code")) {
-      console.warn("Semantic launch refused: unsupported runtime or model");
-      throw Error("Unsupported semantic runtime or model");
-    }
-    const model = parsed.data;
+    const model = resolveSemanticModel(runtime, configured);
     const codex = model === "gpt-6.3-astra";
     if (
       !Number.isSafeInteger(timeoutSec) ||
@@ -279,11 +293,11 @@ export function createSemanticInvoker({
         ? isolatedProcess({ scratch: root, tool }, cmd, args)
         : account
           ? trustedLaunch(root, cmd, args)
-          : {
-              ...(loginDir ? loginLaunch(codex, root, loginDir, cmd, args) : { cmd, args }),
-              env: { HOME: root, TMPDIR: root, PATH: process.env.PATH },
-            };
+          : loginDir
+            ? loginLaunch(codex, root, loginDir, cmd, args)
+            : { cmd, args, env: { HOME: root, TMPDIR: root, PATH: process.env.PATH } };
       let reply: Reply | undefined;
+      let reason = "missing receipt";
       const result = await runInvocation(
         {
           cmd: launch.cmd,
@@ -291,10 +305,11 @@ export function createSemanticInvoker({
           env: { ...launch.env, ...env },
           cwd,
           stdin: JSON.stringify(request),
-          parse({ stdout, code }) {
+          parse({ stdout, stderr, code }) {
             try {
               reply = decode(stdout, model, request.purpose);
             } catch {
+              reason = receiptFailure(stderr);
               return { ok: false, text: "" };
             }
             return { ok: code === 0 && reply.answer !== null, text: "" };
@@ -303,8 +318,13 @@ export function createSemanticInvoker({
         { signal, timeoutSec, logDir: root },
       );
       if (!reply) {
-        if (loginDir) console.warn("Semantic " + runtime + ": guarded CLI returned no receipt, check login and sandbox support");
-        throw Error("Missing semantic receipt");
+        if (result.timedOut) reason = "timeout";
+        else if (result.cancelled) reason = "cancelled";
+        else if (result.exitCode === null && result.error) {
+          reason = loginDir || tool ? "sandbox guard unavailable" : "missing or invalid executable";
+        }
+        if (loginDir) console.warn("Semantic " + runtime + ": guarded CLI returned no receipt, " + reason);
+        throw new SemanticFailure(reason, "Missing semantic receipt");
       }
       if (!result.ok || signal?.aborted || result.timedOut || result.cancelled) reply.answer = null;
       return reply;

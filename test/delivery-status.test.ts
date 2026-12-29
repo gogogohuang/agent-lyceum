@@ -412,3 +412,11 @@ describe("cost", () => {
     expect(list()).toBe("blocked");
   });
 });
+
+it("blocks delivery even with passing evidence when semantic selection failed", () => {
+  const facts = structuredClone(cases.find(c => c.name === "deliverable-reviewed")!.facts);
+  facts.run.skill_issue = "未載入 Skill（選取失敗，select / sandbox refused）";
+  expect(deriveDelivery(facts)).toMatchObject({
+    state: "blocked", reason: "skill_unavailable", detail: facts.run.skill_issue,
+  });
+});

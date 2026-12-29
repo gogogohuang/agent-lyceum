@@ -9,22 +9,56 @@ export async function semanticSkills(
   input: Parameters<typeof semanticRuntimeSkills>[0],
   units: readonly Omit<SemanticSnapshot, "candidates">[],
   options: Parameters<typeof createSemanticInvoker>[0],
-): Promise<ReturnType<typeof runtimeSkills>> {
+): Promise<ReturnType<typeof runtimeSkills> & { failure?: string; summary: string }> {
   session.assertCurrent();
   const auto = await semanticRuntimeSkills(input, units, createSemanticInvoker(options), session.priorEvaluations());
   session.assertCurrent();
   const plans = auto.plans;
   if (!plans.length) plans.push(semanticExpectation({ binding: null, evaluation: null, receipts: [] }));
+  const gap = auto.results.find(r => r.gap || r.selection?.outcome === "unknown");
+  const failure = !auto.results.length ? "未載入 Skill（選取失敗，invalid snapshot）"
+    : gap ? "未載入 Skill（選取失敗，" + (gap.gap ?? "select") + " / " + (gap.reason ?? "unknown") + "）"
+    : undefined;
+  // Only the final cumulative inventory for each unit determines sufficiency.
+  const final = new Map(auto.results.map(r => [JSON.stringify([r.binding?.taskId, r.binding?.unitId]), r]));
+  const insufficient = [...final.values()].some(r => r.selection?.outcome === "insufficient");
+  const summary = failure ?? (insufficient ? "未載入 Skill（必要 Skill 不足）"
+    : auto.sources.length ? "Skill 選取完成"
+    : [...final.values()].every(r => r.selection?.outcome === "no_match")
+      ? "沒有適合的 Skill" : "未選取 Skill");
   return {
+    failure: failure ?? (insufficient ? summary : undefined), summary,
     sources: auto.sources,
     roots: auto.roots,
     expected: undefined,
     plans,
     notes: [
-      ...auto.notes,
+      summary, ...auto.notes,
       ...auto.stages.map(({ stage, at }, i) =>
         [stage, at, plans[i]?.semantic?.proof, auto.results[i]?.gap ?? "recorded"].join(" / "),
       ),
     ],
   };
+}
+
+// Check what reached the adapter, including substitutions within a required group.
+// Selection alone isn't proof that a skill survived prompt construction.
+export function skillDelivery(
+  row: import("./context-calls.js").ContextCall | undefined,
+  plans: ReturnType<typeof runtimeSkills>["plans"],
+  explicit: readonly string[] = [],
+) {
+  const loaded = row?.sources.filter(s => s.kind === "skill" && s.sent === "full").map(s => s.id) ?? [];
+  // Later inventories can replace a local requirement with an equivalent.
+  // Keep unbound plans independent so they cannot mask another requirement.
+  const final = new Map<string | number, NonNullable<typeof plans>[number]>();
+  plans?.forEach((plan, index) => {
+    const b = plan.semantic?.binding;
+    final.set(b ? JSON.stringify([b.taskId, b.unitId]) : index, plan);
+  });
+  const missing = explicit.some(name => !loaded.includes("skill:" + name)) ||
+    [...final.values()].some(plan => plan.groups.some(group =>
+      group.mode === "required" && !group.ids.some(id => loaded.includes(id))));
+  const issue = missing ? row ? "未載入 Skill（必要 Skill 未載入）" : "未載入 Skill（缺少必要 Skill 載入紀錄）" : undefined;
+  return { loaded, issue };
 }

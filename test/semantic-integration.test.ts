@@ -1,8 +1,10 @@
+import { skillDelivery } from "../src/semantic-session.js";
 import { dailySkills } from "../src/skill-assessment.js";
 import fs from "node:fs";
 import { choicePath } from "../src/instance-choice.js";
 import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
+import { IntentSession } from "../src/intent-session.js";
 import { runTeam } from "../src/dispatcher.js";
 import { prepareTask } from "../src/task.js";
 import { outboxDir } from "../src/policy.js";
@@ -106,14 +108,19 @@ function ground(r: SemanticRequest, required: boolean) {
   } : {need:null,requirement:null};
 }
 
-it("sends only original evidence to independent calls", async () => {
-  const { options, task } = fixture();
+it("pauses before dispatch on missing selection evidence and redacts the cause", async () => {
+  const { options, task, prompts } = fixture();
   transport.mockImplementation(async (_: SemanticRequest) => {
     throw Error("missing evidence");
   });
-  await runTeam({ ...options, task, soloAgent: "fe-member" });
+  const progress: string[] = [];
+  const result = await runTeam({ ...options, log: line => progress.push(line), task, soloAgent: "fe-member" });
   expect(transport).toHaveBeenCalledTimes(1);
-  expect(readContextCalls(options.runDir).rows[0]?.skill_expectation?.semantic?.outcome).toBe("unknown");
+  expect(prompts).toEqual([]);
+  expect(result).toMatchObject({ endReason: "paused", outcome: "partial" });
+  expect(result.outcomeNote).toContain("未載入 Skill（選取失敗，evaluate");
+  expect(progress.join(" ")).toContain("未載入 Skill");
+  expect(progress.join(" ")).not.toContain("missing evidence");
 });
 
 it("holds raw evidence fixed across wrong intent, wrong selection and omissions and never calls on readback", async () => {
@@ -154,7 +161,11 @@ it("holds raw evidence fixed across wrong intent, wrong selection and omissions 
             };
       return { callId: "receipt-" + requests.length, model: "gpt-6.3-astra", usage: { inputTokens: 7 }, answer };
     });
-    await runTeam({ ...options, task, soloAgent: "fe-member" });
+    const result = await runTeam({ ...options, task, soloAgent: "fe-member" });
+    if (["swap", "omit"].includes(fault)) {
+      expect(result.outcome).toBe("partial");
+      expect(result.outcomeNote).toContain("必要 Skill 未載入");
+    }
     expect(requests.map((r) => r.purpose)).toEqual(["evaluate", "select", "evaluate", "select"]);
     for (const request of requests) {
       expect(request.sources).toEqual([{ kind: "request", id: "s0", text: "更新 src/build.ts 的產品輸出" }]);
@@ -194,8 +205,8 @@ it.each([
   { unrelated: true, omit: true },
 ])("accounts for builtin implementation after local no_match ($unrelated, $omit)", async ({ unrelated, omit }) => {
   const { options, task } = fixture();
-  Object.assign(options.project.agents["fe-member"]!, { runtime: "codex", model: "gpt-6.3-astra" });
-  if (unrelated) write(path.join(env.root, ".agents/skills/music/SKILL.md"), "---\ndescription: Music\n---\nPRIVATE");
+  Object.assign(options.project.agents["fe-member"]!, { runtime: "claude-code", model: "claude-opus-5-6" });
+  if (unrelated) write(path.join(env.root, ".claude/skills/music/SKILL.md"), "---\ndescription: Music\n---\nPRIVATE");
   const requests: SemanticRequest[] = [];
   transport.mockReset().mockImplementation(async (r: SemanticRequest) => {
     requests.push(r);
@@ -207,12 +218,14 @@ it.each([
             basis: base.basis, cites: base.cites, mode: ids.includes(c.id) ? "required" : "forbidden", ids: [c.id], ...ground(r, c.description.startsWith("Implement")),
           })) : [] }
       : { ...base, outcome: ids.length && !omit ? "selected" : "no_match", selected: omit ? [] : ids, deferred: [] };
-    return { callId: "s2-" + requests.length, model: "gpt-6.3-astra", usage: null, answer };
+    return { callId: "s2-" + requests.length, model: "claude-opus-5-6", usage: null, answer };
   });
   await runTeam({ ...options, task, soloAgent: "fe-member" });
   const record = { id: "run-1", ...readContextCalls(options.runDir) };
   const report = dailySkills([record]);
   expect(requests[0]?.candidates.map((c) => c.description)).toEqual(unrelated ? ["Music"] : []);
+  expect(record.rows[0]?.runtime).toBe("claude-code");
+  if (!omit) expect(record.rows[0]?.sources).toContainEqual(expect.objectContaining({ id: "skill:implementation", sent: "full" }));
   expect(report.missed).toMatchObject({ denominator: 1, errors: omit ? 1 : 0 });
   expect(requests.map((r) => r.purpose)).toEqual(["evaluate", "select", "evaluate", "select"]);
   expect(record.rows[0]?.skill_tasks?.at(-1)?.assessment.find((g) => g.mode === "required")?.result).toBe(omit ? "missed" : "satisfied");
@@ -448,4 +461,80 @@ it("keeps batched units, stages and late evidence apart from every other input",
   expect(JSON.stringify(requests)).not.toMatch(LEAK);
   expect(out.results.map((r) => r.gap)).toEqual(Array(6).fill(null));
   expect(out.sources.map((s) => s.id)).toEqual(["skill:implementation"]);
+});
+
+function mockNoMatch() {
+  let count = 0;
+  transport.mockReset().mockImplementation(async (r: SemanticRequest) => ({
+    callId: "empty-" + ++count, model: "gpt-6.3-astra", usage: null,
+    answer: { purpose: r.purpose, outcome: "no_match", basis: "none", cites: ["s0"],
+      ...(r.purpose === "evaluate" ? { groups: [] } : { selected: [], deferred: [] }) },
+  }));
+}
+
+it("continues after valid no_match at every stage", async () => {
+  const { options, task, prompts } = fixture();
+  const messages: string[] = [];
+  mockNoMatch();
+  const result = await runTeam({ ...options, task, log: line => messages.push(line), soloAgent: "fe-member" });
+  expect(result.outcome).toBe("completed");
+  expect(prompts).toHaveLength(1);
+  expect(messages.join(" ")).toContain("沒有適合的 Skill");
+});
+
+it("delivers rejection mail to a Team member without selecting a second time", async () => {
+  const { options, task } = fixture();
+  mockNoMatch();
+  const wakes: string[] = [];
+  let assigned = false;
+  let calls = 0;
+  const invoker: Invoker = async (i) => {
+    const name = i.agent.name;
+    if (name === "lead" && assigned) return options.invoker(i);
+    i.observePrompt?.(i.systemPrompt, i.userPrompt);
+    const out = path.join(outboxDir(i.project, name), "mail.md");
+    if (name === "lead") {
+      assigned = true;
+      write(out, [
+        "---", "to: fe-member", "type: task", "subject: update",
+        "task_intent: {revision: 1, unitId: u, pathIds: [p0]}", "---",
+        "## Goal", "update Makefile", "## Acceptance criteria", "- `npm test`", "## Scope", "None", "## Upstream", "None",
+      ].join("\n"));
+    } else {
+      wakes.push(i.userPrompt);
+      if (wakes.length === 1) calls = transport.mock.calls.length;
+      write(out, "---\nto: lead\ntype: reply\nsubject: update\n---\n" + (wakes.length === 1 ? "malformed" : REPLY_BODY));
+    }
+    return { ok: true, text: "", exitCode: 0, timedOut: false };
+  };
+  const result = await runTeam({ ...options, task, invoker });
+  expect(result.outcome, result.outcomeNote).toBe("completed");
+  expect(wakes).toHaveLength(2);
+  expect(wakes[1]).toContain("type: failure");
+  expect(calls).toBeGreaterThan(0);
+  expect(transport).toHaveBeenCalledTimes(calls);
+});
+
+it("pauses an assigned wake when snapshot construction fails", async () => {
+  const { options, task, prompts } = fixture();
+  const snapshots = vi.spyOn(IntentSession.prototype, "semanticUnits").mockReturnValue([]);
+  const result = await runTeam({ ...options, task, soloAgent: "fe-member" });
+  expect(snapshots.mock.calls[0]?.[0]).toHaveLength(1);
+  expect(result).toMatchObject({ endReason: "paused", outcome: "partial" });
+  expect(result.outcomeNote).toContain("invalid snapshot");
+  expect(prompts).toEqual([]);
+});
+
+it("checks the final equivalent Skill per task and unit without dropping other requirements", () => {
+  type Args = Parameters<typeof skillDelivery>;
+  const row = { sources: [{ kind: "skill", sent: "full", id: "skill:implementation" }] } as Args[0];
+  const plan = (id: string, taskId = "task", unitId = "unit") => ({
+    semantic: { binding: { taskId, unitId } },
+    groups: [{ mode: "required", ids: ["skill:" + id] }],
+  });
+  const check = (...plans: ReturnType<typeof plan>[]) => skillDelivery(row, plans as Args[1]).issue;
+  expect(check(plan("house"), plan("implementation"))).toBeUndefined();
+  expect(check(plan("house"), plan("implementation", "other"))).toBeTruthy();
+  expect(check(plan("house"), plan("implementation", "task", "other"))).toBeTruthy();
+  expect(check(plan("implementation"), plan("house"))).toBeTruthy();
 });
