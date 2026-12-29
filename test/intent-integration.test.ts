@@ -1068,3 +1068,109 @@ it.each(["receipt", "unknown", "external", "timeout"])(
     expect(listAttempts(options.runDir)).toHaveLength(safe ? 2 : 1);
   },
 );
+
+async function timeoutFixture(mode: "cache" | "outside" | "fake" | "external" | "unknown" | "failing") {
+  const { options, task } = fixture();
+  const { registerReviewer } = await import("./helpers.js");
+  registerReviewer(env, "other-reviewer");
+  env.editProjectYaml(s => s.replace("  fe-member:\n", "  fe-member:\n    runtime: codex\n") +
+    "\nsolo: {pipeline: {enabled: true, reviewer: other-reviewer}}\nverify:\n  commands: [{name: unit, run: 'grep -q saved src/a.ts', timeout_sec: 5}]\n");
+  options.project = env.project();
+  const { soloTemporaryDirectory } = await import("../src/adapters/temporary-lifecycle.js");
+  const { readRecovery } = await import("../src/recovery.js");
+  const { listAttempts } = await import("../src/message-store.js");
+  let cache = "";
+  let dir = "";
+  const invoker: Invoker = async i => {
+    dir = i.workspace!.dir;
+    i.observePrompt?.(i.systemPrompt, i.userPrompt);
+    if (mode !== "unknown") i.observeTool?.({ type: "item.completed", tool: mode === "external" ? "mcp_tool_call" : "file_change", digest: "a".repeat(64) });
+    const temp = soloTemporaryDirectory(i)!;
+    temp.started(process.pid);
+    cache = path.join(temp.dir, "node-compile-cache/v22/cache");
+    write(cache, "retained");
+    expect(temp.close(true)).toBe("pending");
+    write(path.join(dir, "src/a.ts"), mode === "failing" ? "broken" : "saved");
+    if (mode === "fake") write(path.join(dir, ".lyceum-tmp-abc123/node-compile-cache/v22/cache"), "fake");
+    if (mode === "outside") write(path.join(dir, "coverage/x.json"), "outside");
+    return { ok: false, text: "", exitCode: 1, timedOut: true, kind: "timeout", error: "timeout" };
+  };
+  const result = runTeam({ ...options, task, invoker, soloAgent: "fe-member" });
+  if (mode === "fake" || mode === "outside") await expect(result).rejects.toThrow(/outside verified scope/);
+  else expect((await result).endReason).toBe("lead_failed");
+  const state = loadRunState(options.runDir);
+  const attempts = listAttempts(options.runDir);
+  expect(attempts).toHaveLength(1);
+  expect(attempts[0]).toMatchObject({ status: "failed", timeout_pending: true });
+  expect(state.failure?.attempts).toBe(1);
+  expect(state.wakes).toHaveLength(1);
+  const workspace = readRecovery(options.runDir).find(e => e.source === "workspace")!;
+  expect(workspace).toMatchObject({ attempt: attempts[0]!.id, round: 1, data: { ok: false, kind: "timeout" } });
+  expect(fs.readFileSync(cache, "utf8")).toBe("retained");
+  const token = [state.run_id, workspace.attempt, state.result_branch?.head].join(":");
+  return { options, state, workspace, dir, token, cache };
+}
+
+it.each(["outside", "fake"] as const)("#526 records a rejected %s workspace without saving a result", async mode => {
+  const { options, state, workspace } = await timeoutFixture(mode);
+  await expect(runTeam({ ...options, resume: state })).rejects.toThrow(/No saved timeout result/);
+  expect(loadRunState(options.runDir).result_branch).toBeUndefined();
+  expect(state.result_branch).toBeUndefined();
+  expect(workspace.data.scopeError).toMatch(/outside verified scope/);
+  if (mode === "fake") expect(workspace.data.snapshotGap).toMatch(/unavailable/);
+  else expect(workspace.data.tree).toMatch(/^[a-f0-9]{40}$/);
+});
+
+it.each(["external", "unknown"] as const)("#526 rejects %s tool activity even with a matching token", async mode => {
+  const { options, state, token } = await timeoutFixture(mode);
+  await expect(runTeam({ ...options, resume: state, localReceipt: token })).rejects.toThrow(/potentially external/);
+});
+
+it("#526 stops on a failed check without asking for another edit", async () => {
+  const { options, state, token } = await timeoutFixture("failing");
+  const verify = vi.fn(options.invoker);
+  const result = await runTeam({ ...options, invoker: verify, resume: state, localReceipt: token });
+  expect(result.dispatcherVerification?.passed).toBe(false);
+  expect(result.outcome).toBe("partial");
+  expect(verify).toHaveBeenCalledTimes(1);
+});
+
+it.each(["pass", "changes_requested"])("#526 resumes one saved tree for verification and independent review (%s)", async verdict => {
+  const { options, state, workspace, dir, token, cache } = await timeoutFixture("cache");
+  const { runDir } = options;
+  expect(state.result_branch?.files).toBe(1);
+  expect(workspace.data.tree).toBe(git(dir, "rev-parse", "HEAD^{tree}"));
+  expect(git(dir, "status", "--porcelain")).toBe("");
+  const verify = vi.fn(options.invoker);
+  await expect(runTeam({ ...options, invoker: verify, resume: state })).rejects.toThrow(/--local-receipt/);
+  expect(loadRunState(runDir).failure?.attempts).toBe(1);
+  await expect(runTeam({ ...options, invoker: verify, resume: { ...state, failure: { ...state.failure!, attempts: 0 } },
+    localReceipt: token })).rejects.toThrow(/single timeout/);
+  const resume = () => runTeam({ ...options, invoker: verify, resume: state, localReceipt: token });
+  write(path.join(dir, "src/a.ts"), "changed");
+  await expect(resume()).rejects.toThrow(/dirty/);
+  write(path.join(dir, "src/a.ts"), "saved");
+  expect(verify).not.toHaveBeenCalled();
+  const result = await resume();
+  expect(result.runId).toBe(state.run_id);
+  expect(verify).toHaveBeenCalledTimes(1);
+  expect(verify.mock.calls[0]![0].policy).toBeDefined();
+  expect(verify.mock.calls[0]![0].userPrompt).toContain("Do not replay");
+  expect(result.dispatcherVerification?.passed).toBe(true);
+  expect(result.outcome).toBe("completed");
+  expect(git(dir, "rev-parse", "HEAD^{tree}")).toBe(workspace.data.tree);
+  expect(fs.readFileSync(cache, "utf8")).toBe("retained");
+  const { runPipelineReview } = await import("../src/solo-pipeline-run.js");
+  const { submitReview } = await import("../src/review-submit.js");
+  const { evidenceReply } = await import("./review-fixture.js");
+  const review = await runPipelineReview({
+    home: env.home, project: "demo", implRunId: state.run_id, runDir, maxRounds: 2, reviewer: "other-reviewer",
+    record: () => {}, followup: async () => { throw Error("unexpected replay"); },
+    submit: opts => submitReview({ ...opts, say: () => {}, invoker: async i => {
+      i.observePrompt?.(i.systemPrompt, i.userPrompt);
+      return evidenceReply(i.userPrompt, verdict);
+    } }),
+  });
+  expect(review).toMatchObject(verdict === "pass" ? { review: "pass", rounds: 1 }
+    : { review: "skipped", rounds: 1, needsHumanReview: true });
+}, 30000);

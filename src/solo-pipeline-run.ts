@@ -87,7 +87,7 @@ export async function runPipelineReview(d: PipelineRunDeps): Promise<LoopResult>
     ? { review: "pass", rounds: 1, needsHumanReview: false }
     : await driveReviewLoop({
     implRunId: d.implRunId,
-    reviewOnly: !!action || !!history,
+    reviewOnly: !!action || !!history || !!initial.wakes.at(-1)?.timeout_result,
     maxRounds: Math.min(2, d.maxRounds),
     readHead: () => loadRunState(d.runDir).result_branch?.head,
     reportContent: () => {

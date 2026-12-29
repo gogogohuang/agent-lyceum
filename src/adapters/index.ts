@@ -1,5 +1,5 @@
 import { reviewerLocation, ReviewerLocationError } from "./reviewer-location.js";
-import { privateDirectory } from "./temporary-lifecycle.js";
+import { privateDirectory, soloTemporaryDirectory } from "./temporary-lifecycle.js";
 import { reviewScratch } from "./review-scratch.js";
 import { isolatedWake } from "./isolated.js";
 import { resetTime } from "../quota-resume.js";
@@ -73,6 +73,7 @@ export const realInvoker: Invoker = async (input) => {
     return { ok: false, text: "", exitCode: null, timedOut: false, error: (e as Error).message, kind: "config" };
   }
   let scoped: ReturnType<typeof reviewScratch>;
+  let temp: ReturnType<typeof privateDirectory> | undefined;
   let files: ReturnType<typeof privateDirectory> | undefined;
   let interrupted = true;
   const discardFiles = () => {
@@ -93,21 +94,21 @@ export const realInvoker: Invoker = async (input) => {
       fs.mkdirSync(input.workDir, { recursive: true });
       if (reviewerParent) reviewerLocation(input, reviewerParent);
       files = privateDirectory(input, reviewerParent ?? fs.realpathSync(input.workDir), ".invocation-");
+      temp = soloTemporaryDirectory(input);
       inv = input.agent.runtime === "claude-code"
-        ? buildClaudeInvocation(input, scoped?.dir, files.dir)
-        : buildCodexInvocation(input, scoped?.dir, files.dir);
+        ? buildClaudeInvocation(input, scoped?.dir, files.dir, temp?.dir)
+        : buildCodexInvocation(input, scoped?.dir, files.dir, temp?.dir);
     } else inv = buildInvocation(input);
     if (inv.env) delete inv.env.LYCEUM_REVIEW_SCRATCH_SCOPE;
   } catch (e) {
-    try { scoped?.close(); } finally { discardFiles(); }
+    try { scoped?.close(); temp?.close(); } finally { discardFiles(); }
     // kind "config" stops at once and is not retried with backoff; the same oversized prompt would fail again.
     if (e instanceof ReviewerLocationError || e instanceof CursorPromptTooLongError) return { ok: false, text: "", exitCode: null, timedOut: false, error: e.message, kind: "config" };
     throw e;
   }
-  let temp: ReturnType<typeof privateDirectory> | undefined;
   try {
-    if (scoped) {
-      const dir = scoped.dir;
+    const dir = scoped?.dir ?? temp?.dir;
+    if (dir) {
       inv.env = { ...inv.env, TMPDIR: dir, TEMP: dir, TMP: dir, CLAUDE_CODE_TMPDIR: dir };
     } else temp = invocationTemp(input, inv);
   } catch {

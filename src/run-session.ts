@@ -493,6 +493,20 @@ export class RunSession {
     if (resume && pendingInvocationCleanup(project)) {
       say("  Temporary cleanup pending: release by all users is unconfirmed. Files retained.");
     }
+    // A resume without confirmation must not create a second closing commit
+    // or overwrite the failed attempt count before the receipt can be checked.
+    if (resume?.recovery && resume.solo_agent && !opts.localReceipt) {
+      const pending = listAttempts(runDir).find(a => a.timeout_pending);
+      if (pending) {
+        const claim = loadClaim(runDir, pending.claim_id);
+        if (claim.status === "abandoned" && listUnread(project, project.lead).some(m => claim.message_ids.includes(m.meta.id))) {
+          if (!resume.result_branch) {
+            throw Error("No saved timeout result. Inspect the retained workspace and reconcile external effects before a new authorized run.");
+          }
+          throw Error(replayWarning(pending.id, true) + " After independent local-only confirmation, resume with --local-receipt.");
+        }
+      }
+    }
     if (concurrent && resume) {
       leadSpace = existingAgentWorkspace(project, runId, project.lead);
       if (!leadSpace) throw new Error(`Run ${runId} has no worktree for ${project.lead} (was it cleared?), so it cannot be resumed.`);
@@ -1217,7 +1231,7 @@ export class RunSession {
       if (pending.agent !== agent.name || !unread.some(m => pending.message_ids.includes(m.meta.id))) continue;
       const error = replayWarning(attempt, timeout);
       log("recovery_blocked", { agent: agent.name, attempt, reason: timeout ? "timeout_unconfirmed" : "external_unconfirmed" });
-      return { ok: false, error, attempts: 0 };
+      return { ok: false, error, attempts: listAttempts(runDir).filter(a => a.claim_id === pending.id).length };
     }
     const claim = claimMessages(runDir, agent.name, unread);
     claims.set(agent.name, claim);
@@ -1225,11 +1239,19 @@ export class RunSession {
     const spaces = this.leadSpace ? { ...this.batchSpaces, [project.lead]: this.leadSpace } : this.batchSpaces;
     const aproject = Object.keys(spaces).length ? { ...project, workspaces: spaces } : project;
     const coordinate = agent.name === project.lead && !project.solo;
+    const receipt = project.solo && unread.length === 1
+      ? this.journal().byFile(path.basename(unread[0]!.file)) : undefined;
+    const savedHead = receipt?.delivered && receipt.source.startsWith("local-timeout:")
+      ? receipt.source.split(":")[3] : undefined;
+    const verifyOnly = !!savedHead;
+    if (verifyOnly && (!this.leadSpace || workspaceDirty(this.leadSpace) || currentHead(project, this.leadSpace) !== savedHead)) {
+      throw Error("Timeout result changed or dirty. Inspect the saved worktree before continuing.");
+    }
     const restricted = workflowReadOnly(state.workflow) || coordinate || Boolean(project.solo && state.review_target) || (agent.name !== project.lead && wakeIsReadOnly(unread.map((m) => ({ type: m.meta.type, playbook: m.meta.playbook, read_only: m.meta.read_only }))));
     const repoDir = repoDirFor(aproject, agent.name);
     const bindIntent = () => this.intent?.resolve(project, agent.name, unread, claim.id, restricted, repoDir, state.workflow ? workflowStage(state.workflow) : undefined);
     const grantsAtStart = bindIntent();
-    const readOnly = restricted || (grantsAtStart?.every(f => f.readOnly) ?? false);
+    const readOnly = verifyOnly || restricted || (grantsAtStart?.every(f => f.readOnly) ?? false);
     const joinParts = (parts: ReadonlyArray<{ text: string }>) => parts.map((p) => p.text).join("");
     // Base assembly boundary (system + user Parts, plus the system join the invoker needs). Metrics-only clocks.
     // Wake-local collector: base-build failures are reported on the first actual attempt only (not shared across wakes).
@@ -1639,7 +1661,7 @@ export class RunSession {
     const planTier = ladder ? this.soloPlan?.choice.tier : undefined;
     const tier = mailTier ?? planTier ?? undefined;
     let all = candidatesFor(agent, tier && agent.tiers ? modelForTier(ladder ?? agent.tiers, tier) : undefined);
-    if (state.workflow || (state.solo_agent && project.pipeline.enabled && project.pipeline.reviewer && !readOnly)) {
+    if (state.workflow || (state.solo_agent && project.pipeline.enabled && project.pipeline.reviewer && (!readOnly || verifyOnly))) {
       all = all.filter(candidate => {
         if (candidate.runtime === agent.runtime) return true;
         say(`Skipping fallback ${candidate.runtime} to preserve independent review. Retry on ${agent.runtime} or seek human review.`);
@@ -1758,9 +1780,11 @@ export class RunSession {
         this.intentCalls.delete(claim.id);
         const facts = bindIntent();
         const inspect = () => {
-          if (!this.intent) return;
-          this.intent.assertCurrent();
-          if (readOnly) return;
+          this.intent?.assertCurrent();
+          if (verifyOnly && (!ws || agentGit(ws, ["rev-parse", "HEAD"]) !== savedHead || workspaceDirty(ws))) {
+            throw Error("Timeout result changed or dirty. Reconcile the worktree before continuing.");
+          }
+          if (!this.intent || (readOnly && !verifyOnly)) return;
           const head = ws ? agentGit(ws, ["rev-parse", "HEAD"]) : git(repoDir, ["rev-parse", "HEAD"]);
           const base = ws?.base ?? state.base_sha ?? startHead;
           this.intent.check(claim.id, repoDir, ws, {base,head});
@@ -2004,11 +2028,33 @@ export class RunSession {
         if (external && !result.ok && result.noExternalEffects !== true) blockedAttempt = att.id;
         if (unresolvedTimeout(result)) markTimeoutPending(runDir, att);
         // Successful isolated members are checked in integrateMember, including on recovery.
-        if (!isolatedMember) inspect();
+        let scopeError: string | undefined;
+        try {
+          if (!isolatedMember) inspect();
+        } catch (error) {
+          if (!state.recovery) throw error;
+          scopeError = (error as Error).message || "Workspace inspection failed";
+        }
         if (state.recovery) {
+          const tree = await workingTreeHash(project, ws).catch(() => undefined);
+          const snapshotGap = !tree && (ws || scopeError) ? "Workspace snapshot unavailable" : undefined;
+          const notes = scopeError || snapshotGap ? "skipped" : importNotes(runDir, agent.memory.task!, cwd, loc);
+          record(runDir, "workspace", att.id, loc, {
+            notes, tree, ok: result.ok && !scopeError && !snapshotGap, kind: result.kind, scopeError, snapshotGap,
+          });
           if (evidenceFailure) throw evidenceFailure;
-          const notes = importNotes(runDir, agent.memory.task!, cwd, loc);
-          record(runDir, "workspace", att.id, loc, { notes, tree: await workingTreeHash(project, ws), ok: result.ok, kind: result.kind });
+          if (scopeError || snapshotGap) {
+            const error = [scopeError, snapshotGap, "Inspect the retained workspace before continuing."].filter(Boolean).join(". ");
+            const parked = parkOutbox(runDir, outboxDir(project, agent.name), att.id);
+            finishAttempt(runDir, att.id, "failed", { error, parked });
+            abandonClaim(runDir, claim.id);
+            delete state.active[agent.name];
+            state.wakes.push({ round, agent: agent.name, at: new Date().toISOString(), duration_ms: Date.now() - started,
+              handling, ok: false, error, kind: result.kind, runtime: c.runtime });
+            state.failure = { agent: agent.name, attempts: calls, error };
+            this.saveState();
+            throw Error(error);
+          }
         }
         if (result.ok && result.sessionId && agent.resume) {
           state.sessions[sessionKey] = result.sessionId;
@@ -2099,6 +2145,7 @@ export class RunSession {
           ...fallback,
           ...(tier ? { tier } : {}),
           ...(readOnly ? { read_only: true as const } : {}),
+          ...(verifyOnly ? { timeout_result: savedHead } : {}),
           ...(continued ? { session: "resumed" as const } : {}),
           ...(result.contextTokens ? { context_tokens: result.contextTokens } : {}),
           ...(result.contextWindow ? { context_window: result.contextWindow } : {}),
@@ -2707,7 +2754,7 @@ export class RunSession {
         }
       }
       this.doneMessage = { subject: route.done.subject, body: route.done.body };
-      this.openPrRequested = !this.evidence && !this.opts.isolated && route.done.meta.open_pr === true;
+      this.openPrRequested = !state.wakes.at(-1)?.timeout_result && !this.evidence && !this.opts.isolated && route.done.meta.open_pr === true;
       const resolved = resolveDoneOutcome(must(contract, "completion contract of the done report"), state.done_rejections ?? 0, state.blocked_integrations ?? [], verified?.failure, gateFailure);
       this.doneOutcome = resolved.outcome;
       this.doneNote = resolved.note;
@@ -2883,6 +2930,16 @@ export class RunSession {
     }
     say(`  verifying ${project.lead}'s done: ${verify.commands.map((c) => c.name).join(", ")}`);
     if (this.evidence) assertDoneMail(done);
+    const saved = state.wakes.at(-1)?.timeout_result;
+    const assertSaved = () => {
+      if (!saved) return;
+      const ws = this.leadSpace;
+      if (!ws || currentHead(project, ws) !== saved || workspaceDirty(ws) ||
+          diffHash !== agentGit(ws, ["rev-parse", "HEAD^{tree}"])) {
+        throw Error("Timeout result changed or snapshot unavailable. Inspect the saved worktree before continuing.");
+      }
+    };
+    assertSaved();
     const out = await runVerify(verify, runDir, state.verify, { cwd, project, workspace: this.leadSpace, access: { home: project.home, isolated: !!state.isolated, root: this.leadSpace?.root }, signal: this.opts.signal, ...this.opts.verifyTiming }, {
       sandbox: (name, applied) => log("sandbox", { role: "verify", command: name, applied }),
       start: (name) => log("verify-start", { name }),
@@ -2893,6 +2950,7 @@ export class RunSession {
       log("verify-cancelled", { source });
       return { kind: "cancelled" };
     }
+    assertSaved();
     const record: VerifyRecord = {
       at: new Date().toISOString(), passed: out.passed, source,
       ...(diffHash ? { diff_hash: diffHash } : {}),
@@ -2910,7 +2968,7 @@ export class RunSession {
     const cmp = compareWithLastRejection({ source, fingerprint: must(failed.fingerprint, "failure fingerprint"), hash: diffHash, worktree: this.leadSpace !== undefined, records: state.verify, rejected: state.verify_rejected });
     const segment = state.reopened?.length ?? 0;
     const left = verify.max_rejections - used;
-    const action = repeatAction(cmp, { counted, stoppedBefore: stoppedInSegment(state.verify, source, segment), left });
+    const action = saved ? "limit" : repeatAction(cmp, { counted, stoppedBefore: stoppedInSegment(state.verify, source, segment), left });
     log("verify-repeat", { source, name: failed.name, fingerprint: failed.fingerprint, previous: cmp.previous ?? null, same_fingerprint: cmp.sameFingerprint, hash: cmp.hash, action, rejections_left: left });
     if (action === "limit") {
       const note = `Verification failed after ${used} rejection(s): \`${failed.name}\` (\`${spec.run}\`) ${describeFailure(failed, spec.timeout_sec)}; see ${failed.log}. Reported as partial; the lead's report is kept as written.`;
