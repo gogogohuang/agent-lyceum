@@ -1,3 +1,4 @@
+import { revisionProblem, revisionQuestion } from "./revision-workflow.js";
 import { askChoice, readChoice, saveChoice, type InstanceChoice } from "./instance-choice.js";
 import { captureRunModels } from "./recovery-models.js";
 import { randomUUID } from "node:crypto";
@@ -32,7 +33,7 @@ import { briefOf, digestOf, doneContract, mergeSteps, parseSteps, type DoneContr
 import { otherCallPrefixes, proposalForeignPrefixes, ProtectedGuard, runsStartedAfter, type GuardOptions } from "./guard.js";
 import { listRunLocks, lockHolderAlive } from "./project-lock.js";
 import { addBatch, askersWithAnswers, askReplyPath, checkAnswers, describeCheck, isComplete, markDelivered, parseAskBody, readAskReply, renderAnswers, resolveOptionLetters, writeAskReply } from "./ask-reply.js";
-import { deliver, deliverOnce, ensureAgentDirs, ensureProjectDirs, finishDone, listUnread, parseRaw, PENDING_DIR, readMessageNoFollow, rejectDone, routeOutboxes, unreadFiles, type InstanceRouting, type Message, type RouteResult } from "./mailbox.js";
+import { deliver, deliverOnce, ensureAgentDirs, ensureProjectDirs, finishDone, listUnread, parseRaw, PENDING_DIR, readMessageNoFollow, rejectDone, routeOutboxes, teamRevisions, unreadFiles, type InstanceRouting, type Message, type RouteResult } from "./mailbox.js";
 import { type InstanceContainment, instanceContainment } from "./instance-containment.js";
 import { DEFAULT_MAX_INSTANCES, assertInstancesResumable, heldStallKey, instanceCap, ownersOf, parseSlotName, planAssignments, roleOfName, type HeldMsg } from "./instances.js";
 import { abandonClaim, attemptLogDir, sourceIdOf, beginAttempt, listAttempts, markTimeoutPending, claimMessages, commitReadyBatch, fault, finishAttempt, loadClaim, markOutputReady, openClaimStatusOf, parkOutbox, previousClaim, recoverRunMail, setClaimReadOnly, RouteJournal, type AttemptRecord, type ClaimRecord } from "./message-store.js";
@@ -2587,6 +2588,14 @@ export class RunSession {
       if (!m.verdict || !a) continue;
       state.reviews = [...(state.reviews ?? []), { reviewer: a.name, ...(this.workerRef(a).model ? { model: this.workerRef(a).model } : {}), verdict: m.verdict, subject: m.subject, ...(m.reviewHead ? { head: m.reviewHead } : {}), at: new Date().toISOString() }];
     }
+    // A spec or arbitration question must pause even if a premature done shares the batch.
+    if (route.done && !project.solo && route.asks.some(a => {
+      const parsed = parseAskBody(a.body);
+      return a.from === project.lead && parsed.ok && parsed.questions.some(q => revisionQuestion(q.id));
+    })) {
+      rejectDone(route.done.file);
+      route.done = undefined;
+    }
     const acceptedBefore = state.workflow?.accepted.length;
     if (route.done && state.workflow && String(route.done.meta.outcome).trim().toLowerCase() === "completed") {
       const disposition = await this.settleWorkflowStage(route.done);
@@ -2642,7 +2651,7 @@ export class RunSession {
       const head = project.solo ? state.review_target?.head : undefined;
       const why = head && (route.done.meta.review_head !== head || !isVerdict(route.done.meta.verdict))
         ? "The solo review verdict must name the pinned review_head."
-        : this.completionBlock();
+        : this.completionBlock() ?? revisionProblem(teamRevisions(project), route.done.body, "done");
       if (why && !project.solo && (state.done_rejections ?? 0) < MAX_DONE_REJECTIONS) {
         state.done_rejections = (state.done_rejections ?? 0) + 1;
         deliverOnce(project, this.journal(), `done-gate:${sourceIdOf(route.done.from, route.done.file)}`, {
@@ -3045,6 +3054,10 @@ export class RunSession {
     const accepted: string[] = [];
     for (const a of route.asks) {
       const parsed = parseAskBody(a.body);
+      if (parsed.ok && !project.solo && a.from === project.lead) {
+        // --assume-defaults must never answer a question requiring explicit consent.
+        for (const q of parsed.questions) if (revisionQuestion(q.id)) delete q.suggested;
+      }
       const added = parsed.ok ? addBatch(reply, a.from, state.rounds, parsed.questions) : parsed;
       if (!added.ok) {
         const n = (state.ask_rejections?.[a.from] ?? 0) + 1;

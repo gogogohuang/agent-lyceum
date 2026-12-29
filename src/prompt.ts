@@ -8,7 +8,8 @@ import { MAX_SKILL_BYTES, NO_DIFF_NOTE } from "./skills.js";
 import type { ResolvedAgent, ResolvedProject } from "./config.js";
 import { senderLabel, slotName } from "./instances.js";
 import type { IntentRoot } from "./intent-contract.js";
-import type { Message } from "./mailbox.js";
+import { teamRevisions, type Message } from "./mailbox.js";
+import { changeProtocol, leadRevisionProtocol, revisionContext } from "./revision-workflow.js";
 import { upstreamMail } from "./upstream-mail.js";
 import type { Layer, MemoryFile, MissingPath, ProjectChanges } from "./memory-tidy.js";
 import { modelForTier } from "./tiers.js";
@@ -639,6 +640,9 @@ export function buildSystemPromptParts(project: ResolvedProject, agent: Resolved
         : "Each wake-up handles one message, except that consecutive `reply`/`failure` messages on the same thread may be handed to you together: handle them together. Do the work it asks, then send the replies that are needed, then stop.",
       "Mail that repeats an earlier mail of yours to the same agent (same type, same text) is not sent again; you are told, and should wait for the answer or ask for something different instead of resending.",
       "",
+      ...changeProtocol,
+      ...(isLead ? leadRevisionProtocol : []),
+      "",
       ...PLAYBOOK_SECTION,
       "",
       "## Message format",
@@ -971,6 +975,14 @@ export function buildUserPromptWithSelection(
         : "Review this exact commit range. Set review_head to the head above when sending a verdict in a reply.",
       "</review_target>",
     ]));
+  }
+
+  if (agent.name === project.lead) {
+    const context = revisionContext(teamRevisions(project));
+    if (context) {
+      note("protocol:revisions", "rules", true, context);
+      pushFixed(...attrLines("protocol", ["", "## Review and QA returns", context]));
+    }
   }
 
   if (opts?.completionGate) {

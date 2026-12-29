@@ -7,7 +7,9 @@ import YAML from "yaml";
 import type { ResolvedProject } from "./config.js";
 import { duplicateNoticeKey, shouldNotifyDuplicate } from "./duplicate-notices.js";
 import { acceptanceIssues, formatWarning, missingSections, parseSteps, sectionText, type Step } from "./format.js";
-import { atomicWrite, readRegularFileNoFollow } from "./fs-util.js";
+import { readAskReply } from "./ask-reply.js";
+import { revisionHistory, revisionProblem } from "./revision-workflow.js";
+import { atomicWrite, isRealDir, readRegularFileNoFollow } from "./fs-util.js";
 import { countFormatRejection, formatRejectionKey, formatRejections, MAX_FORMAT_REJECTIONS } from "./format-rejections.js";
 import { type InstanceCap, parallelFlag, roleOfName } from "./instances.js";
 import type { Tier } from "./schema.js";
@@ -240,6 +242,29 @@ export function readMessageNoFollow(file: string): Message {
   return { meta: data as unknown as MessageMeta, body, file };
 }
 
+/** Reconstruct team returns across wake-ups, including mail moved to read/. */
+export function teamRevisions(project: ResolvedProject): ReturnType<typeof revisionHistory> {
+  if (project.solo || project.run?.layout !== "run") return [];
+  const inbox = inboxDir(project, project.lead);
+  if (!isRealDir(inbox)) return [];
+  const messages: Message[] = [];
+  for (const dir of [inbox, path.join(inbox, "read")]) {
+    if (!isRealDir(dir)) continue;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (!entry.isFile() || !entry.name.endsWith(".md")) continue;
+      try {
+        const m = readMessageNoFollow(path.join(dir, entry.name));
+        if (m.meta.run_id !== project.run.id) continue;
+        if (m.meta.from === "user" || Object.hasOwn(project.agents, m.meta.from)) messages.push(m);
+      } catch {
+        // Unreadable mail is handled separately by listUnread.
+      }
+    }
+  }
+  messages.sort((a, b) => path.basename(a.file).localeCompare(path.basename(b.file)));
+  return revisionHistory(messages, readAskReply(project.run.dir)?.questions ?? [], project.lead);
+}
+
 /** Paths of the unread messages in an agent's inbox, oldest name first. Does not open them. */
 export function unreadFiles(project: ResolvedProject, agent: string): string[] {
   const dir = inboxDir(project, agent);
@@ -422,6 +447,7 @@ export function routeOutboxes(
 ): RouteResult {
   const res: RouteResult = { delivered: [], rejected: [], warnings: [], asks: [], tierIgnored: [], playbookIgnored: [], readOnlyIgnored: [], duplicates: [] };
   const journal = project.run ? new RouteJournal(project.run.dir) : undefined;
+  let revisions: ReturnType<typeof teamRevisions> | undefined;
   for (const sender of Object.values(project.agents)) {
     const dir = outboxDir(project, sender.name);
     if (!fs.existsSync(dir)) continue;
@@ -603,6 +629,15 @@ export function routeOutboxes(
         }
         const unit = root?.intent.contract.units.find(u => u.id === ref?.unitId);
         if (unit && !unit.pathIds.length) readOnly = true;
+      }
+
+      if (sender.name === project.lead && type === "task") {
+        revisions ??= teamRevisions(project);
+        const problem = revisionProblem(revisions, parsed.body, readOnly ? "review" : "fix", String(d.reply_to ?? ""));
+        if (problem) {
+          reject(problem);
+          continue;
+        }
       }
 
       const baseMissing = missingSections(type, parsed.body);
