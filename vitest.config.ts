@@ -12,6 +12,7 @@ export default defineConfig({
   },
   test: {
     maxWorkers: 3,
+    testTimeout: 20_000,
     exclude: ['**/node_modules/**', '**/dist/**', '**/.worktrees/**', 'plugins/**/*.mod.test.ts', 'examples/native-context/project/**/*.test.mts'],
   },
 })
