@@ -481,7 +481,7 @@ async function resume(ctx, opts) {
   }
   const finished = before.state === "ended" && before.end_reason === "done";
   const retryReview = finished && !follow && before.solo_agent && before.review === "skipped" && before.review_retryable === true;
-  if (retryReview && !opts["confirm-recover"]) refuse("needs_resume_confirmation", "Confirm recovery of this quota-rejected review before retrying.");
+  if (retryReview && !opts["confirm-recover"]) refuse("needs_resume_confirmation", "Confirm recovery of this interrupted independent review before retrying.");
   if (finished && !follow && !retryReview) refuse("usage", `Run ${id} has finished; give the follow-up with --task-file.`);
   if (!finished && !opts["confirm-recover"]) {
     const quota = before.quota_due_at ? ` It waits for a quota reset at ${before.quota_due_at}.` : "";

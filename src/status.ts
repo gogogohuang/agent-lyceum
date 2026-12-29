@@ -1,5 +1,8 @@
+import { quotaReviewAction, reviewRecovery } from "./review-quota.js";
+import { collectFacts } from "./review-facts.js";
+import { reviewPreflight } from "./review-preflight.js";
+import { ledgerPath } from "./review-ledger.js";
 import { pauseRequested } from "./run-pause.js";
-import { quotaReviewAction } from "./review-quota.js";
 import { sessionHistory } from "./session-history.js";
 import { wokenDispatches, type SessionHandoff, type WakeException } from "./session-continuity.js";
 import fs from "node:fs";
@@ -218,7 +221,8 @@ export interface RunReport {
   quota_due_at?: string;
   /** Solo pipeline: a person has to review this delivery before it is merged. */
   needs_human_review?: boolean;
-  /** Solo pipeline: how the independent review ended; absent when the pipeline did not run. */
+  /** Confirmed provider rejection that allows first-review recovery. */
+  review_failure?: "auth" | "rate_limit";
   review_retryable?: boolean;
   review_recovery?: "retry" | "reconcile";
   review?: "pass" | "exhausted" | "fail" | "skipped";
@@ -358,7 +362,7 @@ export function buildRunReport(run: { dir: string; state: RunState }, project?: 
   const result = path.join(run.dir, RESULT_FILE);
   const hasResult = detail && s.end_reason === "done" && fs.existsSync(result);
   const cur = s.steps?.find((x) => !x.done);
-  const recovery = project?.pipeline.enabled && project.pipeline.reviewer ? quotaReviewAction(s, run.dir) : undefined;
+  const recovery = project && eligibleReviewRecovery(project, s, run.dir);
   const reviewStatus = opts.summary ? opts.summary.review_status : project && soloReviewStatus(project, s, opts.reviews);
   let ask: RunReport["ask"];
   if (s.end_reason === "waiting") {
@@ -388,7 +392,7 @@ export function buildRunReport(run: { dir: string; state: RunState }, project?: 
     ...(s.quota_resume?.status === "pending" ? { quota_due_at: s.quota_resume.dueAt } : {}),
     ...(s.needs_human_review ? { needs_human_review: true } : {}),
     ...(s.review ? { review: s.review } : {}),
-    ...(recovery ? { review_retryable: true, review_recovery: recovery } : {}),
+    ...(recovery ? { review_retryable: true, review_recovery: recovery.action, review_failure: recovery.cause } : {}),
     ...(reviewStatus ? { review_status: reviewStatus } : {}),
     verification: s.verification,
     started_at: s.started_at,
@@ -442,6 +446,20 @@ export const isFinishedRun = (r: Pick<RunReport, "state" | "outcome">): boolean 
 /** An ended run whose pipeline review did not settle on a pass (or that is flagged for a person): the monitor keeps listing it as needing a human. */
 export const awaitsReview = (r: Pick<RunReport, "state" | "review" | "needs_human_review">): boolean =>
   r.state === "ended" && (r.needs_human_review === true || r.review === "exhausted" || r.review === "fail" || r.review === "skipped");
+
+export function eligibleReviewRecovery(project: ResolvedProject, s: RunState, dir: string) {
+  if (!project.pipeline.enabled || !project.pipeline.reviewer) return;
+  const candidate = reviewRecovery(s, dir, project.pipeline.reviewer, project.home);
+  if (candidate?.action !== "retry") return candidate;
+  try {
+    const c = collectFacts({ home: project.home, project: project.name, implRunId: s.run_id });
+    if (!candidate.reviewerRuntime || c.implAgents.includes(project.pipeline.reviewer) || c.implRuntimes.includes(candidate.reviewerRuntime)) return;
+    if (c.facts.run && reviewPreflight(c, c.facts.run, ledgerPath(project.home, project.name)).ok) return candidate;
+  } catch {
+    // Unreadable delivery evidence cannot authorize a retry.
+    return;
+  }
+}
 
 export function retryableQuotaReview(s: RunState, dir: string): boolean {
   return quotaReviewAction(s, dir) !== undefined;
@@ -599,7 +617,13 @@ function flowLine(r: RunReport, c: Paint): string {
 }
 
 /** The state label of a report: an outcome that was only inferred (old runs) is not shown as a checked result. */
-const reportLabel = (r: RunReport) => r.quota_due_at ? `額度續跑待處理 ${r.quota_due_at}` : runStateLabel({ end_reason: r.end_reason, outcome: r.outcome_verified ? r.outcome : undefined, needs_human_review: r.needs_human_review, review_status: r.review_status }, r.live);
+function reportLabel(r: RunReport) {
+  if (r.review_recovery) {
+    const hint = r.review_recovery === "reconcile" ? "核對既有獨審" : r.review_failure === "auth" ? "恢復審查登入後重試" : "額度恢復後重試";
+    return `${hint} · 經同意後 resume ${r.run_id}（不附任務）`;
+  }
+  return r.quota_due_at ? `額度續跑待處理 ${r.quota_due_at}` : runStateLabel({ end_reason: r.end_reason, outcome: r.outcome_verified ? r.outcome : undefined, needs_human_review: r.needs_human_review, review_status: r.review_status }, r.live);
+}
 const mailText = (m: QueueItem, slots?: Record<string, string[]>) => `來自 ${shownName(m.from, slots)} 的 ${m.type}：「${clip(m.subject, 60)}」${m.held ? "（保留中，等待空閒實例）" : ""}`;
 const taskText = (s: RunReport) => s.task_summary ?? (s.task_source === "file" ? `檔案 ${s.task_path}` : "文字");
 

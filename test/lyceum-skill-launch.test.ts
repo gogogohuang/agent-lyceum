@@ -235,9 +235,9 @@ describe("task files and sources (B-AC1, B-AC5)", () => {
 describe("launch.mjs resume (B-AC3, AB-L5)", () => {
   const follow = (text = "# Also handle logout\n") => box.file("follow.md", text);
 
-  it("requires authorization and resumes only the existing quota-blocked review", () => {
+  it.each(["auth", "rate_limit"])("requires authorization and resumes only the existing %s-blocked review", review_failure => {
     box.configure({ ...DETACH, resume: { hold: 500 } });
-    const row = { run_id: RUN_A, name: "login-1", state: "ended", end_reason: "done", outcome: "completed", solo_agent: "lead", review: "skipped", review_retryable: true } as const;
+    const row = { run_id: RUN_A, name: "login-1", state: "ended", end_reason: "done", outcome: "completed", solo_agent: "lead", review: "skipped", review_retryable: true, review_failure } as const;
     box.addRun(row);
     expect(resume(["--run", RUN_A]).json.error?.code).toBe("needs_resume_confirmation");
     expect(box.starts()).toHaveLength(0);

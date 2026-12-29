@@ -442,7 +442,7 @@ describe("status: runs that need a human review", () => {
   });
 });
 
-it("retries only a confirmed pipeline quota failure with zero verdicts", () => {
+it.each(["auth", "rate_limit"])("retries only a confirmed pipeline %s failure with zero verdicts", cause => {
   env = makeEnv();
   const state = newRunState({ run_id: "retry", solo_agent: "lead" });
   Object.assign(state, { end_reason: "done", outcome: "completed", needs_human_review: true, review: "skipped", review_rounds: 0, review_reason: "call-failed" });
@@ -450,7 +450,7 @@ it("retries only a confirmed pipeline quota failure with zero verdicts", () => {
   const e = { event: "stage-end", stage: "pipeline", review: "skipped", rounds: 0, needs_human_review: true,
     reason: "call-failed: The review call failed: claude failed (rate_limit, exit 1). Nothing was recorded; submit again." };
   expect(retryableQuotaReview(state, env.root)).toBe(false);
-  write(file, JSON.stringify(e));
+  write(file, JSON.stringify(e).replace("rate_limit", cause));
   expect(retryableQuotaReview(state, env.root)).toBe(true);
   expect(retryableQuotaReview({ ...state, review_rounds: 1 }, env.root)).toBe(false);
   expect(retryableQuotaReview({ ...state, review: "pass" }, env.root)).toBe(false);
