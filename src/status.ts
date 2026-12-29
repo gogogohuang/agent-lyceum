@@ -222,8 +222,9 @@ export interface RunReport {
   quota_due_at?: string;
   /** Solo pipeline: a person has to review this delivery before it is merged. */
   needs_human_review?: boolean;
-  /** Confirmed provider rejection that allows first-review recovery. */
-  review_failure?: "auth" | "rate_limit";
+  /** A proven pre-call conflict or provider rejection eligible for same-run recovery. */
+  review_failure?: "auth" | "rate_limit" | "busy";
+  review_recovery_blocked?: string;
   review_retryable?: boolean;
   review_recovery?: "retry" | "reconcile";
   review?: "pass" | "exhausted" | "fail" | "skipped";
@@ -394,7 +395,8 @@ export function buildRunReport(run: { dir: string; state: RunState }, project?: 
     ...(s.quota_resume?.status === "pending" ? { quota_due_at: s.quota_resume.dueAt } : {}),
     ...(s.needs_human_review ? { needs_human_review: true } : {}),
     ...(s.review ? { review: s.review } : {}),
-    ...(recovery ? { review_retryable: true, review_recovery: recovery.action, review_failure: recovery.cause } : {}),
+    ...(recovery ? { review_retryable: true, review_recovery: recovery.action, review_failure: recovery.cause }
+      : s.review_reason === "call-failed" ? { review_recovery_blocked: "Cannot establish a safe retry. Check the matching review start, lock refusal and pipeline summary, reviewer settings, base, head, verification and remaining review budget." } : {}),
     ...(reviewStatus ? { review_status: reviewStatus } : {}),
     verification: s.verification,
     started_at: s.started_at,
@@ -456,7 +458,7 @@ export function eligibleReviewRecovery(project: ResolvedProject, s: RunState, di
   try {
     const c = collectFacts({ home: project.home, project: project.name, implRunId: s.run_id });
     if (!candidate.reviewerRuntime || c.implAgents.includes(project.pipeline.reviewer) || (c.policy.crossRuntimeRequired && c.implRuntimes.includes(candidate.reviewerRuntime))) return;
-    if (c.facts.run && reviewPreflight(c, c.facts.run, ledgerPath(project.home, project.name)).ok) return candidate;
+    if (c.facts.run && reviewPreflight(c, c.facts.run, ledgerPath(project.home, project.name), candidate.cause === "busy").ok) return candidate;
   } catch {
     // Unreadable delivery evidence cannot authorize a retry.
     return;
@@ -622,7 +624,7 @@ function flowLine(r: RunReport, c: Paint): string {
 function reportLabel(r: RunReport) {
   if (r.skill_issue) return "交付暫停 · " + r.skill_issue;
   if (r.review_recovery) {
-    const hint = r.review_recovery === "reconcile" ? "核對既有獨審" : r.review_failure === "auth" ? "恢復審查登入後重試" : "額度恢復後重試";
+    const hint = r.review_recovery === "reconcile" ? "核對既有獨審" : r.review_failure === "busy" ? "審查者忙碌，釋放後重試" : r.review_failure === "auth" ? "恢復審查登入後重試" : "額度恢復後重試";
     return `${hint} · 經同意後 resume ${r.run_id}（不附任務）`;
   }
   return r.quota_due_at ? `額度續跑待處理 ${r.quota_due_at}` : runStateLabel({ end_reason: r.end_reason, outcome: r.outcome_verified ? r.outcome : undefined, needs_human_review: r.needs_human_review, review_status: r.review_status }, r.live);

@@ -62,6 +62,7 @@ const messages = {
   verification_missing: ["缺少驗證紀錄", "續作並執行驗證"],
   verification_unknown: ["無法確認驗證版本", "重新驗證目前版本"],
   verification_stale: ["驗證已過期", "以目前指令重新驗證"],
+  review_busy: ["審查者忙碌，尚未開始本輪審查", "待釋放並取得同意後，使用 launch.mjs resume --confirm-recover 續接原 Run，不附任務，再確認交付條件"],
   review_auth: ["獨審登入失敗", "恢復登入並取得同意後，使用 launch.mjs resume --confirm-recover 續接原 Run，不附任務，再確認交付條件"],
   review_quota: ["獨審額度不足", "額度恢復並取得同意後，使用 launch.mjs resume --confirm-recover 續接原 Run，不附任務，再確認交付條件"],
   review_reconcile: ["待核對既有獨審", "取得同意後使用 launch.mjs resume --confirm-recover 核對原 Run，不附任務，勿重送審查"],
@@ -140,7 +141,7 @@ function assess(f: DeliveryFacts, e: Evidence): Reason {
   }
   if (f.run.review === "skipped" && e.verification === "passed") {
     if (f.run.review_recovery === "reconcile") return "review_reconcile";
-    if (f.run.review_recovery === "retry" && !f.submit_refusal) return f.run.review_failure === "auth" ? "review_auth" : "review_quota";
+    if (f.run.review_recovery === "retry" && !f.submit_refusal) return f.run.review_failure === "busy" ? "review_busy" : f.run.review_failure === "auth" ? "review_auth" : "review_quota";
   }
   if (f.run.needs_human_review || f.run.review === "skipped") return "needs_human_review";
   if (f.run.review === "fail") return "review_failed";
@@ -256,7 +257,7 @@ function reviewed(project: ResolvedProject, facts: DeliveryFacts, stamp?: string
     }
     facts.policy.review_required ||= archive.matrix.review.required;
   }
-  const check = c.facts.run && reviewPreflight(c, c.facts.run, ledgerPath(project.home, project.name));
+  const check = c.facts.run && reviewPreflight(c, c.facts.run, ledgerPath(project.home, project.name), facts.run.review_failure === "busy");
   const delivery = deriveDelivery({ ...facts, gate: c.facts, problem: c.problem, verify_changed: facts.verify_changed || (!!c.verifyError && c.facts.run?.verify?.passed),
     submit_refusal: check && !check.ok ? check.reason : undefined });
   if (key) {

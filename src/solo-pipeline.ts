@@ -30,6 +30,7 @@ export function nextReviewStep(entries: readonly LedgerView[], o: { implRunId: s
 export interface LoopDeps {
   implRunId: string;
   reviewOnly?: boolean;
+  priorRounds?: number;
   maxRounds: number;
   /** The run's result branch head now; undefined when nothing is committed. */
   readHead(): string | undefined;
@@ -56,7 +57,7 @@ export interface LoopResult {
 /** Review, and when changes are requested fix and review again, at most `maxRounds` reviews. Never throws for a refused review. */
 export async function driveReviewLoop(d: LoopDeps): Promise<LoopResult> {
   const stage = stageLogger(d.record);
-  let rounds = 0;
+  let rounds = d.priorRounds ?? 0;
   const skipped = (reason: string): LoopResult => ({ review: "skipped", needsHumanReview: true, rounds, reason });
   for (let guard = 0; guard < d.maxRounds * 2 + 2; guard++) {
     const head = d.readHead();
@@ -66,7 +67,7 @@ export async function driveReviewLoop(d: LoopDeps): Promise<LoopResult> {
     const next = nextReviewStep(ledger, { implRunId: d.implRunId, head, content, maxRounds: d.maxRounds });
     if (next.step === "finish") return { review: next.review, needsHumanReview: next.review !== "pass", rounds };
     if (next.step === "review") {
-      if (d.reviewOnly && rounds) return skipped("missing-ledger");
+      if (d.reviewOnly && rounds > (d.priorRounds ?? 0)) return skipped("missing-ledger");
       stage.start("review", { head, round: rounds + 1 });
       const r = await d.submit();
       if (!r.ok) {

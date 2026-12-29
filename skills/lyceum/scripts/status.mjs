@@ -197,6 +197,7 @@ export function deriveDelivery(run, gate, pipeline) {
   if (run.outcome === "blocked") return is("blocked", "outcome_blocked", run.outcome_note);
   if (run.blocked_integrations?.length) return is("blocked", "integration_blocked", run.blocked_integrations.map((b) => `${b.agent}: ${b.reason}`).join("; "));
   if (run.review_recovery === "reconcile" && run.review === "skipped") return is("blocked", "review_reconcile", "A review finished after runtime recovery. Revalidate the existing verdict against the delivery without another submission.");
+  if (run.review_retryable === true && run.review === "skipped" && run.review_failure === "busy") return is("blocked", "review_busy", "The reviewer was busy before this round started.");
   if (run.review_retryable === true && run.review === "skipped" && run.review_failure === "auth") return is("blocked", "review_auth", "Restore reviewer authentication before retrying the first review.");
   if (run.review_retryable === true && run.review === "skipped") return is("blocked", "review_quota", "Quota prevented the first verdict. Review is still required.");
   if (run.needs_human_review) return is("blocked", "needs_human_review", "A person has to review this delivery before it is merged.");
@@ -283,6 +284,8 @@ function nextSteps(ctx, run, delivery) {
     case "outcome_partial":
     case "outcome_blocked":
       return [followup];
+    case "review_busy":
+      return [step("After release and consent use launch.mjs resume --confirm-recover on this Run without a task file. Recheck the gate.")];
     case "review_reconcile":
     case "review_auth":
     case "review_quota":

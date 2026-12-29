@@ -461,7 +461,7 @@ async function driveRun(pr: ResolvedProject, runDir: string, first: RunSummary, 
   return reportRun(summary, runDir);
 }
 
-/** A finished solo run whose pipeline review is pending or runtime-rejected before the first verdict, in a project that has the pipeline on. */
+/** A finished solo run whose pipeline review is pending or eligible for same-run review recovery, in a project that has the pipeline on. */
 function pipelineReviewPending(pr: ResolvedProject, state: RunState, dir: string): boolean {
   return state.workflow?.name !== "investigate" && pr.pipeline.enabled && !!pr.pipeline.reviewer && state.solo_agent !== undefined && (state.review === undefined || !!eligibleReviewRecovery(pr, state, dir)) && outcomeOf(state)?.outcome === "completed";
 }
@@ -510,7 +510,9 @@ async function reviewSoloRun(pr: ResolvedProject, runDir: string, first: RunSumm
     const history = facts.facts.ledger.entries.filter(e => e.impl_run_id === first.runId).map(e => e.verdict);
     const verification = facts.facts.run?.verify;
     console.log(`implementation=${summary.outcome} verification=${verification ? verification.passed ? "pass" : "fail" : "unknown"} history=${history.join(",") || "none"} gate=${gate.ok ? "passed" : "rejected(" + gate.reason + ")"} human=${result.needsHumanReview || !gate.ok}`);
-    if (result.needsHumanReview || !gate.ok) console.log("This delivery needs a human review before it is merged.");
+    if (result.review === "skipped" && eligibleReviewRecovery(pr, loadRunState(runDir), runDir)?.cause === "busy")
+      console.log(`Review blocked. After the reviewer is free, with consent run: agent-lyceum resume ${first.runId} -p ${pr.name} (no follow-up).`);
+    else if (result.needsHumanReview || !gate.ok) console.log("This delivery needs a human review before it is merged.");
   } finally {
     cancel.dispose();
     lease.release();
@@ -1412,7 +1414,8 @@ review
       else {
         console.log(`reject ${res.reason}: ${res.detail}`);
         if (c.state?.review && pipelineReviewPending(pr, c.state, c.runDir)) {
-          console.error(`With consent after restoring runtime access: agent-lyceum resume ${implRunId} -p ${pr.name} without follow-up text. Recheck the gate.`);
+          const when = eligibleReviewRecovery(pr, c.state, c.runDir)?.cause === "busy" ? "the reviewer is free" : "restoring runtime access";
+          console.error(`With consent after ${when}: agent-lyceum resume ${implRunId} -p ${pr.name} without follow-up text. Recheck the gate.`);
         } else if (REVIEW_NEXT[res.reason]) console.error(`Next: ${REVIEW_NEXT[res.reason]}`);
       }
       process.exit(res.ok ? 0 : 1);
