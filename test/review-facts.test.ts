@@ -136,8 +136,18 @@ describe("collectFacts", () => {
     expect(collectFacts(input()).implAgents).toEqual(["fe-member", "lead", "qa-member"]);
   });
 
+  it("allows resume with a separate same-runtime reviewer while rejecting the implementation role", () => {
+    fx = makeReviewFixture({ reviewerRuntime: "claude-code" });
+    const project = fx.env.project();
+    project.pipeline = { enabled: true, reviewer: "fe-member", maxReviewRounds: 2 };
+    const check = () => reviewPreflight(project, fx.runDir, loadRunState(fx.runDir), undefined, () => {});
+    expect(check).not.toThrow();
+    project.pipeline.reviewer = "lead";
+    expect(check).toThrow(/reviewer is an implementer/);
+  });
+
   it("reports legacy budget and reviewer conflicts together before waking", () => {
-    fx = makeReviewFixture({ wakes: [wake("lead", { runtime: "claude-code" }), wake("lead", { round: 2, runtime: "codex" })] });
+    fx = makeReviewFixture({ crossRuntime: true, wakes: [wake("lead", { runtime: "claude-code" }), wake("lead", { round: 2, runtime: "codex" })] });
     const project = fx.env.project();
     project.pipeline = { enabled: true, reviewer: "fe-member", maxReviewRounds: 2 };
     for (const n of [1, 2]) appendEntry(fx.ledger, {

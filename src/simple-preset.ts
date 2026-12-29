@@ -198,8 +198,8 @@ export function planSimplePreset(d: SimpleEnvironment, options: SimpleOptions = 
     return r.installed === "yes" && r.signedIn === "yes" && r.json === "yes" && r.resume === "yes";
   });
   const developer = options.developer ?? ready[0] ?? null;
-  const second = ready.find(engine => engine !== developer);
-  let reviewer = options.reviewer === "none" || !d.commands.length ? null : second ?? null;
+  const selected = options.reviewer ?? ready.find(engine => engine !== developer);
+  let reviewer = selected && selected !== "none" && ready.includes(selected) && d.commands.length ? selected : null;
   const limits: string[] = [];
   if (approval) limits.push("Verification uses a dedicated worktree at approved local commit " + approval.commit + " without fetching origin.");
   else if (d.commit && !d.localOnly) limits.push(uncertainBase);
@@ -225,12 +225,13 @@ export function planSimplePreset(d: SimpleEnvironment, options: SimpleOptions = 
       if (match.state === "needsApproval") return { code: "consent_required", message: "Inspect local HEAD and its scripts and hooks before supplying --approve-local-commit <full SHA>." };
     }
     if (!developer || !ready.includes(developer)) return { code: "runtime_missing", message: "Install and sign in to a supported Codex or Claude Code CLI with JSON and resume support." };
-    if (options.reviewer && options.reviewer !== "none" && options.reviewer !== reviewer) return { code: "review_unavailable", message: "Requested review requires verification commands and a different signed-in runtime." };
+    if (options.reviewer && options.reviewer !== "none" && options.reviewer !== reviewer) return { code: "review_unavailable", message: "Requested review requires verification commands and a signed-in runtime." };
     if (options.acceptRuntimeAccess !== true) return { code: "consent_required", message: d.access.message + " Confirm with --accept-runtime-access." };
     return undefined;
   }
   const error = refusal();
   if (!reviewer) limits.push(options.reviewer === "none" ? "Independent review disabled by request." : "No qualified independent reviewer.");
+  else if (reviewer === developer) limits.push("Review uses a separate read-only session on the same runtime.");
   else limits.push("Review uses the other runtime. A passing review is not guaranteed.");
   return { ...d, approval, name, managed, developer, reviewer, limits, accepted: options.acceptRuntimeAccess === true, error, previousApproval: prior?.approval, previousCommands: prior?.commands };
 }
@@ -240,9 +241,9 @@ export type SimplePlan = ReturnType<typeof planSimplePreset>;
 // Only pass a freshly computed in-process plan, never a deserialized client payload.
 export function applySimplePreset(plan: SimplePlan) {
   if (plan.error) throw new Error(plan.error.message);
-  const { home, name, developer, reviewer } = plan;
+  const { home, name, developer } = plan;
   assertName("project", name);
-  if (!plan.accepted || !developer || !plan.repo || developer === reviewer) throw new Error("Invalid simple preset");
+  if (!plan.accepted || !developer || !plan.repo) throw new Error("Invalid simple preset");
   if (!plan.approval || !plan.previousCommands) return applyChecked(plan);
   const { root } = projectPaths(home, name);
   assertRealChain(home, path.join(root, LOCKS_DIR));
@@ -264,7 +265,14 @@ function applyChecked(plan: SimplePlan, lease?: ReturnType<typeof acquireProject
   if ((!access.fresh && !access.allowed) || access.fresh !== plan.access.fresh) throw new Error("Access changed. " + access.message);
   if (!access.fresh) {
     const global = loadGlobal(home);
-    if ((plan.managed && ["coordinator", "inspector"].some(key => Object.hasOwn(global.agents, key))) || Object.hasOwn(global.agents, "developer") || (reviewer && Object.hasOwn(global.agents, "reviewer"))) {
+    const roles = ["developer", ...(plan.managed ? ["coordinator", "inspector"] : []), ...(reviewer ? ["reviewer"] : [])];
+    // An explicit shared runtime can reuse model pins, never grants or a fallback chain.
+    if (roles.some(name => {
+      const pin = global.agents[name];
+      if (!pin) return false;
+      return developer !== reviewer || !pin.model || (pin.runtime !== undefined && pin.runtime !== developer) ||
+        !!pin.fallback?.length || Object.keys(pin).some(k => !["model", "runtime", "effort", "fallback"].includes(k));
+    })) {
       throw new Error("Existing global role would change preset permissions. Use a separate home.");
     }
   }

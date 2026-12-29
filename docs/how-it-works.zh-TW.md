@@ -142,7 +142,7 @@ lead 可以讓一位成員同時處理幾個互不相依的 task：該成員會�
 
 對一個 agent 做完事的專案，`review submit` 與 `review gate` 為交付提供一次綁定確切 commit 的獨立唯讀審查。它是選用的：未要求獨立審查時，run 的一切都不變。設計見 [spec 35](specs/35-independent-review-gate.md)；第一版以它取代 [spec 31](specs/31-solo-reviewer.md) 的同 run reviewer。
 
-**流程。** 實作 run 結束並提交（`result_branch`）→ verify 通過 → 由另一個 runtime 獨立審查 → 交付前檢查 review gate。verdict 若是 `changes_requested`，在 follow-up run 修正、讓 verify 在新 head 通過，再送審。每次送審都是新的 review id：不會 resume，也不會沿用舊 verdict。兩次 `changes_requested` 後第三次送審會被拒絕（`retry-limit`），請用新 run 重做任務。
+**流程。** 實作 run 結束並提交（`result_branch`）→ verify 通過 → 另開 session 獨立審查 → 交付前檢查 review gate。verdict 若是 `changes_requested`，在 follow-up run 修正、讓 verify 在新 head 通過，再送審。每次送審都是新的 review id：不會 resume，也不會沿用舊 verdict。兩次 `changes_requested` 後第三次送審會被拒絕（`retry-limit`），請用新 run 重做任務。
 
 **送審做什麼。**
 
@@ -155,7 +155,7 @@ lead 可以讓一位成員同時處理幾個互不相依的 task：該成員會�
 
 **Ledger。** `<Data>/projects/<project>/review-ledger.jsonl`，只能附加，每次審查一行 JSON，在獨占鎖下寫入。欄位：`v`、`impl_run_id`、`review_id`、`base`、`head`、`input_digest`、`verify_head`（head；專案沒有 verify 指令時為 null）、`impl_runtime`、`reviewer_runtime`、`reviewer_model`、`verdict`、`attempt_no`、`at`，以及 runtime 有回報時才有的 `usage`。只放 SHA、digest、id 與 runtime 名稱，不放本機路徑。`reviewer_runtime` 是實際回覆的 runtime（含 fallback 之後）。`impl_runtime` 是該 run 裡任何 agent 成功且非唯讀的喚醒所跑過的每個 runtime，排序後以 `,` 串接。Solo 即使沒有 fallback chain 也記錄實際 runtime。Team 缺少喚醒紀錄時沿用目前設定的 runtime。無法解析的行會讓 gate 拒絕（`ledger-corrupt`），不會略過。
 
-**Gate。** `review gate` 每次都重新計算，不信任先前的 pass：branch 尖端仍是 head、tree 仍與 verify 相符、需求 digest 未變，並以專案當下的 `verify` 設定為準。Solo 一律需要跨 runtime 審查，Team 在 `verify.cross_runtime: true` 或 `verify.require_solo_review: true` 時也需要。同一個 head 有多筆審查時以最新一筆為準。原因見[命令](commands.zh-TW.md#review)。除了純 gate 的原因，事實收集不全時還會印出 `not-git` 與 `requirements-*`，以及 `ledger-corrupt`。`runtime-missing` 有兩種意思（沒記 reviewer 的 runtime，或實作者的 runtime 不明），請看 detail。需要跨 runtime 審查時，reviewer 的 runtime 必須在整個集合之外：reviewer 設定在其中時 `submit` 拒絕，fallback 落到其中時不寫紀錄；gate 在 reviewer 記錄的 runtime 屬於審查時記下的集合、或 run 現在的集合時拒絕。run 沒有任何成功的寫入喚醒時，`submit` 改以 `runtime-policy` 拒絕。Solo 送審和交付都會檢查審查次數上限。gate 的 `Next:` 提示印在 stderr。
+**Gate。** `review gate` 每次都重新計算，不信任先前的 pass：branch 尖端仍是 head、tree 仍與 verify 相符、需求 digest 未變，並以專案當下的 `verify` 設定為準。獨立 reviewer 可使用相同模型和 runtime。Solo 共用 runtime 時會記錄 reviewer 身分。設定 `verify.cross_runtime: true` 或 `verify.require_solo_review: true` 時強制跨 runtime。同一個 head 有多筆審查時以最新一筆為準。原因見[命令](commands.zh-TW.md#review)。除了純 gate 的原因，事實收集不全時還會印出 `not-git` 與 `requirements-*`，以及 `ledger-corrupt`。`runtime-missing` 有兩種意思（沒記 reviewer 的 runtime，或實作者的 runtime 不明），請看 detail。需要跨 runtime 審查時，reviewer 的 runtime 必須在整個集合之外：reviewer 設定在其中時 `submit` 拒絕，fallback 落到其中時不寫紀錄；gate 在 reviewer 記錄的 runtime 屬於審查時記下的集合、或 run 現在的集合時拒絕。run 沒有任何成功的寫入喚醒時，`submit` 改以 `runtime-policy` 拒絕。Solo 送審和交付都會檢查審查次數上限。gate 的 `Next:` 提示印在 stderr。
 
 **run 仍是 partial。** gate 通過不會改動實作 run：它仍是 `partial`，因為既有防線沒有被關閉，也沒有新增階段：受跨 runtime 把關的 run（`verify.cross_runtime: true`），或 `verify.require_solo_review: true` 的專案且交付改了檔案，仍以 `partial` 結束。gate 是交付前另外查的一個答案。
 

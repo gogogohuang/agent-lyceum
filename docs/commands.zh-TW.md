@@ -15,16 +15,16 @@
 - `--dir repo`：repo 位置（預設是目前目錄）。至少要有一個 commit，且 Node 需為 22 以上。
 - `--name project`：專案名稱（預設是 repo 的資料夾名稱）。`project add` 的名稱由參數指定。
 - `--developer codex|claude-code`：負責實作的 runtime。省略時，採用第一個已安裝、已登入，且支援 JSON 輸出與 resume 的 runtime，Codex 優先於 Claude Code。
-- `--reviewer codex|claude-code|none`：獨立審查者。必須是另一個 runtime，且同樣可用。省略時，另一個 runtime 可用就採用；`none` 表示不做審查。
+- `--reviewer codex|claude-code|none`：獨立審查者。可明確選擇與實作者相同的 runtime，且必須可用。省略時，另一個 runtime 可用就採用；`none` 表示不做審查。
 - `--accept-runtime-access`：你的同意。agent、審查者，以及選擇或評估 Skill 的[語意呼叫](#語意呼叫)，都沿用你目前的 runtime 登入，且沒有作業系統層級的讀取隔離。這些程序可能讀取你帳號能讀的其他專案、記憶與憑證，並把資料送給各自的供應商。在新的或空的 Data 目錄，同意後會保存到其中的 `access.json`。既有的 Data 目錄必須已有這個檔案，而且仍要加上這個旗標。它不能覆蓋 `runtime_access: require-read-isolation`。見 [Runtime 存取同意](#runtime-存取同意)。
 - `--dry-run`：只印出計畫，不寫入任何東西。即使計畫會被拒絕，結束碼仍是 `0`，請看其中的 `error`。
 - `--json`：以單行 JSON 輸出。不加時輸出同一份 JSON，但有縮排。
 
 **拒絕時。** 結果會有 `error`（`code` 與 `message`），結束碼為 `1`，不會寫入 home、專案或信任設定。代碼有 `consent_required`（未同意、既有 Data 目錄沒有已保存的同意、要求讀取隔離，或 `package.json` 與已提交的版本不同）、`runtime_missing`、`review_unavailable`（你指定的審查者無法使用，不會自動換成別的）、`ambiguous_project`（repo 已註冊）、`usage` 與 `setup_failed`（套用時檢查失敗，暫存檔案會移除）。
 
-**保留既有設定。** 既有的 `team.yaml`、專案與 persona 都不會被更動。專案已存在時會拒絕；home 的全域 agent 庫已有 `developer` 角色，或要設定審查者而已有 `reviewer` 角色時，也會拒絕。不加 preset 的 `init` 與 `project add` 行為不變。
+**保留既有設定。** 既有的 `team.yaml`、專案與 persona 都不會被更動。專案已存在時會拒絕；home 的全域 agent 庫已有 `developer` 角色，或要設定審查者而已有 `reviewer` 角色時，也會拒絕。明確共用 runtime 時，允許沿用僅指定模型、相符 runtime 與 effort 的偏好，仍拒絕額外權限或備援鏈。不加 preset 的 `init` 與 `project add` 行為不變。
 
-**何時不啟用驗證。** preset 會用已提交的 `package.json` 裡的 `typecheck`（或 `type-check`）、`lint`、`test` script 啟用[驗證](configuration.zh-TW.md#驗證verify)。兩種寫法並存時只跑 `typecheck`。這些 script 與它們的 `pre`／`post` hook 在沙箱外執行，請先在 dry run 裡看過內容。以下情況不啟用驗證：沒有這些 script、`npm` 無法執行，或 repo 有 `origin` remote 或快取的 `origin` ref（此時 run 可能從不同於檢查時的 commit 開始）。[Solo pipeline](#solo-pipeline)（自動獨立審查）同時需要驗證指令與可用的第二個 runtime，所以只要驗證未啟用，或使用 `--reviewer none`，它就不啟用。原因列在計畫的 `limits`。
+**何時不啟用驗證。** preset 會用已提交的 `package.json` 裡的 `typecheck`（或 `type-check`）、`lint`、`test` script 啟用[驗證](configuration.zh-TW.md#驗證verify)。兩種寫法並存時只跑 `typecheck`。這些 script 與它們的 `pre`／`post` hook 在沙箱外執行，請先在 dry run 裡看過內容。以下情況不啟用驗證：沒有這些 script、`npm` 無法執行，或 repo 有 `origin` remote 或快取的 `origin` ref（此時 run 可能從不同於檢查時的 commit 開始）。[Solo pipeline](#solo-pipeline)（自動獨立審查）同時需要驗證指令與可用的審查 runtime，所以只要驗證未啟用，或使用 `--reviewer none`，它就不啟用。原因列在計畫的 `limits`。
 
 **已核准的指令改變時。** 使用 `--approve-local-commit <完整 SHA>` 時，註冊會固定一個 commit 和它的指令。換了 commit，或新版 CLI 在同一個 commit 偵測到其他 script（例如 `type-check`），都要重新核准，在那之前專案不會啟動 run。先用 `init --preset managed --dry-run --json` 預覽：`previousApproval` 和 `previousCommands` 是原本核准的內容，`committedCommands`（或 `commands`）是目前 commit 會執行的指令。原本的核准仍能用它自己的 commit 驗證、且設定相符時，才會有前兩個欄位。沒有固定 commit 且 repo 沒有 `origin` 的專案，如果只是 CLI 的偵測結果改變，會保留原本的指令：重跑設定只會列出 `previousCommands`，不做任何變更；核准完整 SHA 後才加入新指令，並把專案固定在該 commit。看過兩份清單後，再帶完整 SHA 取代核准與指令。SHA 代表核准該 commit 偵測到的所有指令，所以更新 CLI 後，即使 SHA 沒變也要重新預覽。以舊核准啟動的 run 無法接續。
 
@@ -636,7 +636,7 @@ node "$LYCEUM_CLI" tidy -p demo --undo-reuse <report-id>
 
 #### Solo 審查證據
 
-送審前請設定至少一項 `verify.commands`，並選擇不同 runtime 的 reviewer。`state.json` 保存指令名稱、個別與整組設定的雜湊、結束碼及紀錄路徑。系統在驗證時對原始任務、依序排列的追加指令及該 tree 的專案規範計算摘要，並將結果綁定到提交版本。指令、需求、head 或 tree 變動時要重新驗證。舊 run 缺少這些證據時，可用以 `completed` 結束的 follow-up 重新驗證。缺少實際 runtime 紀錄時須另開 run。
+送審前請設定至少一項 `verify.commands`，並選擇未參與實作的 reviewer。`state.json` 保存指令名稱、個別與整組設定的雜湊、結束碼及紀錄路徑。系統在驗證時對原始任務、依序排列的追加指令及該 tree 的專案規範計算摘要，並將結果綁定到提交版本。指令、需求、head 或 tree 變動時要重新驗證。舊 run 缺少這些證據時，可用以 `completed` 結束的 follow-up 重新驗證。缺少實際 runtime 紀錄時須另開 run。
 
 Reviewer 需在最後一行 `REVIEW_VERDICT:` 前提供一行 `REVIEW_EVIDENCE:` JSON。從提示的 `Review target JSON` 複製 `review_id`、`head`、`tree`、`input_digest`、`verify_index`、`verify_digest` 和 `required`，再加入兩個陣列。
 
@@ -663,7 +663,7 @@ Reviewer 需在最後一行 `REVIEW_VERDICT:` 前提供一行 `REVIEW_EVIDENCE:`
 | `verify-missing` | run 須驗證，但缺少綁定 tree 的成功驗證紀錄。只有回報 `completed` 的 run 才會跑 verify：回報 `partial` 的 run 沒有 verify 紀錄，用一個以 `completed` 結束的 follow-up 續跑它 |
 | `verify-stale` | verify 期間或之後檔案又改了：head 的 tree 不是 verify 跑的那份 |
 | `runtime-missing` | 兩種意思，以 detail 區分：審查沒有記 reviewer runtime，或實作者的 runtime 不明（`verify.cross_runtime` 開啟時需要） |
-| `runtime-policy` | 需要跨 runtime 審查（Solo、`verify.cross_runtime: true` 或 `verify.require_solo_review: true`），而 reviewer 設定在、或實際回覆於該 run 跑過的任一 runtime（`impl_runtime`：run 裡任何 agent 成功且非唯讀的喚醒所跑過的每個 runtime）。設定在其中時 `submit` 在呼叫前就拒絕；fallback 落到其中時不寫紀錄。run 沒有記錄這類喚醒時，`submit` 也印這個；gate 對這種情況印 `runtime-missing` |
+| `runtime-policy` | 需要跨 runtime 審查（`verify.cross_runtime: true` 或 `verify.require_solo_review: true`），而 reviewer 設定在、或實際回覆於該 run 跑過的任一 runtime（`impl_runtime`：run 裡任何 agent 成功且非唯讀的喚醒所跑過的每個 runtime）。設定在其中時 `submit` 在呼叫前就拒絕；fallback 落到其中時不寫紀錄。run 沒有記錄這類喚醒時，`submit` 也印這個；gate 對這種情況印 `runtime-missing` |
 | `verdict-changes_requested` / `verdict-fail` | 該 head 最新一次審查不是 pass |
 | `retry-limit` | 已用完要求修改的次數（預設兩次）。Solo 交付時也會核對次數 |
 | `requirements-too-large` / `requirements-not-text` / `requirements-unreadable` | 審查輸入建不起來（需求超過 256 KiB、不是合法文字、讀不到）；只在 digest 因此缺少時取代 `stale-input` |
@@ -762,7 +762,7 @@ node "$LYCEUM_CLI" eval tasks --run <id> --json  # 單一 run，JSON 輸出
 - **每個任務。** run id 與名稱、`solo`（`run --agent` 或 Solo 預設）或 `team`、紀錄到的 runtime／model、outcome、結束原因（從未結束的 run 為 `interrupted`）、起訖耗時（重開過的包含 follow-up 之間的等待）、attempt 數（含被強制終止而未寫入紀錄的 wake）、失敗 attempt、retry（同一次 wake 內重叫同一模型）、fallback（切換到備援）、被中斷的 wake、reopen、驗證失敗、`changes_requested` 次數、退回次數（`log.jsonl` 中被退回的 `done` 加上 `changes_requested`；沒有 log 為 `n/a`），以及目前段落的 `done_rejections`。用過 `--max-rounds` 的 run 另列輪數與上限、專案的值，以及每次覆寫和理由；`--json` 的每個任務都有 `roundLimit`（`source` 為 `project` 或 `run`）。
 - **Token。** input、output、cache read、cache write，按 runtime 分列，不跨 runtime 相加。input 只存在於 `wake-metrics.jsonl`，codex 的 cache 計數也是。`(n/m)` 表示 *m* 次 attempt 中只有 *n* 次回報該值，`n/a` 表示都沒有回報。不估算金額。
 - **驗證與審查。** `verification` 是最後一次重開之後的最後一次 verify 結果。`review` 是那之後每位 reviewer 的最新 verdict（取最差者）。只有紀錄能證明 reviewer 的 runtime 與所有實作者都不同時才採計；run 有固定 `review_head` 時只採計該 commit；`pass` 另需 run 已完成。其餘為 `unknown`。若審查關卡讓 run 停在 partial 則為 `pending`，即使另有 `pass` 紀錄。run 沒有記錄的一律是 `unknown`；`eval tasks` 不會回報 `not_required`。
-- **獨立審查（`review submit`）。** `review-ledger.jsonl` 的紀錄以 run id 併回實作任務，同一個 `review_id` 只算一次。最後一次重開之後、針對目前交付 head 的最新一筆決定 `review`，優先於 run 自己的紀錄；前提是它的 `input_digest` 與目前的需求（task、follow-up、repo 指引檔）相同，且依 ledger 與 wake 紀錄，reviewer 的 runtime 都不是寫程式用過的（寫入型 wake 沒有紀錄 runtime 時視為無法確認）。與 run 的 outcome 無關，也不改寫 run：停在 `partial` 等這次審查的 run 顯示 `outcome=partial review=pass`。有固定 `review_head` 時必須相符。`gate` 是另外的第三個值：`review gate`（同一套程式）現在的答案，`passed`、`rejected` 附原因代碼、`unknown`，ledger 沒有該 run 的審查時為 `n/a`。因為是當下重算，result branch 之後被刪除或移動的交付會是 `rejected(head-moved)`。每一筆 `changes_requested` 都計入 `changesRequested` 與 `sentBack`。審查 usage 以 `review tokens (partial)` 按 reviewer runtime 另列，不併入任務 token；output 最高的排行兩者相加。被拒絕、失敗與 fallback 的嘗試不在 ledger。ledger 有無法解析的行或讀不到時，所有 `review` 都是 `unknown`（`ledgerCorrupt=1`，或 `ledgerError` 附錯誤代碼）。
+- **獨立審查（`review submit`）。** `review-ledger.jsonl` 的紀錄以 run id 併回實作任務，同一個 `review_id` 只算一次。最後一次重開之後、針對目前交付 head 的最新一筆決定 `review`，優先於 run 自己的紀錄；前提是它的 `input_digest` 與目前的需求（task、follow-up、repo 指引檔）相同，且 ledger 與 wake 紀錄能確認審查使用不同 runtime，或由獨立的 Solo 唯讀角色執行（寫入型 wake 沒有紀錄 runtime 時視為無法確認）。與 run 的 outcome 無關，也不改寫 run：停在 `partial` 等這次審查的 run 顯示 `outcome=partial review=pass`。有固定 `review_head` 時必須相符。`gate` 是另外的第三個值：`review gate`（同一套程式）現在的答案，`passed`、`rejected` 附原因代碼、`unknown`，ledger 沒有該 run 的審查時為 `n/a`。因為是當下重算，result branch 之後被刪除或移動的交付會是 `rejected(head-moved)`。每一筆 `changes_requested` 都計入 `changesRequested` 與 `sentBack`。審查 usage 以 `review tokens (partial)` 按 reviewer runtime 另列，不併入任務 token；output 最高的排行兩者相加。被拒絕、失敗與 fallback 的嘗試不在 ledger。ledger 有無法解析的行或讀不到時，所有 `review` 都是 `unknown`（`ledgerCorrupt=1`，或 `ledgerError` 附錯誤代碼）。
 - **彙總。** 各 outcome 與狀態的數量、以「有最終結果的任務」為分母的通過數（並列出占全部任務幾個）、任務與 review run 各自按 runtime 的 token、各 runtime 中 output token 最高（附回報該值的 attempt 數）與退回最多的各至多三個 run id、所有 failed、blocked、cancelled 或中斷的 run（含續跑後完成者），以及 metrics 讀取時排除的內容。round 不在 run 紀錄內的 metrics 列不計入。
 
 `retries` 需要 metrics 列，所以舊 run 顯示 `n/a`。審查通過不代表正確，任務之間的差異也不是因果。

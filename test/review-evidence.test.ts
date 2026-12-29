@@ -136,3 +136,26 @@ it("requires a new head, verification and review after a rejected change", async
   expect(await submit()).toMatchObject({ ok: true });
   expect(gate().ok).toBe(true);
 });
+
+it("accepts a separate same-runtime Solo review in a fresh read-only session and rechecks policy", async () => {
+  fx = makeReviewFixture({ reviewerRuntime: "claude-code" });
+  const result = await submitReview({
+    ...input(), reviewer: "fe-member", say: () => {},
+    invoker: async i => {
+      expect(i.sessionId).toBeUndefined();
+      expect(i.policy).toMatchObject({ allowDirs: [], allowFiles: [] });
+      return evidenceReply(i.userPrompt);
+    },
+  });
+  expect(result).toMatchObject({ ok: true, entry: { reviewer_agent: "fe-member", evidence: { read_only: true } } });
+  expect(gate().ok).toBe(true);
+  expect(await submitReview({ ...input(), reviewer: "lead" })).toMatchObject({ reason: "reviewer-is-implementer" });
+  const recorded = fs.readFileSync(fx.ledger, "utf8");
+  for (const reviewer_agent of ["lead", undefined]) {
+    fs.writeFileSync(fx.ledger, JSON.stringify({ ...JSON.parse(recorded), reviewer_agent }) + "\n");
+    expect(gate().ok).toBe(false);
+  }
+  fs.writeFileSync(fx.ledger, recorded);
+  fx.env.editProjectYaml(y => y.replace("verify:", "verify:\n  cross_runtime: true"));
+  expect(gate()).toMatchObject({ ok: false, reason: "runtime-policy" });
+});

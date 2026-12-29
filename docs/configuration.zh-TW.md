@@ -64,6 +64,20 @@ solo:
 
 明確指定模式時，請直接向 Skill 說明。混合依賴的 Epic 可優先選 Team，即使已設定 Solo 預設。
 
+## 共用模型
+
+初次設定 managed 專案時指定 `--developer codex --reviewer codex`，也可以兩者都選 `claude-code`。省略 reviewer 時仍會尋找第二個可用的 runtime。審查需要驗證指令。註冊後可在 `preferences.yaml` 為四個角色指定同一個支援的模型。這些偏好會套用到其他專案。
+
+```yaml
+agents:
+  developer:   { model: gpt-5 }
+  coordinator: { model: gpt-5 }
+  inspector:   { model: gpt-5 }
+  reviewer:    { model: gpt-5 }
+```
+
+Solo 每次正式審查都開全新唯讀 session，不沿用實作對話。參與該次執行的角色不能自審。明確設定 `verify.cross_runtime: true` 時，包含 fallback 在內都必須跨 runtime。Team 保留原有規則。所有成員都使用同一個 runtime 時，coordinator 仍可要求 inspector 審查，完成任務時不強制要求跨 runtime 的 pass。
+
 ## 單一 Agent 專案
 
 若自行設定單一角色，請指定該角色為 lead。

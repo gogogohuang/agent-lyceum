@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import { isRealDir, readRegularFileCappedNoFollow } from "./fs-util.js";
 import { criteria, digestOf, evidenceError } from "./review-evidence.js";
 import type { Verdict } from "./review-findings.js";
-import type { LedgerEntry } from "./review-ledger.js";
+import { independentSoloReviewer, type LedgerEntry } from "./review-ledger.js";
 import type { RunState } from "./run-store.js";
 import type { EvidenceBinding, EvidencePolicy } from "./solo-evidence.js";
 import { readSnapshot } from "./solo-evidence-finalize.js";
@@ -51,7 +51,7 @@ export function resolvePrior(root:string,state:RunState,policy:EvidencePolicy,bi
   const {data}=binding;
   requireValid(marker && marker.epoch===data.epoch && marker.nonce===data.nonce && state.run_id===data.run &&
     state.reopened?.at(-1)?.review_fix && deliveryId && entries.length===1 && entry?.v===2 && entry.evidence?.code &&
-    !entry.evidence.report && entry.reviewer_runtime.trim() && !entry.impl_runtime.split(",").includes(entry.reviewer_runtime) &&
+    !entry.evidence.report && independentSoloReviewer(entry, state) &&
     /^[\w-][\w.-]*$/.test(entry.review_id) && isRealDir(path.join(root,"reviews")));
   const pointer=entry.evidence.code;
   const frozen=readSnapshot(root,pointer);

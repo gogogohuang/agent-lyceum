@@ -547,3 +547,26 @@ it("renews changed commands against real commits", async () => {
   expect(applySimplePreset(plan)).toMatchObject({ updated: true });
   expect(JSON.parse(fs.readFileSync(config, "utf8")).commands.map((c: { run: string }) => c.run)).toEqual(["npm run type-check", "npm run lint"]);
 }, 20000);
+
+it("supports one explicitly selected runtime and model for all four managed roles", async () => {
+  const d = await detect();
+  d.runtimes["claude-code"].installed = "no";
+  const selection = { ...options, managed: true, developer: "codex", reviewer: "codex" } as const;
+  const plan = planSimplePreset(d, selection);
+  expect(plan.error).toBeUndefined();
+  applySimplePreset(plan);
+  fs.mkdirSync(path.join(root, "config"), { recursive: true });
+  const roles = ["developer", "coordinator", "inspector", "reviewer"];
+  fs.writeFileSync(path.join(root, "config/preferences.yaml"), "agents:\n" + roles.map(r => "  " + r + ": { model: gpt-5 }\n").join(""));
+  const project = resolveProject(home, plan.name);
+  expect(validateProject(project).ok).toBe(true);
+  for (const role of roles) {
+    const agent = role === "reviewer" ? resolveCallAgent(home, role, plan.name) : project.agents[role];
+    expect(agent).toMatchObject({ runtime: "codex", model: "gpt-5" });
+  }
+  const retry = planSimplePreset(await detect(), selection);
+  expect(applySimplePreset(retry)).toMatchObject({ reused: true });
+  const file = path.join(root, "config/preferences.yaml");
+  fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("reviewer: {", "reviewer: { allow_web: fetch,"));
+  expect(() => applySimplePreset(retry)).toThrow(/preset permissions/);
+});

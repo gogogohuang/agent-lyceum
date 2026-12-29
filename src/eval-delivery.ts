@@ -1,4 +1,4 @@
-import type { LedgerEntry } from "./review-ledger.js";
+import { independentSoloReviewer, type LedgerEntry } from "./review-ledger.js";
 import type { RunState } from "./run-store.js";
 import type { GateStatus, TaskRow } from "./eval-tasks.js";
 import type { RecoveryEvent } from "./recovery.js";
@@ -54,11 +54,7 @@ export function delivery(
     e.attempt_no === i + 1 &&
     e.v === 2 &&
     e.impl_runtime.trim() &&
-    e.reviewer_runtime.trim() &&
-    !e.impl_runtime
-      .split(",")
-      .map((s) => s.trim())
-      .includes(e.reviewer_runtime.trim());
+    independentSoloReviewer(e, state);
   const first = trustworthy && entries[0] && independent(entries[0], 0) ? entries[0] : undefined;
   const latest = entries.at(-1);
   const returned = first?.verdict === "changes_requested";

@@ -144,7 +144,7 @@ function group(playbook: string, runs: SoloRun[], ledger: Ledger) {
     if (
       !conflicts.length && !ledger.corrupt && !ledger.error &&
       reviews[0]?.verdict === "changes_requested" && reviews[0].attempt_no === 1 && reviews[1]?.attempt_no === 2 &&
-      independentReviews(reviews.slice(0, 2), allWakes(state), w => metrics.get(w.round)?.runtime ?? w.runtime)
+      independentReviews(reviews.slice(0, 2), allWakes(state), w => metrics.get(w.round)?.runtime ?? w.runtime, state.solo_agent)
     ) nextPass.push(reviews[1].verdict === "pass");
     for (const e of reviews) {
       if (e.findings) {

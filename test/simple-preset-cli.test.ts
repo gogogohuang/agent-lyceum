@@ -199,3 +199,11 @@ it("requires separate local commit approval for managed verification with origin
   expect(resolveProject(home, "demo").verify?.approval).toEqual(result.approval);
   expect(fs.existsSync(path.join(repo, ".git/FETCH_HEAD"))).toBe(false);
 }, 30000);
+
+it("accepts the same explicit runtime through managed detect and apply", () => {
+  const flags = ["--name", "demo", "--developer", "codex", "--reviewer", "codex"];
+  const plan = JSON.parse(invoke(["detect", ...flags], 0, setup));
+  expect(plan.data).toMatchObject({ developer: "codex", reviewer: "codex" });
+  expect(JSON.parse(invoke(["apply", ...flags, "--accept-runtime-access"], 0, setup)).ok).toBe(true);
+  expect(resolveProject(home, "demo").pipeline).toMatchObject({ enabled: true, reviewer: "reviewer" });
+});

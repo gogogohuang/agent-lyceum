@@ -10,7 +10,7 @@
 
 - **選擇適合任務的執行方式。** Solo 與 Team 共用專案設定、角色及知識。單一任務可交給一位 agent，需要協作時則由 lead 分派給多位成員。
 - **讓 agent 取得相關背景。** Persona（`AGENT.md`）定義角色，Skill 描述可重複使用的操作流程，Memory 保留經驗，專案 records 保存決策與教訓。Lyceum 在容量預算內選取相關的選用背景，並記錄實際載入的項目。
-- **驗證交付成果。** 執行預先設定的驗證指令，由不同 runtime 的獨立 agent 審查已提交的版本，再透過 Delivery Gate 檢查 review 及證據是否仍然有效。
+- **驗證交付成果。** 執行預先設定的驗證指令，由獨立的唯讀 agent 審查已提交的版本，再透過 Delivery Gate 檢查 review 及證據是否仍然有效。
 - **跨任務累積知識。** Agent 保留有範圍限制的記憶，也能提出 lesson 與 decision。經審查的知識可透過明確的 review 與 tidy 流程整理進專案 records、agent Memory 或專案 Skill。
 - **管理權限與 runtime 存取。** Agent 有各自的寫入範圍、通信限制及網路存取設定。Team lead 維護共用規則與 records，獨立 reviewer 對審查目標只有讀取權限。支援的限制由 OS 沙箱強制執行。見[寫入範圍](docs/write-scope.zh-TW.md)。
 - **追蹤與恢復執行。** 檔案信箱、run 狀態、context manifest、驗證 log 與審查 ledger 都可查閱。可繼續中斷的任務、在符合條件時使用備援模型，並透過 Skill 或瀏覽器檢視成本及品質。
@@ -53,10 +53,10 @@ npx agent-lyceum-skill@latest remove
 
 1. **Classify 與 Assemble（分類與組裝）** — 依專案背景規則選取 playbook、Persona、相關 Skill 與 Memory。
 2. **Implement 與 Verify（實作與驗證）** — agent 完成任務後，由 dispatcher 執行已設定的驗證指令。
-3. **Review（獨立審查）** — 由不同 runtime 的全新唯讀 reviewer，依任務要求、驗證及 repo 規範審查已提交的版本。
+3. **Review（獨立審查）** — 由另開全新 session 的唯讀 reviewer，依任務要求、驗證及 repo 規範審查已提交的版本。
 4. **Fix 與重新審查** — 將驗收範圍內的阻擋問題交回實作者修正，每次交付最多一或兩輪審查（預設兩輪）。
 
-即使實作標示為 `completed`，仍應確認 review 結果與 `needs_human_review`。對於需要獨立審查的交付，唯讀的 Delivery Gate 會重新核對結果 branch 的 head、需求、通過驗證的 tree、審查證據及 runtime 獨立性。失敗或阻塞的 run 無法通過。見 [Solo pipeline](docs/commands.zh-TW.md#solo-pipeline) 與 [Independent review gate](docs/how-it-works.zh-TW.md#independent-review-gate)。
+即使實作標示為 `completed`，仍應確認 review 結果與 `needs_human_review`。對於需要獨立審查的交付，唯讀的 Delivery Gate 會重新核對結果 branch 的 head、需求、通過驗證的 tree、審查證據及 runtime 政策。失敗或阻塞的 run 無法通過。見 [Solo pipeline](docs/commands.zh-TW.md#solo-pipeline) 與 [Independent review gate](docs/how-it-works.zh-TW.md#independent-review-gate)。
 
 請 Lyceum 審查原 Run，依確認後的回饋續作。
 
@@ -115,7 +115,7 @@ dispatcher:
   max_instances: 4
 ```
 
-內建角色與 Persona 隨套件提供。已有第二個可用的審查 Runtime 時，預設啟用獨立審查。向 Skill 指定 Team 即可要求團隊協作。詳見[設定](docs/configuration.zh-TW.md)。
+內建角色與 Persona 隨套件提供。若已設定驗證，預設優先選用另一個可用的 runtime 審查。初次設定時明確指定 `--developer codex --reviewer codex`，即可讓四個角色共用 runtime，再依[設定說明](docs/configuration.zh-TW.md#共用模型)指定相同模型。向 Skill 指定 Team 即可要求團隊協作。詳見[設定](docs/configuration.zh-TW.md)。
 
 ## 主題
 

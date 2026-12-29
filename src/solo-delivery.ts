@@ -1,5 +1,5 @@
 import { resolveCallAgent } from "./call.js";
-import type { ResolvedProject } from "./config.js";
+import { loadProjectRaw, type ResolvedProject } from "./config.js";
 import { implRuntimesOf } from "./review-facts.js";
 import { deliveryEntries, ledgerPath, readLedger, requestId } from "./review-ledger.js";
 import type { RunState } from "./run-store.js";
@@ -53,11 +53,12 @@ export function reviewPreflight(p: ResolvedProject, dir: string, state: RunState
   let runtime: string | undefined;
   try {
     runtime = resolveCallAgent(p.home, reviewer, p.name).runtime;
-    if (!runtime || runtime === candidate || history.includes(runtime)) problems.push("no independent reviewer runtime");
+    const cross = loadProjectRaw(p.home, p.name).verify?.cross_runtime === true;
+    if (!runtime || (cross && (runtime === candidate || history.includes(runtime)))) problems.push("no independent reviewer runtime");
   } catch (e) {
     problems.push((e as Error).message);
   }
-  const info = `${legacy}Solo cross-runtime review: remaining=${remaining} history=${history.join(",") || "none"} next=${candidate} reviewer=${reviewer}/${runtime ?? "unknown"}`;
+  const info = `${legacy}Solo review: remaining=${remaining} history=${history.join(",") || "none"} next=${candidate} reviewer=${reviewer}/${runtime ?? "unknown"}`;
   if (problems.length) throw new Error(`${info}. ${problems.join(". ")}. Restore the original runtime and an independent reviewer, or seek human review.`);
   say(info);
 }
