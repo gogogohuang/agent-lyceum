@@ -390,7 +390,7 @@ export function buildRunReport(run: { dir: string; state: RunState }, project?: 
     outcome: o?.outcome,
     outcome_verified: o?.verified ?? false,
     outcome_note: s.outcome_note,
-    ...(s.skill_issue ? { skill_issue: s.skill_issue } : {}),
+    ...(s.skill_issue && s.review !== "fail" && s.review !== "exhausted" ? { skill_issue: s.skill_issue } : {}),
     ...(s.quota_resume?.status === "pending" ? { quota_due_at: s.quota_resume.dueAt } : {}),
     ...(s.needs_human_review ? { needs_human_review: true } : {}),
     ...(s.review ? { review: s.review } : {}),

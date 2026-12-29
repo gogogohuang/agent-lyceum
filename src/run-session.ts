@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { pauseRequested, requestPause } from "./run-pause.js";
 import { replayWarning, mayActExternally, needsReconciliation, recordScope } from "./wake-effects.js";
 import { pendingInvocationCleanup } from "./adapters/temporary-lifecycle.js";
-import { semanticSkills, skillDelivery } from "./semantic-session.js";
+import { semanticSkills, skillDelivery, recordSkillDelivery } from "./semantic-session.js";
 import {openIntent,type IntentSession} from "./intent-session.js";
 import { reconcileLocalTimeout } from "./timeout-receipt.js";
 import {prefixEvidence} from "./cache-eval.js";
@@ -576,6 +576,7 @@ export class RunSession {
       if (opts.followup || (resume.review === "skipped" && resume.review_reason === "fix-failed")) {
         state.review = undefined;
         delete state.skill_issue;
+        delete state.skill_delivery_issues;
         delete state.review_reason;
         delete state.review_rounds;
         state.needs_human_review = undefined;
@@ -668,7 +669,11 @@ export class RunSession {
       state.verify_done = this.evidence.marker;
     }
     // A failed selection left its input unread. Resume will select again.
-    if (resume?.end_reason === "paused") delete state.skill_issue;
+    if (resume?.end_reason === "paused") {
+      const pending = Object.values(state.skill_delivery_issues ?? {})[0];
+      if (pending) state.skill_issue = pending;
+      else delete state.skill_issue;
+    }
     state.pause_epoch = randomUUID().replaceAll("-", "");
     const saveState = () => saveRunState(runDir, state);
 
@@ -2038,8 +2043,8 @@ export class RunSession {
         if (response.ok && "summary" in auto) {
           const { loaded, issue } = skillDelivery(this.intentCalls.get(claim.id), "plans" in auto ? auto.plans : undefined, skillInput.explicit);
           log("skill_delivery", { agent: agent.name, runtime: c.runtime, round, loaded, issue });
+          recordSkillDelivery(state, agent.name, facts?.map(f => f.binding.taskId) ?? [], loaded, issue);
           if (issue) {
-            state.skill_issue = issue;
             say("  " + issue);
             this.note(issue);
           } else if (loaded.length) say("  已載入 Skill " + loaded.join(", "));

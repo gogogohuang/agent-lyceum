@@ -1,4 +1,4 @@
-import { skillDelivery } from "../src/semantic-session.js";
+import { recordSkillDelivery, skillDelivery } from "../src/semantic-session.js";
 import { dailySkills } from "../src/skill-assessment.js";
 import fs from "node:fs";
 import { choicePath } from "../src/instance-choice.js";
@@ -537,4 +537,17 @@ it("checks the final equivalent Skill per task and unit without dropping other r
   expect(check(plan("house"), plan("implementation", "other"))).toBeTruthy();
   expect(check(plan("house"), plan("implementation", "task", "other"))).toBeTruthy();
   expect(check(plan("implementation"), plan("house"))).toBeTruthy();
+});
+
+it("only clears a missed delivery when the same member loads Skills for that assignment", () => {
+  const state: Parameters<typeof recordSkillDelivery>[0] = {};
+  recordSkillDelivery(state, "a", ["1"], [], "missing A");
+  recordSkillDelivery(state, "b", ["1"], [], "missing B");
+  recordSkillDelivery(state, "a", ["2"], ["skill:x"]);
+  recordSkillDelivery(state, "a", ["1"], []);
+  expect(state.skill_issue).toBe("missing A");
+  recordSkillDelivery(state, "a", ["1"], ["skill:x"]);
+  expect(state.skill_issue).toBe("missing B");
+  recordSkillDelivery(state, "b", ["1"], ["skill:x"]);
+  expect(state).toEqual({});
 });

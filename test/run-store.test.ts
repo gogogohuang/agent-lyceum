@@ -1,3 +1,4 @@
+import { recordSkillDelivery } from "../src/semantic-session.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -189,4 +190,18 @@ describe("state.cooldowns", () => {
     fs.writeFileSync(path.join(d, "state.json"), JSON.stringify({ run_id: "r", cooldowns: "garbage" }));
     expect(loadRunState(d).cooldowns).toBeUndefined();
   });
+});
+
+it("preserves pending Skill deliveries across restarts and task ordering changes", () => {
+  const dir = tmp();
+  const state = newRunState({ run_id: "skills", project: "p" });
+  recordSkillDelivery(state, "worker", ["a", "b"], [], "missing");
+  saveRunState(dir, state);
+  const resumed = loadRunState(dir);
+  recordSkillDelivery(resumed, "worker", ["a"], ["skill:x"]);
+  expect(resumed.skill_issue).toBe("missing");
+  recordSkillDelivery(resumed, "worker", ["b", "a"], ["skill:x"]);
+  saveRunState(dir, resumed);
+  expect(loadRunState(dir).skill_issue).toBeUndefined();
+  expect(loadRunState(dir).skill_delivery_issues).toBeUndefined();
 });

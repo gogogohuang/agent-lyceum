@@ -83,8 +83,10 @@ describe("runPipelineReview: review_reason on the run state (spec 36 D-11)", () 
 
   it("fix-no-change: the follow-up committed nothing", async () => {
     fx = makeReviewFixture();
+    fx.setState(s => { s.skill_issue = "previous reviewer selection failed"; });
     await run(fx, { submit: reviewing(fx, ["changes_requested"]) });
     expect(loadRunState(fx.runDir)).toMatchObject({ review: "skipped", review_reason: "fix-no-change" });
+    expect(loadRunState(fx.runDir).skill_issue).toBeUndefined();
   });
 
   it("loop-guard: a review that never lands in the ledger", async () => {
@@ -188,6 +190,7 @@ describe("runPipelineReview", () => {
 
   it("is exhausted after two changes_requested and asks for a human", async () => {
     fx = makeReviewFixture();
+    fx.setState(s => { s.skill_issue = "old reviewer warning"; });
     const f = fx;
     const r = await runPipelineReview({
       ...common(f),
@@ -200,6 +203,11 @@ describe("runPipelineReview", () => {
     });
     expect(r).toMatchObject({ review: "exhausted", needsHumanReview: true, rounds: 2 });
     expect(loadRunState(f.runDir)).toMatchObject({ review: "exhausted", needs_human_review: true });
+    const state = loadRunState(f.runDir);
+    expect(state.skill_issue).toBeUndefined();
+    // Older runs can still have the warning persisted alongside a final verdict.
+    state.skill_issue = "old reviewer warning";
+    expect(buildRunReport({ dir: f.runDir, state }, f.env.project()).skill_issue).toBeUndefined();
   });
 
   it("records skipped and asks for a human when the review is refused", async () => {

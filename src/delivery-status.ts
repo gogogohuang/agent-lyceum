@@ -184,9 +184,13 @@ const states: Partial<Record<Reason, Delivery["state"]>> = {
 export function deriveDelivery(f: DeliveryFacts): Delivery {
   const head = f.gate?.run?.head;
   const evidence: Evidence = { verification: "unknown", review: "unknown", gate: "unknown", ...(head ? { head } : {}) };
-  if (f.run.skill_issue) {
+  // A completed negative verdict supersedes a prior reviewer launch failure.
+  if (f.run.skill_issue && f.run.review !== "exhausted" && f.run.review !== "fail") {
+    const next = f.run.end_reason === "done" ? "請檢查 Skill 選取與載入紀錄，排除原因後追加任務重新驗證與審查"
+      : f.run.end_reason === "paused" ? "請檢查 Skill 選取與載入紀錄，排除原因後續跑"
+      : "請檢查 Skill 選取與載入紀錄及目前執行狀態";
     return { state: "blocked", reason: "skill_unavailable", detail: f.run.skill_issue,
-      next: [{ text: "請檢查 Skill 選取與載入紀錄，排除原因後續跑" }], evidence };
+      next: [{ text: next }], evidence };
   }
   const reason = decision(f, evidence);
   const [detail, text] = messages[reason];

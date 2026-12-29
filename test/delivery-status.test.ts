@@ -420,3 +420,13 @@ it("blocks delivery even with passing evidence when semantic selection failed", 
     state: "blocked", reason: "skill_unavailable", detail: facts.run.skill_issue,
   });
 });
+
+it("distinguishes paused Skill selection from a completed review attempt", () => {
+  const facts = structuredClone(cases.find(c => c.name === "deliverable-reviewed")!.facts);
+  Object.assign(facts.run, { skill_issue: "missing", review: "skipped", end_reason: "done" });
+  expect(deriveDelivery(facts).next[0]?.text).toContain("追加任務");
+  facts.run.end_reason = "paused";
+  expect(deriveDelivery(facts).next[0]?.text).toContain("續跑");
+  Object.assign(facts.run, { end_reason: "done", review: "exhausted" });
+  expect(deriveDelivery(facts).reason).toBe("review_exhausted");
+});
