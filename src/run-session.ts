@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { pauseRequested, requestPause } from "./run-pause.js";
 import { replayWarning, mayActExternally, needsReconciliation, recordScope } from "./wake-effects.js";
 import { pendingInvocationCleanup } from "./adapters/temporary-lifecycle.js";
+import { failureSignal, verificationSource, rejectionKey, recoverySource } from "./solo-selection.js";
 import { semanticSkills, skillDelivery, recordSkillDelivery } from "./semantic-session.js";
 import {openIntent,type IntentSession} from "./intent-session.js";
 import { reconcileLocalTimeout } from "./timeout-receipt.js";
@@ -251,6 +252,7 @@ export interface RunOptions {
   /** Continue this earlier run (same run dir, sessions and counters) instead of starting a new one. */
   resume?: RunState;
   localReceipt?: string;
+  selectionEvidence?: string;
   /** Where the run's agents work, decided by `planWorkspace` before the run's lock was taken; the session never recomputes it. */
   plan: WorkspacePlan;
   /**
@@ -392,6 +394,7 @@ export class RunSession {
   /** The accepted `done` carried `open_pr: true` (only the lead can send `done`). */
   private readonly intentCalls = new Map<string,ContextCall>();
   private readonly intent?: IntentSession;
+  private readonly supplement?: ReturnType<typeof recoverySource>;
   private openPrRequested = false;
   private readonly prRunner: CommandRunner;
   /** Inbox mail each agent in the current batch is working on; it is marked read only after its output is routed. */
@@ -475,6 +478,11 @@ export class RunSession {
     // Each run gets its own memory directory per agent and (new runs) its own mailboxes.
     const project = bindRunProject(base, runDir, layout, resume?.instances, this.instanceChoice);
     this.intent = openIntent(project, resume?.reopened?.length ?? 0, task?.content, opts.followup?.text, opts.reviewFix);
+    if (opts.selectionEvidence !== undefined) {
+      if (!this.intent || !resume?.solo_agent || !resume.skill_issue || resume.end_reason !== "paused" || opts.followup)
+        throw Error("Selection evidence requires a paused structured Solo selection.");
+      this.supplement = recoverySource(opts.selectionEvidence, runId, this.intent.root.intent.contract.revision);
+    }
     // Where agents work was decided before the lock was taken and is kept for the run's resumes. A resumed run that uses worktrees
     // is refused early (before anything is written) when its repo can no longer give them.
     const { plan } = opts;
@@ -577,6 +585,7 @@ export class RunSession {
       if (opts.followup || (resume.review === "skipped" && resume.review_reason === "fix-failed")) {
         state.review = undefined;
         delete state.skill_issue;
+        delete state.selection_block;
         delete state.skill_delivery_issues;
         delete state.review_reason;
         delete state.review_rounds;
@@ -1831,14 +1840,34 @@ export class RunSession {
         };
         // Team notifications can have no assignment. Once assigned, an empty snapshot must still fail.
         const needsSelection = this.intent && !project.solo ? facts?.length !== 0 : !coordinate;
+        const units = useKnowledge && needsSelection && this.intent
+          ? this.intent.semanticUnits(facts ?? [], c.runtime, unread) : [];
+        const last = state.verify?.at(-1);
+        if (units.length && state.solo_agent && last && !last.passed && project.verify && state.verify_rejected?.includes(last.source)) {
+          const tree = await workingTreeHash(project, ws, { signal: opts.signal });
+          let requirements: string | undefined;
+          try {
+            if (tree) requirements = inputDigest(collectRequirements(runDir, project.dir, tree).parts);
+          } catch { /* No matching requirement snapshot. */ }
+          const source = verificationSource(state, tree, requirements, evidenceDigest(project.verify.commands), Date.now());
+          if (source) for (const unit of units) unit.sources.push(source);
+          else log("selection_evidence_gap", { round, reason: "verification binding unavailable or stale" });
+        }
+        if (this.supplement) for (const unit of units) unit.sources.push(this.supplement);
         const auto = useKnowledge && needsSelection
           ? this.intent ? await semanticSkills(this.intent, skillInput,
-              this.intent.semanticUnits(facts ?? [], c.runtime, unread),
+              units,
               { home:project.home, runtime:c.runtime, model:c.model, signal:opts.signal,
-                timeoutSec:project.dispatcher.wake_timeout_sec, isolated:state.isolated })
+                timeoutSec:project.dispatcher.wake_timeout_sec, isolated:state.isolated },
+              state.solo_agent ? { round, previous: state.selection_block, issue: this.resume?.skill_issue } : undefined)
             : runtimeSkills(skillInput)
           : {sources: [], roots: [], notes: []};
         if (this.intent && checkScope) inspect();
+        if (state.solo_agent && "summary" in auto && !opts.signal?.aborted) {
+          if ("block" in auto && typeof auto.block === "string") state.selection_block = auto.block;
+          else delete state.selection_block;
+          if ("trace" in auto && auto.trace) log("selection_blocked", { round, attempt: att.id, units: auto.trace });
+        }
         if (auto.notes.length) log("skill_selection", { agent: agent.name, runtime: c.runtime, round, reasons: auto.notes, selected: auto.sources.map(s => ({id:s.id, version:s.version})) });
         if ("summary" in auto) say(`  ${agent.name} (${c.runtime}) ${auto.summary}`);
         if ("failure" in auto && typeof auto.failure === "string" && !opts.signal?.aborted) {
@@ -3001,6 +3030,11 @@ export class RunSession {
       ...(!state.solo_agent || input_digest ? { commands_digest: evidenceDigest(verify.commands) } : {}),
       ...(input_digest ? { input_digest } : {}),
     };
+    if (state.solo_agent && !out.passed && out.failed) {
+      const signal = failureSignal(out.tails[out.failed.name] ?? "");
+      if (signal) record.selection_signal = signal;
+      record.selection_key = rejectionKey(state.run_id, record);
+    }
     if (state.recovery) saveVerification(runDir, state, record, currentHead(project, this.leadSpace));
     state.verify = [...(state.verify ?? []), record];
     if (out.passed) return { kind: "passed", record, cwd };

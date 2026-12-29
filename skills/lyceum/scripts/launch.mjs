@@ -140,6 +140,14 @@ async function hostTask(input, file, ctx, place, members, agent) {
       });
     }
     if (!input) return undefined;
+    const issue = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/(\d+)\/?$/i.exec(root.intent.request.trim());
+    if (issue && (root.authority.sources[0]?.text !== root.intent.request ||
+        !root.authority.sources.slice(1).some(s => s.id === "issue" + issue[1] && s.text.trim() !== issue[0] && !s.decision) ||
+        root.intent.contract.units.some(u => u.sourceId === "issue" + issue[1] && u.action.startsWith("write-")))) {
+      refuse("task_incomplete", "The issue link lacks a versioned requirement snapshot.", {
+        next: ["Read the issue and include sanitized requirements as issue" + issue[1] + " with updatedAt. Keep the original request first."],
+      });
+    }
     const real = fs.realpathSync(file);
     if (fs.lstatSync(file).isSymbolicLink() || !input.content.equals(Buffer.from(input.text)) ||
         [ctx.home, place.dir, place.git_root].some(dir => dir && real.startsWith(fs.realpathSync(dir) + path.sep)))
@@ -497,6 +505,16 @@ async function resume(ctx, opts) {
   const deliver = finished && !!follow;
   const dir = path.join(launchDir(ctx, NAME.test(ctx.name ?? "") ? ctx.name : id), `resume-${crypto.randomBytes(4).toString("hex")}`);
   const args = [id, "-p", ctx.project];
+  if (opts["selection-evidence"] !== undefined) {
+    if (!has.has("--selection-evidence")) refuse("unsupported_cli", "This CLI cannot accept selection evidence.");
+    if (!opts["confirm-recover"] || follow || !before.solo_agent || before.end_reason !== "paused" || opts.run !== id)
+      refuse("usage", "Selection evidence requires confirmed recovery of the exact paused Solo run without a follow-up.");
+    const file = path.resolve(opts["selection-evidence"]);
+    if (fs.realpathSync(file) !== file || [ctx.home, place.dir, place.git_root].some(dir => dir && file.startsWith(fs.realpathSync(dir) + path.sep)))
+      refuse("usage", "Use a private source outside the checkout and Home.");
+    readTask(file);
+    args.push("--selection-evidence", file);
+  }
   if (opts["local-receipt"] !== undefined) {
     if (!opts["confirm-recover"] || follow || before.end_reason !== "lead_failed" || !opts["local-receipt"].startsWith(id + ":")) {
       refuse("usage", "Local reconciliation requires the exact stopped Solo run and separate confirmation, without a follow-up.");
@@ -570,7 +588,7 @@ async function source(_ctx, opts) {
   const next = ["Tell the user the issue could not be read. Ask for its text or for access; do not guess its content or acceptance criteria."];
   let r;
   try {
-    r = await exec("gh", ["issue", "view", opts.issue, "--json", "number,title,body,url,state,comments"], { timeout: 60_000 });
+    r = await exec("gh", ["issue", "view", opts.issue, "--json", "number,title,body,url,state,comments,updatedAt"], { timeout: 60_000 });
   } catch (e) {
     return refuse("source_unreadable", e.code === "ENOENT" ? "The GitHub CLI (gh) is not installed." : e.message, { next });
   }
@@ -583,7 +601,7 @@ async function source(_ctx, opts) {
   }
   const { number, title, body, url, state } = issue;
   const comments = (issue.comments ?? []).map((c) => c.body);
-  return { number, title, body, url, state, comments, states_acceptance: /acceptance criteria|驗收/i.test([body, ...comments].join("\n")) };
+  return { number, title, body, url, state, updatedAt: issue.updatedAt, comments, states_acceptance: /acceptance criteria|驗收/i.test([body, ...comments].join("\n")) };
 }
 
 const text = { type: "string" };
@@ -592,7 +610,7 @@ const waiting = { "wait-ms": text, "poll-ms": text };
 if (isMain(import.meta.url)) {
   await main("launch", {
     run: { options: { "task-file": text, agent: text, team: flag, "allow-team": flag, "new-run": flag, ...waiting }, action: run },
-    resume: { options: { run: text, "allow-team": flag, "task-file": text, "confirm-recover": flag, "local-receipt": text, "new-run": flag, ...waiting }, action: resume },
+    resume: { options: { run: text, "allow-team": flag, "task-file": text, "confirm-recover": flag, "local-receipt": text, "selection-evidence": text, "new-run": flag, ...waiting }, action: resume },
     match: { options: { run: text, query: text, "query-file": text }, action: match },
     reconcile: { options: { name: text }, action: reconcile },
     source: { options: { issue: text }, local: true, action: source },

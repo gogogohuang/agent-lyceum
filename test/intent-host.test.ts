@@ -283,3 +283,22 @@ it("rebuilds the Core session from both pinned Host snapshots and rejects a chan
     env.cleanup();
   }
 });
+
+it("#575 requires an issue snapshot for a URL-only request and preserves confirmed pairs", () => {
+  const f = fixture();
+  f.intent.request = "https://github.com/example/demo/issues/557";
+  expect(send(f.task()).error?.code).toBe("task_incomplete");
+  const question = "補文件與註解？\n可以";
+  f.intent.clarifications.push("可以");
+  for (const [id, version, text] of [
+    ["confirmation", "turn-2", question],
+    ["issue557", "2026-01-02T00:00:00Z", "實作與獨審 1800 秒，其他 600 秒"],
+    ["user", "turn-1", f.intent.request],
+  ] as const) {
+    f.authority.sources.unshift({ id, version, text });
+    f.contract.sources.unshift({ id, version, quote: text });
+    f.intent.sources.unshift(id);
+  }
+  expect(send(f.task()).ok).toBe(true);
+  expect(box.runs()[0]!.received).toContain(JSON.stringify(f.authority));
+});

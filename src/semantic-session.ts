@@ -1,3 +1,4 @@
+import { selectionTrace } from "./solo-selection.js";
 import type { IntentSession } from "./intent-session.js";
 import type { SemanticSnapshot } from "./semantic-contract.js";
 import { createSemanticInvoker } from "./semantic-invoker.js";
@@ -9,10 +10,16 @@ export async function semanticSkills(
   input: Parameters<typeof semanticRuntimeSkills>[0],
   units: readonly Omit<SemanticSnapshot, "candidates">[],
   options: Parameters<typeof createSemanticInvoker>[0],
-): Promise<ReturnType<typeof runtimeSkills> & { failure?: string; summary: string }> {
+  solo?: { round: number; previous?: string; issue?: string },
+): Promise<ReturnType<typeof runtimeSkills> & { failure?: string; summary: string; block?: string; trace?: ReturnType<typeof selectionTrace> }> {
   session.assertCurrent();
-  const auto = await semanticRuntimeSkills(input, units, createSemanticInvoker(options), session.priorEvaluations());
+  const retry = solo ? { previous: solo.previous, model: options.model, key: undefined as string | undefined } : undefined;
+  const auto = await semanticRuntimeSkills(input, units, createSemanticInvoker(options), session.priorEvaluations(), retry);
   session.assertCurrent();
+  if (retry?.key && retry.previous === retry.key && !auto.results.length) {
+    const summary = solo?.issue ?? "未載入 Skill（必要 Skill 不足）";
+    return { sources: [], roots: [], expected: undefined, plans: [], notes: ["unchanged selection block"], failure: summary, summary, block: retry.key };
+  }
   const plans = auto.plans;
   if (!plans.length) plans.push(semanticExpectation({ binding: null, evaluation: null, receipts: [] }));
   const gap = auto.results.find(r => r.gap || r.selection?.outcome === "unknown");
@@ -22,12 +29,21 @@ export async function semanticSkills(
   // Only the final cumulative inventory for each unit determines sufficiency.
   const final = new Map(auto.results.map(r => [JSON.stringify([r.binding?.taskId, r.binding?.unitId]), r]));
   const insufficient = [...final.values()].some(r => r.selection?.outcome === "insufficient");
-  const summary = failure ?? (insufficient ? "未載入 Skill（必要 Skill 不足）"
+  let summary = failure ?? (insufficient ? "未載入 Skill（必要 Skill 不足）"
     : auto.sources.length ? "Skill 選取完成"
     : [...final.values()].every(r => r.selection?.outcome === "no_match")
       ? "沒有適合的 Skill" : "未選取 Skill");
+  const readFailure = auto.notes.some(n => /^(Cannot (list|access) |Invalid or unreadable )/.test(n));
+  const trace = solo && (failure || insufficient) ? selectionTrace(units, auto.results, auto.stages) : undefined;
+  if (solo && trace) {
+    const blocked = trace.filter((row, i) => row.reason && (row.outcome !== "insufficient" || [...final.values()].includes(auto.results[i]!)));
+    summary += " · 第 " + solo.round + " 輪 · " + (blocked.map(row =>
+      [row.unit, row.stage, row.reason].join(" / ")).join("、") || "來源快照缺失或無效");
+    if (readFailure) summary += " · 候選 Skill 讀取失敗";
+  }
   return {
-    failure: failure ?? (insufficient ? summary : undefined), summary,
+    trace, block: !auto.results.some(r => r.gap) && (insufficient || gap) ? retry?.key : undefined,
+    failure: failure || insufficient ? summary : undefined, summary,
     sources: auto.sources,
     roots: auto.roots,
     expected: undefined,

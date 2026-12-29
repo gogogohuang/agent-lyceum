@@ -222,7 +222,7 @@ describe("review submit / review gate", { timeout: 90_000 }, () => {
     expect(r.err).toMatch(/head-moved/);
   });
 
-  it("checks internal help including detach and local Solo recovery receipts", () => {
+  it("checks internal help including detach, Solo selection evidence and local recovery receipts", () => {
     const t = setup();
     for (const [c, text] of Object.entries(baseline as Record<string, string>)) {
       const help = t.sync([c, "--help"]).out.trimEnd();
@@ -240,12 +240,13 @@ describe("review submit / review gate", { timeout: 90_000 }, () => {
       const original = help.replace(added, "");
       if (c === "resume") {
         // Commander wraps every option at a different column when the longest flag changes.
-        const receipt = /^ {2}--local-receipt <receipt> [^\n]*(?:\n {4,}[^\n]*)*/gm;
+        const recovery = /^ {2}--(?:selection-evidence <file>|local-receipt <receipt>) [^\n]*(?:\n {4,}[^\n]*)*/gm;
         const normalize = (s: string) => s.trim().replace(/\s+/g, " ");
-        expect(original.match(receipt)?.map(normalize)).toEqual([
+        expect(original.match(recovery)?.map(normalize)).toEqual([
+          "--selection-evidence <file> provide a private versioned source for blocked Solo selection only",
           "--local-receipt <receipt> verify an independently reconciled local Solo result without replay",
         ]);
-        expect(normalize(original.replace(receipt, ""))).toBe(normalize(text));
+        expect(normalize(original.replace(recovery, ""))).toBe(normalize(text));
       } else {
         expect(original, c).toBe(text.trimEnd());
       }

@@ -193,6 +193,7 @@ export async function prepareSemanticMethods(
   gate: SkillGate,
   notes: string[],
   prior: readonly ReturnType<typeof semanticExpectation>[],
+  retry?: { previous?: string; model?: string; key?: string },
 ) {
   const results: SemanticResult[] = [];
   const plans: ReturnType<typeof semanticExpectation>[] = [];
@@ -230,10 +231,24 @@ export async function prepareSemanticMethods(
     inventories.set(stage, prefix);
     return prefix;
   }
+  // Recheck only inventories reached before the pause. Insufficient always
+  // exhausts them, while an unknown decision can stop at an earlier stage.
+  const order = ["local", "portable", "builtin"] as const;
+  const fingerprint = () => inventories.size + ":" + sha256Of(JSON.stringify([
+    retry?.model, units.map(({ cutoff: _time, sources, ...u }) => [u, sources.map(({at: _at, ...source}) => source)]),
+    [...inventories].map(([stage, headers]) => [stage, headers.map(h => [h.name, h.summary, h.origin, h.scope])]),
+  ]));
+  if (retry?.previous) {
+    for (const stage of order.slice(0, Number(retry.previous.split(":")[0]))) inventory(stage);
+    if (retry.previous === fingerprint()) {
+      retry.key = retry.previous;
+      return { results, plans, stages, roots, chosen };
+    }
+  }
   for (const unit of units) {
     const history = [...prior];
     let previousSize = -1;
-    for (const stage of ["local", "portable", "builtin"] as const) {
+    for (const stage of order) {
       const headers = inventory(stage);
       // Skip repeated judgments when expansion adds no candidates.
       if (previousSize === headers.length) {
@@ -276,5 +291,6 @@ export async function prepareSemanticMethods(
       break;
     }
   }
+  if (retry && inventories.size) retry.key = fingerprint();
   return { results, plans, stages, roots, chosen };
 }

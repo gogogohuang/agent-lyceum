@@ -530,3 +530,29 @@ describe.each(["status.mjs", "review.mjs"])("%s outer host", name => {
     expect(contexts).toEqual(calls.map(() => ({ cwd: fs.realpathSync.native(repo), home })));
   });
 });
+
+it("#575 keeps the CLI, Skill and Web blocker and recovery guidance identical", async () => {
+  const { formatRunReport } = await import("../src/status.js");
+  const { runOverview } = await import("../web/src/client/run-overview.js");
+  const detail = "未載入 Skill（必要 Skill 不足） · 第 2 輪 · product / builtin / 能力不足，具體原因未知";
+  const scenario = make(state => {
+    state.end_reason = "paused";
+    state.outcome = "partial";
+    state.skill_issue = detail;
+  });
+  const report = buildStatusReport(scenario.fx.env.project(), RUN_ID);
+  scenario.override({ show: { stdout: report } });
+  const run = report.run!;
+  const next = run.delivery!.next[0]!.text;
+  expect(next).toContain("--selection-evidence");
+  const cli = formatRunReport(run);
+  expect(cli).toContain(detail);
+  expect(cli).toContain(next);
+  expect(show(scenario).out.data).toMatchObject({
+    blockers: [{ reason: "skill_unavailable", detail }],
+    next: [{ text: next }],
+  });
+  const web = runOverview(run, "up").map(cell => cell.text);
+  expect(web[1]).toContain(detail);
+  expect(web[2]).toBe(next);
+});

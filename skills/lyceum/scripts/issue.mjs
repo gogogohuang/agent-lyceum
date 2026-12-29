@@ -16,7 +16,7 @@ export async function tree(issue, repo, gh) {
     if (seen.has(n) || seen.size >= 100)
       refuse("source_unreadable", "Repeated issue or issue tree exceeds 100 nodes. Check scope.");
     seen.add(n);
-    const data = await gh(["issue", "view", n, "-R", repo, "--json", "number,title,url,state,body,comments"]);
+    const data = await gh(["issue", "view", n, "-R", repo, "--json", "number,title,url,state,body,comments,updatedAt"]);
     const expected = "https://github.com/" + repo + "/issues/";
     if (data.url?.toLowerCase() !== (expected + n).toLowerCase() || String(data.number) !== n)
       refuse("source_unreadable", "Issue identity mismatch.");

@@ -30,7 +30,7 @@ export type Delivery = {
 
 export interface DeliveryFacts {
   project: string;
-  run: Pick<RunReport, "run_id" | "skill_issue" | "state" | "end_reason" | "outcome_verified" | "outcome" | "quota_due_at" | "review" | "needs_human_review" | "review_recovery" | "review_failure">;
+  run: Pick<RunReport, "run_id" | "solo_agent" | "skill_issue" | "state" | "end_reason" | "outcome_verified" | "outcome" | "quota_due_at" | "review" | "needs_human_review" | "review_recovery" | "review_failure">;
   branch?: string;
   files?: number;
   policy: { verify_configured: boolean; review_required: boolean; in_run_review: boolean };
@@ -187,6 +187,7 @@ export function deriveDelivery(f: DeliveryFacts): Delivery {
   // A completed negative verdict supersedes a prior reviewer launch failure.
   if (f.run.skill_issue && f.run.review !== "exhausted" && f.run.review !== "fail") {
     const next = f.run.end_reason === "done" ? "請檢查 Skill 選取與載入紀錄，排除原因後追加任務重新驗證與審查"
+      : f.run.end_reason === "paused" && f.run.solo_agent ? "檢查選取紀錄，補足必要 Skill、修復環境或以 --selection-evidence 補入版本化原文後續跑原 Run。條件未變時請勿重試，仍須完整驗證、獨審及 Gate"
       : f.run.end_reason === "paused" ? "請檢查 Skill 選取與載入紀錄，排除原因後續跑"
       : "請檢查 Skill 選取與載入紀錄及目前執行狀態";
     return { state: "blocked", reason: "skill_unavailable", detail: f.run.skill_issue,
