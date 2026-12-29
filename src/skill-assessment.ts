@@ -306,7 +306,7 @@ function distinctNeeds(a: Need, b: Need) {
   return !!a && !!b && a.kind !== b.kind && (a.ref !== b.ref || a.to <= b.from || b.to <= a.from);
 }
 
-export function dailySkills(records: RecordSet[], groupTasks?: typeof groupIntentTasks) {
+export function dailySkills(records: RecordSet[], groupTasks?: typeof groupIntentTasks, sharedOwners?: WeakMap<object, string[]>) {
   const groupKey = (g: { mode: string; basis: string; ids: string[] }) =>
     JSON.stringify([g.mode, g.basis, [...g.ids].sort()]);
   // A repeated evaluation may explain the same decision differently. Identify
@@ -716,9 +716,11 @@ export function dailySkills(records: RecordSet[], groupTasks?: typeof groupInten
       const calls = attempts.get(semantic) ?? [];
       const violations = calls.filter(({ task }) => task.assessment.some(a =>
         a.mode === finding.mode && a.result === "wrong_load" && a.ids.includes(id)));
+      const sharedUnits = sharedOwners && new Set<string>();
       if (!violations.length || !violations.every(({ row, task }) => {
         const key = sharedKey(row, task.plan, id);
         const units = key && owners.get(key);
+        if (sharedUnits && units) for (const unit of units) if (unit !== b.unitId) sharedUnits.add(unit);
         return units && (units.size > 1 || !units.has(b.unitId));
       })) continue;
       const uncertain = finding.mode === "forbidden" ? "legacy forbidden: prohibition or unrelated shared skill"
@@ -729,6 +731,7 @@ export function dailySkills(records: RecordSet[], groupTasks?: typeof groupInten
           ? "incomplete shared skill evidence" : null;
       Object.assign(finding, uncertain ? { result: "unknown", reasons: [uncertain] }
         : { result: "allowed", shared: true });
+      if (!uncertain && sharedUnits) sharedOwners?.set(finding, [...sharedUnits].sort());
     }
   }
   const verified = new Map<Finding, string>();
@@ -782,17 +785,21 @@ export function dailySkills(records: RecordSet[], groupTasks?: typeof groupInten
   };
 }
 
+export function skillMetricIncludes(metric: "missed" | "wrong_load", mode: string) {
+  return metric === "missed" ? mode === "required" : negativeModes.includes(mode);
+}
+
 /** Keep offline cohort comparisons on the same denominators as eval context. */
 export function skillMetrics(findings: readonly {mode: string; result: string}[], gaps = 0) {
-  function rate(error: string, modes: string[]) {
-    const known = findings.filter((f) => modes.includes(f.mode) && f.result !== "unknown");
+  function rate(error: "missed" | "wrong_load") {
+    const known = findings.filter((f) => skillMetricIncludes(error, f.mode) && f.result !== "unknown");
     const errors = known.filter((f) => f.result === error).length;
     return { errors, denominator: known.length, rate: known.length ? errors / known.length : null };
   }
   const known = findings.filter((f) => f.result !== "unknown").length;
   return {
-    missed: rate("missed", ["required"]),
-    wrong_load: rate("wrong_load", negativeModes),
+    missed: rate("missed"),
+    wrong_load: rate("wrong_load"),
     unknown: gaps + findings.length - known,
     coverage: findings.length + gaps ? known / (findings.length + gaps) : null,
   };

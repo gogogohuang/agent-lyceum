@@ -296,7 +296,7 @@ export function appendContextCall(runDir: string, row: ContextCall): void {
 
 // A successful process alone is not a completed dispatch. Keep the original
 // call append-only and join its receipt only after the scheduler consumes it.
-function receiptKey(row: ContextCall) {
+export function receiptKey(row: ContextCall) {
   // Keep historical keys readable. A new phase receipt cannot close a
   // substituted decision on the same request.
   const proofs = row.skill_tasks?.flatMap(t => t.plan.semantic ? [t.plan.semantic.proof] : []) ?? [];

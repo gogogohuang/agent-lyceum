@@ -122,7 +122,7 @@ function ordered<T>(items: T[]) {
     .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
     .map((item) => item.value);
 }
-function safeReason(value: string) {
+export function safeReason(value: string) {
   // Intent bases can be arbitrary user text. Never serialize those verbatim.
   return reason.safeParse(value).data ?? "unclassified";
 }
@@ -144,6 +144,42 @@ export function sealSnapshot(input: Payload) {
   data.excluded = ordered(data.excluded);
   const summary = metrics(data.samples);
   return { ...data, summary, sha256: hash([data, summary]) };
+}
+
+export type SkillCase = ReturnType<typeof dailySkills>["cases"][number];
+
+export function portableSample(c: SkillCase, f: SkillCase["findings"][number], duplicates: Set<string>): Sample {
+  const binding = c.intent ?? c.semantic?.binding;
+  const calls = c.calls?.map((t) => t.call) ?? [c.call];
+  const deliveries = c.calls?.flatMap((t) => [...t.sent, ...t.lookups.flatMap((l) => l.sources)]) ?? [...c.sent, ...c.lookups];
+  const sources = f.ids
+    .map((id) => {
+      const versions = deliveries.filter((s) => s.id === id).map((s) => hash([s.scope, s.version]));
+      const candidate = binding?.candidates.find((m) => "skill:" + m.name === id);
+      return hash([id, candidate?.scope, candidate?.version, [...new Set(versions)].sort()]);
+    })
+    .sort();
+  const missing = (!binding && !c.request_sha256) || !sources.length || f.ids.some((id) => !id) || calls.some((id) => !id);
+  const index = c.expected?.findIndex((g) => g.basis === f.basis && g.mode === f.mode && hash(g.ids) === hash(f.ids));
+  const need = index === undefined ? undefined : c.semantic?.needs?.[index];
+  return {
+    run: hash(c.run),
+    calls: calls.map(hash).sort(),
+    sources,
+    // Legacy plans have no revision/unit. Bind them to their recorded call and request.
+    requirement: binding
+      ? hash([binding.taskId, binding.revision, "fingerprint" in binding ? binding.fingerprint : binding.digest, need])
+      : c.request_sha256
+        ? hash([c.rules, c.request_sha256])
+        : null,
+    unit: missing ? null : hash([binding?.unitId, c.agent, c.runtime, binding?.phase ?? c.phase]),
+    mode: f.mode,
+    result: f.result,
+    actual: actual.safeParse(f.actual).data ?? "unknown",
+    reasons: f.reasons.map(safeReason).sort(),
+    ...(missing ? { identityGap: "missing identity" as const } : {}),
+    duplicate: calls.some((id) => duplicates.has(hash([c.run, id]))),
+  };
 }
 
 export function collectSnapshot(project: ResolvedProject, cli: string, ledger: Ledger, ids?: string[]) {
@@ -213,39 +249,7 @@ export function collectSnapshot(project: ResolvedProject, cli: string, ledger: L
       gap(c.run, c.gap, c.call);
       continue;
     }
-    const binding = c.intent ?? c.semantic?.binding;
-    const calls = c.calls?.map((t) => t.call) ?? [c.call];
-    const deliveries = c.calls?.flatMap((t) => [...t.sent, ...t.lookups.flatMap((l) => l.sources)]) ?? [...c.sent, ...c.lookups];
-    for (const f of c.findings) {
-      const sources = f.ids
-        .map((id) => {
-          const versions = deliveries.filter((s) => s.id === id).map((s) => hash([s.scope, s.version]));
-          const candidate = binding?.candidates.find((m) => "skill:" + m.name === id);
-          return hash([id, candidate?.scope, candidate?.version, [...new Set(versions)].sort()]);
-        })
-        .sort();
-      const missing = (!binding && !c.request_sha256) || !sources.length || f.ids.some((id) => !id) || calls.some((id) => !id);
-      const index = c.expected?.findIndex((g) => g.basis === f.basis && g.mode === f.mode && hash(g.ids) === hash(f.ids));
-      const need = index === undefined ? undefined : c.semantic?.needs?.[index];
-      samples.push({
-        run: hash(c.run),
-        calls: calls.map(hash).sort(),
-        sources,
-        // Legacy plans have no revision/unit. Bind them to their recorded call and request.
-        requirement: binding
-          ? hash([binding.taskId, binding.revision, "fingerprint" in binding ? binding.fingerprint : binding.digest, need])
-          : c.request_sha256
-            ? hash([c.rules, c.request_sha256])
-            : null,
-        unit: missing ? null : hash([binding?.unitId, c.agent, c.runtime, binding?.phase ?? c.phase]),
-        mode: f.mode,
-        result: f.result,
-        actual: actual.safeParse(f.actual).data ?? "unknown",
-        reasons: f.reasons.map(safeReason).sort(),
-        ...(missing ? { identityGap: "missing identity" as const } : {}),
-        duplicate: calls.some((id) => duplicates.has(hash([c.run, id]))),
-      });
-    }
+    for (const f of c.findings) samples.push(portableSample(c, f, duplicates));
   }
   return sealSnapshot({
     schema: "core-eval/1",

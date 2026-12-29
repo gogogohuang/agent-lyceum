@@ -32,6 +32,8 @@ export interface CollectedFacts {
   acceptance?: AcceptanceChecks;
   checks?: import("./review-evidence.js").CheckCounts;
   verifyError?: string;
+  /** Includes approval metadata when configured. */
+  commandsDigest?: string;
   facts: GateFacts;
   state?: RunState;
   head?: string;
@@ -211,12 +213,13 @@ export function collectFacts(input: { home: string; project: string; implRunId: 
     const solo = out.facts.solo;
     if (solo) {
       const commands = project.verify?.commands ?? [];
+      out.commandsDigest = digestOf(commands);
       const required = criteria(parts);
       const scopeProblem = state.isolated && isolationScopeProblem(project);
       if (!!state.isolated !== (loadGlobal(input.home).runtime_access === "require-read-isolation")) out.verifyError = "Isolation mode changed";
       else if (scopeProblem) out.verifyError = scopeProblem;
       else if (!required.length) out.verifyError = "Empty task or follow-up";
-      else if (!commands.length || !last?.passed || last.commands_digest !== digestOf(commands) ||
+      else if (!commands.length || !last?.passed || last.commands_digest !== out.commandsDigest ||
           last.commands.length !== commands.length || last.commands.some((r, i) => !commandPassed(r) || r.name !== commands[i]?.name || r.command_digest !== digestOf(commands[i]))) {
         out.verifyError = "Missing, failed or changed verify commands";
       } else if (last.head !== rb.head || last.diff_hash !== headTree || last.input_digest !== out.facts.inputDigest) {
