@@ -1,3 +1,4 @@
+import type { Invoker } from "../src/adapters/index.js";
 import { executeRunCleanup, planRunCleanup } from "../src/run-cleanup.js";
 import { tidyMemory } from "../src/memory-tidy.js";
 import fs from "node:fs";
@@ -174,6 +175,49 @@ it("resumes with fresh instructions, keeps the old input, and expires only run d
   expect(fs.readFileSync(archive, "utf8")).toBe(archived);
 });
 
+function writeBadNotes(prompt: string) {
+  const badFile = /per line to (.*\.jsonl) as work/.exec(prompt)![1]!;
+  const verify = record(dir, "verify", "previous", { round: 0 }, { passed: true });
+  const related = [verify.slice(0, 18) + (verify[18] === "0" ? "1" : "0").repeat(46)];
+  const progress = { kind: "progress", completed: ["checked"], next: "report", cleanup: [], evidence: [] };
+  const common = { scope: "test", status: "confirmed" };
+  write(badFile, [progress,
+    { ...common, kind: "decision", related: [], context: "test", options: ["keep"], decision: "keep", reason: "ok", tradeoffs: "none" },
+    { ...common, kind: "error", related, expected: "ok", actual: "private detail", trigger: "test", impact: "none", cause: null, before: [], after: [], prevention: "check" },
+    progress].map(line => JSON.stringify(line)).join("\n"));
+  return badFile;
+}
+
+it("blocks both Solo resumes after rejected notes and an unconfirmed external effect", async () => {
+  const opts = fixture();
+  opts.project.agents["fe-member"]!.allowMcp = ["mcp__fixture__deliver"];
+  const kept = path.join(env.repo, "kept");
+  let effects = 0;
+  const invoker: Invoker = async i => {
+    effects++;
+    write(kept, "local changes");
+    writeBadNotes(i.userPrompt);
+    return { ok: false, timedOut: false, text: "", exitCode: 1, error: "lost result" };
+  };
+  await runTeam({ ...opts, invoker });
+  expect(effects).toBe(1);
+  expect(messages.listAttempts(dir)).toMatchObject([{ effect_scope: "unconfirmed" }]);
+  const state = loadRunState(dir);
+  const rows = checkRecovery(dir, state);
+  const attempt = rows.find(r => r.source === "input")!.attempt;
+  const warning = `筆記未匯入 attempt=${attempt} line=3 field=related`;
+  expect(state.notes).toContain(warning);
+  expect(fs.readFileSync(path.join(dir, "log.jsonl"), "utf8")).toContain(warning);
+  expect(rows.find(r => r.source === "workspace")).toMatchObject({ attempt, data: { notes: "rejected" } });
+  expect(rows.filter(r => ["progress", "decision", "error"].includes(r.source))).toEqual([]);
+  for (let n = 0; n < 2; n++) {
+    const result = await runTeam({ project: opts.project, runDir: dir, resume: loadRunState(dir), log: opts.log, invoker });
+    expect(result.failure?.error).toMatch(/reconcile/);
+    expect(effects).toBe(1);
+    expect(fs.readFileSync(kept, "utf8")).toBe("local changes");
+  }
+});
+
 it.each([false, true])("keeps output and edits, resumes bad notes and verifies with saved session=%s", async saved => {
   env.editProjectYaml(t => t + "\nverify:\n  commands:\n    - { name: proof, run: 'test -f kept' }\n");
   const opts = fixture();
@@ -187,16 +231,8 @@ it.each([false, true])("keeps output and edits, resumes bad notes and verifies w
     throw Error("interrupted before output_ready");
   }) : undefined;
   const start = runTeam({ ...opts, signal: stop.signal, invoker: async i => {
-    badFile = /per line to (.*\.jsonl) as work/.exec(i.userPrompt)![1]!;
-    const verify = record(dir, "verify", "previous", { round: 0 }, { passed: true });
-    const related = [verify.slice(0, 18) + (verify[18] === "0" ? "1" : "0").repeat(46)];
-    const progress = { kind: "progress", completed: ["checked"], next: "report", cleanup: [], evidence: [] };
-    const common = { scope: "test", status: "confirmed" };
     write(kept, "local changes");
-    write(badFile, [progress,
-      { ...common, kind: "decision", related: [], context: "test", options: ["keep"], decision: "keep", reason: "ok", tradeoffs: "none" },
-      { ...common, kind: "error", related, expected: "ok", actual: "private detail", trigger: "test", impact: "none", cause: null, before: [], after: [], prevention: "check" },
-      progress].map(line => JSON.stringify(line)).join("\n"));
+    badFile = writeBadNotes(i.userPrompt);
     if (saved) return { ok: true, sessionId: "saved", text: "first reply", timedOut: false, exitCode: 0 };
     stop.abort();
     return { ok: false, cancelled: true, text: "", timedOut: false, exitCode: null };
