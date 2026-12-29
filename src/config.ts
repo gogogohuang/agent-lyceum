@@ -103,6 +103,7 @@ export interface ResolvedProject {
   modelTiers: Partial<Record<Runtime, string[]>>;
   /** Spec 27: dispatcher-run verification commands from project.yaml; absent = off. Read once when the project is loaded. */
   verify?: VerifySettings;
+  screenshots?: boolean;
   defaultSoloAgent?: string;
   domains?: ReturnType<typeof loadProjectRaw>["domains"];
   /** Solo pipeline switch (`solo.pipeline` in project.yaml). */
@@ -437,6 +438,7 @@ export function resolveProjectFrom(home: string, name: string, g: ReturnType<typ
     modelTiersFrom,
     ...(g.tidy || p.tidy ? { tidy: { ...stripUndef(g.tidy ?? {}), ...stripUndef(p.tidy ?? {}) } } : {}),
     ...(verify ? { verify } : {}),
+    ...(p.screenshots !== undefined ? { screenshots: p.screenshots } : {}),
     ...(p.domains ? { domains: p.domains } : {}),
     defaultSoloAgent: p.solo?.default_agent,
     pipeline: {
@@ -567,6 +569,7 @@ export function resolveProjectWithSources(home: string, name: string): { project
   };
   if (project.pipeline.reviewer) sources["solo.pipeline.reviewer"] = { default: true };
   for (const key of ["solo.default_agent", "solo.pipeline.enabled"]) sources[key] = { default: true };
+  if (raw.screenshots !== undefined) sources.screenshots = { file: projectFile, key: "screenshots" };
   sources["verify.cross_runtime"] = raw.verify?.cross_runtime === undefined ? { default: true } : { file: projectFile, key: "verify.cross_runtime" };
   const anyFallback = Object.values(project.agents).some((a) => a.fallback.length > 0);
   for (const k of Object.keys(DISPATCHER_DEFAULTS) as (keyof DispatcherSettings)[]) {
@@ -623,6 +626,7 @@ export function flattenResolved(project: ResolvedProject): Record<string, unknow
   v["solo.default_agent"] = project.defaultSoloAgent;
   v["solo.pipeline.enabled"] = project.pipeline.enabled;
   if (project.pipeline.reviewer) v["solo.pipeline.reviewer"] = project.pipeline.reviewer;
+  if (project.screenshots !== undefined) v.screenshots = project.screenshots;
   v["verify.cross_runtime"] = project.verify?.cross_runtime ?? false;
   const anyFallback = Object.values(project.agents).some((a) => a.fallback.length > 0);
   for (const rt of RUNTIMES) if (project.modelTiers[rt]) v[`model_tiers.${rt}`] = project.modelTiers[rt];

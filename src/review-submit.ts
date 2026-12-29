@@ -19,6 +19,7 @@ import { checkIsolation } from "./isolation.js";
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { sha256Of } from "./context-manifest.js";
+import { screenshotDirectory, screenshotNotice } from "./screenshots.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -212,7 +213,9 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
     if (c.target) prompt.system += "\n" + instructions(c.target, reviewId, c.state!.verify!.at(-1)!);
     let seen = false;
     if (workflow) prompt.user += workflow.prompt;
+    const screenshotDir = config.screenshots ? screenshotDirectory(c.runDir) : undefined;
     const where = [
+      ...(screenshotDir ? [screenshotNotice(screenshotDir)] : []),
       isolated ? `The change is checked out at \`${checkout}\` (detached at head ${head}). Read files by absolute path. Use the supplied diff. Git metadata is isolated.` :
       `The change is checked out at \`${checkout}\` (detached at head ${head}). You start in an empty folder: read the files there by path, and run git as \`git -C ${checkout} …\`.`,
       "Leave that checkout exactly as it is: no edits, no new files, no commits, no branches. Any change voids this review.",
@@ -264,7 +267,7 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
       agentProject: o.project,
       task: `${prompt.system}\n\n${where}\n\n${prompt.user}`,
       dir: checkout,
-      isolatedReview: isolated,
+      isolatedReview: isolated, screenshotDir,
       sandboxSink: isolated ? { event: createRunLog(path.join(c.runDir, "log.jsonl"), resolveProject(o.home, o.project).dispatcher.log_max_bytes) } : undefined,
       readOnly: true,
       record: {

@@ -19,6 +19,7 @@ import { currentHead, importNotes, observe, policyDigest, transfer } from "./rec
 import { tidyAgent } from "./memory-tidy.js";
 import fs from "node:fs";
 import path from "node:path";
+import { withScreenshots } from "./screenshots.js";
 import { invokeWithSandboxChecks } from "./sandbox-invocation.js";
 import { realInvoker, type Invoker, type WakeResult } from "./adapters/index.js";
 import { resolveMemoryRetrievalSettings, type ResolvedAgent, type ResolvedProject } from "./config.js";
@@ -2001,7 +2002,7 @@ export class RunSession {
           }
         };
         const response: WakeResult = await invokeWithSandboxChecks(
-          timedInvoke,
+          input => withScreenshots(input, timedInvoke),
           {
             ...base,
             agent: runAs,

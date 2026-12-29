@@ -52,6 +52,19 @@ const ledgerLines = () => readLedger(fx.ledger).entries;
 const onlyMainWorktree = () => expect(worktrees(fx.env.repo)).toHaveLength(1);
 
 describe("submitReview", () => {
+  it("makes run screenshots visible to the independent reviewer without granting writes", async () => {
+    setup();
+    fx.env.editProjectYaml(y => y + "\nscreenshots: true\n");
+    const dir = path.join(fx.runDir, "screenshots");
+    write(path.join(dir, "view.png"), "image");
+    const { seen, invoker } = recorder(() => reply(PASS));
+    expect(await submit(invoker)).toMatchObject({ ok: true });
+    expect(seen[0]?.screenshotDir).toBe(dir);
+    expect(seen[0]?.userPrompt).toContain(dir);
+    expect(seen[0]?.policy).toMatchObject({ allowDirs: [], allowFiles: [] });
+    expect(seen[0]?.systemPrompt).not.toContain("rename a complete JSON");
+  });
+
   it("1. pass: one ledger line bound to head, the run's state untouched, no member added", async () => {
     setup();
     const stateFile = path.join(fx.runDir, "state.json");

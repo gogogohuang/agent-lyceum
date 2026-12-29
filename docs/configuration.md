@@ -221,6 +221,24 @@ A wake-up that runs with a policy override (such as the memory tidy) gets none o
 
 `doctor` lists the requested allowances per agent (`writes outside repo`, `network`, `local_binding`, `unix_sockets`, with whether the runtime applies them) and the warnings above; `doctor --resolved` shows `agents.<name>.sandbox` only for agents that set it. It shows what agent-lyceum generates, not the merged policy the runtime computes (a user-level Claude `settings.json` may add to it; unverified). Each wake-up with allowances writes a `sandbox` event to the run log, requested and applied values side by side.
 
+## Chromium screenshots
+
+Set this top-level option in the project's `project.yaml` to enable captures. It defaults to off.
+
+```yaml
+screenshots: true
+```
+
+On macOS, install Playwright Chromium Headless Shell with a trusted host installation of `playwright install chromium --only-shell` in the default account cache (`~/Library/Caches/ms-playwright`). Keep this cache outside worker write grants. The host selects the newest complete native shell build at its fixed path. It ignores browser path overrides and never launches desktop Chrome. Run `doctor` on the host. With screenshots enabled, `doctor` launches the same fixed browser on a small offline page and checks the PNG. A missing browser, a sandbox or launch failure, an invalid image or a 60-second timeout leaves visual checks **unverified**. The probe tests rendering only. In a source checkout, run `LYCEUM_TEST_CHROMIUM=1 npm test -- test/screenshots.test.ts` on the host to exercise a data page and both Solo and Team sessions with simulated workers. All three require real rendering and log PNG dimensions and a pixel that depends on the page having an opaque origin and no local storage access.
+
+Writable Claude Code wakes in Solo and Team runs receive a fresh request path and result path. Codex and Cursor cannot request captures. Read-only reviews and standalone calls cannot launch the browser. No worker command is exempted from sandboxing.
+
+1. Prepare a self-contained UTF-8 HTML page inside the worker sandbox. Fetch and inline any styles, scripts, fonts and images there, under the existing project network rules. Chromium renders offline, including subresources and redirects. Live URLs, local file paths and extra browser arguments are unsupported. Use only non-sensitive content. The HTML is present in the request. The host sends it as a data URL over a private DevTools pipe, waits for the matching page load, then requests the PNG over the same pipe. No debugging port is opened.
+2. Write JSON like `{"html":"<p>Example</p>","width":390,"height":844}` to a temporary file in the indicated outbox, then rename it to the request path. Replace `N` in both paths with the same number from 1 to 6, in order. The maximum HTML size is 96 KiB, the total JSON limit is 256 KiB and each dimension must be an integer from 100 to 4096 pixels.
+3. Wait up to 75 seconds for the result before sending another request or ending the wake. Inspect the PNG named by `png` and cite its path and how the page was prepared. On `unverified: true` report the error. A missing response or an incomplete page also leaves the relevant criterion unverified.
+
+Each capture uses a fresh temporary browser profile. The dispatcher stores images and JSON receipts (including dimensions and the HTML SHA-256 on success) under the run's `screenshots/` directory, outside the Git checkout. Independent review receives the directory for inspection. Reviewers should check that each image corresponds to the current change. A worker-supplied page can be stale or synthetic.
+
 ## Ship (edits that stay only if tests pass)
 
 A per-agent wake path through this package's **CLI** (`internal ship` — not Turnpack or an external MCP): multi-file search/replace, verify, byte-exact rollback on failure. Shared by Claude Code, Codex and Cursor. Does not change mail, the dispatcher, or the `done` contract; complements project-level `verify` (after the lead's `done`). Design: [spec](superpowers/specs/2026-11-15-agent-ship-design.md).

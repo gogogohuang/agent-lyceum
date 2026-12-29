@@ -50,6 +50,7 @@ export interface CallOptions {
    * empty scratch folder and reads `dir` by path. Unset: the call is exactly what it always was.
    */
   readOnly?: boolean;
+  screenshotDir?: string;
   /** Set by a run that makes this call: where its record goes and what the task text is made of. Unset: the call's own folder. */
   record?: CallRecord;
 }
@@ -381,6 +382,7 @@ export async function callAgent(o: CallOptions): Promise<CallResult> {
             project,
             agent: agentForCandidate(agent, c),
             ...(o.isolatedReview ? { isolated: "review" as const } : {}),
+            ...(o.readOnly && o.screenshotDir ? { screenshotDir: o.screenshotDir } : {}),
             workDir: callDir,
             systemPrompt: buildSoloSystemPrompt(project, agent, { readOnly: o.readOnly }),
             userPrompt: extra ? userPrompt + "\n\n" + extra : userPrompt,

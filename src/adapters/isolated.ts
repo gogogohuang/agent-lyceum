@@ -39,7 +39,7 @@ export async function isolatedWake(input: WakeInput, build: (input: WakeInput) =
   const tool = isolatedTool(agent.runtime);
   const scratch = isolationScratch();
   try {
-    const read: string[] = [];
+    const read: string[] = input.screenshotDir ? [checkedTree(input.screenshotDir)] : [];
     const write: string[] = [];
     const staging = path.join(scratch, "proposals");
     if (!review && run) {
