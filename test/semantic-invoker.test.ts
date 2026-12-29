@@ -1115,6 +1115,7 @@ it("skips unusable PATH entries and distinguishes executable, login, directory a
 });
 
 it.each([
+  ["failed to refresh available models: Connection failed: error sending request", "models refresh failed"],
   ["models refresh connection failed", "models refresh failed"],
   ["workspace routing discovery failed", "workspace routing discovery failed"],
   ["sandbox_apply: Operation not permitted", "sandbox refused"],

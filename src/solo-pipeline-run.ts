@@ -46,6 +46,7 @@ export function readStoredReply(runDir: string, entry: LedgerView): string | und
 export async function runPipelineReview(d: PipelineRunDeps): Promise<LoopResult> {
   const submit = d.submit ?? submitReview;
   let skillIssue: string | undefined;
+  let submitted = false;
   function currentSnapshot() {
     const marker = loadRunState(d.runDir).verify_done;
     if (!marker?.snapshotId) return;
@@ -105,7 +106,8 @@ export async function runPipelineReview(d: PipelineRunDeps): Promise<LoopResult>
     submit: async () => {
       if (replayHistory) throw new Error("Cannot resubmit a completed history review");
       const r = await submit({ home: d.home, project: d.project, implRunId: d.implRunId, reviewer: d.reviewer, signal: d.signal, structured: true });
-      if (!r.ok) skillIssue = r.skillIssue;
+      if (r.ok) submitted = true;
+      else skillIssue = r.skillIssue;
       return r.ok ? { ok: true, text: r.text } : { ok: false, detail: `${r.reason}: ${r.detail}` };
     },
     readReply: (entry) => {
@@ -148,7 +150,10 @@ export async function runPipelineReview(d: PipelineRunDeps): Promise<LoopResult>
   if (result.review === "skipped" && result.reason) state.review_reason = reasonCode(result.reason);
   else delete state.review_reason;
   if (skillIssue) state.skill_issue = skillIssue;
-  else if (result.review === "pass") delete state.skill_issue;
+  else if (result.review !== "skipped" ||
+    (submitted && state.skill_issue === initial.skill_issue && !state.skill_delivery_issues)) {
+    delete state.skill_issue;
+  }
   if (state.recovery) record(d.runDir, "gate", String(state.rounds) + "/" + result.review + "/" + (state.review_reason ?? ""), { round: state.rounds, head: state.result_branch?.head }, {
     verdict: result.review, reason: state.review_reason, next: result.needsHumanReview ? "human-review" : "delivery-gate",
   });

@@ -62,3 +62,23 @@ export function skillDelivery(
   const issue = missing ? row ? "未載入 Skill（必要 Skill 未載入）" : "未載入 Skill（缺少必要 Skill 載入紀錄）" : undefined;
   return { loaded, issue };
 }
+
+// A different assignment, an empty selection or another member's success
+// cannot resolve a missing delivery. Persist the outstanding assignments across pauses.
+export function recordSkillDelivery(
+  state: Pick<import("./run-store.js").RunState, "skill_issue" | "skill_delivery_issues">,
+  agent: string, tasks: string[], loaded: string[], issue?: string,
+) {
+  const key = JSON.stringify([agent, ...[...tasks].sort()]);
+  if (issue) {
+    state.skill_delivery_issues ??= {};
+    state.skill_delivery_issues[key] = issue;
+  } else if (loaded.length && state.skill_delivery_issues?.[key]) delete state.skill_delivery_issues[key];
+  else return;
+  const remaining = Object.values(state.skill_delivery_issues ?? {})[0];
+  if (remaining) state.skill_issue = remaining;
+  else {
+    delete state.skill_delivery_issues;
+    delete state.skill_issue;
+  }
+}
