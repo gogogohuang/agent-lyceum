@@ -4,7 +4,7 @@ import path from "node:path";
 
 const LIMIT = 4 * 1024 * 1024;
 
-function snapshot(home: string, project: string, run: string, name: "state.json" | "task.md" = "state.json") {
+function snapshot(home: string, project: string, run: string, name: "state.json" | "task.md" | "result.md" = "state.json") {
   let dir = home;
   for (const part of ["projects", project, "runs", run]) {
     dir = path.join(dir, part);
@@ -16,7 +16,7 @@ function snapshot(home: string, project: string, run: string, name: "state.json"
   const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
   try {
     const stat = fs.fstatSync(fd);
-    if (!stat.isFile() || stat.size > (name === "task.md" ? 128 * 1024 : LIMIT) || (name === "task.md" && stat.nlink !== 1)) throw Error("Invalid state");
+    if (!stat.isFile() || stat.size > (name !== "state.json" ? 128 * 1024 : LIMIT) || (name !== "state.json" && stat.nlink !== 1)) throw Error("Invalid state");
     const bytes = Buffer.alloc(stat.size + 1);
     let offset = 0;
     while (offset < bytes.length) {
@@ -165,6 +165,16 @@ export function runSource(home: string, project: string, run: string) {
       ? state.pr_url : undefined;
     return {
       pr,
+      result(head: string[]) {
+        if (!head.length) return;
+        try {
+          const text = snapshot(home, project, run, "result.md")?.toString();
+          const first = text?.split("\n").filter(line => line.trim()).slice(0, 4);
+          if (JSON.stringify(first) === JSON.stringify(head)) return text;
+        } catch {
+          return undefined;
+        }
+      },
       task() {
         try {
           return snapshot(home, project, run, "task.md")?.toString();

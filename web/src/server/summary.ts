@@ -1,9 +1,10 @@
 import { fingerprint, milestone } from "../progress.js";
 import { isRunControlLocked } from "../client/run-state.js";
 import type { ConsoleDeps } from "./api.js";
+import { compareConditions } from "./conditions.js";
 import { runSource } from "./evidence.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { focus, leadCli, progressPrompt, runReport } from "./brief.js";
+import { focus, leadCli, progressPrompt, runReport, scopeQuestion } from "./brief.js";
 import type { WatchFactory, WebHub } from "./hub.js";
 
 const BODY_LIMIT = 2048;
@@ -49,7 +50,7 @@ export async function handleSummary(
   const runtime = leadCli(report.agents);
   if (!runtime) return json(res, 409, { error: "沒有可用的本機 Runtime。" });
   const question = field(body, "question");
-  if ("question" in (body as object) && (!question || question.length > 240 || !focus(question).length)) {
+  if ("question" in (body as object) && (!question || question.length > 240)) {
     return json(res, 400, { error: "請詢問耗時、需求偏離、交付、進度、用量或阻塞。" });
   }
   const snapshot = milestone(report.run);
@@ -60,7 +61,20 @@ export async function handleSummary(
   };
   if (revision !== field(body, "revision") || !unchanged()) return json(res, 409, { error: "進度已變更。" });
   const record = source();
-  const prompt = progressPrompt(report, question, record?.task(), !!record?.pr);
+  const task = record?.task();
+  const head = report.run.result_head ?? [];
+  let resultText: string | undefined;
+  const readResult = () => {
+    resultText = record?.result(head);
+    return resultText || head.join("\n");
+  };
+  const rows = question
+    ? compareConditions(task || report.run.task_summary || "", readResult, question, scopeQuestion.test(question))
+    : undefined;
+  if (question && !rows && !focus(question).length) {
+    return json(res, 400, { error: "請提出具體需求條件，或詢問耗時、交付、進度、用量或阻塞。" });
+  }
+  const prompt = progressPrompt(report, question, task, !!record?.pr, rows);
   const key = JSON.stringify([project, runId, revision, question ? prompt : null]);
   const cache = caches.get(hub) ?? new AnalysisCache();
   caches.set(hub, cache);
@@ -69,7 +83,20 @@ export async function handleSummary(
   try {
     const text = await result;
     if (!unchanged()) return json(res, 409, { error: "分析已過期，請重試。" });
-    json(res, 200, { text, revision });
+    const latest = rows && source();
+    if (rows && (latest?.task() !== task || latest?.result(head) !== resultText)) {
+      return json(res, 409, { error: "需求或成果已變更，請重試。" });
+    }
+    const comparisonText = rows
+      ? [
+          "",
+          "",
+          "本機條件比對",
+          ...rows,
+          `僅比對${task ? "原始需求" : "需求摘要"}與${resultText ? "成果報告" : "成果節錄"}的部分文字（行號.分句），最多八項。未涵蓋或改寫的內容須人工核對，無法據此確認驗收。`,
+        ].join("\n")
+      : "";
+    json(res, 200, { text: text + comparisonText, revision });
   } catch {
     json(res, 502, { error: "Runtime 分析失敗，請稍後重試。" });
   }

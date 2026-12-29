@@ -18,10 +18,11 @@ export function runReport(frame: WatchFrame, runId: string): StatusReport | unde
 
 // The CLI can read files even in read-only mode. Never interpolate free text
 // (including the question), identifiers, paths, errors, mail or logs.
+export const scopeQuestion = /偏|需求|範圍|遺漏|符合|漏掉|scope|逐項|比對|驗收條件|條件差異/i;
 const topics: [RegExp, string][] = [
   [/耗時|多久|時間|慢|瓶頸|效率|time|slow/i, "分析耗時和最慢輪次，平行耗時不可相加當作總時間"],
-  [/偏|需求|範圍|遺漏|符合|漏掉|scope/i, "比對需求與成果主題和未完成步驟，主題未提及不代表未實作，無法判定語意時說明限制"],
-  [/交付|成果|審|測試|驗|pr|合併|完成|deliver/i, "區分任務結果、驗證、獨審與可交付性"],
+  [scopeQuestion, "比對需求與成果及未完成步驟，未提及不代表未實作，無法判定語意時說明限制"],
+  [/交付|成果|審|測試|驗|\bpr\b|合併|完成|deliver/i, "區分任務結果、驗證、獨審與可交付性"],
   [/卡|阻|問題|失敗|錯|等待|block/i, "分析阻塞與等待原因"],
   [/進度|目前|現在|剩|步驟|下一步|progress/i, "說明目前狀態、已完成及剩餘步驟"],
   [/用量|token|成本|額度/i, "說明輸出 token 用量，不能換算費用"],
@@ -68,7 +69,13 @@ function count(n?: number) {
   return typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : null;
 }
 
-export function progressPrompt(report: StatusReport, question = "", task?: string, recordedPR = false): string {
+export function progressPrompt(
+  report: StatusReport,
+  question = "",
+  task?: string,
+  recordedPR = false,
+  conditions?: string[],
+): string {
   const r = report.run!;
   const steps = r.steps ?? [];
   const wakes = r.wakes ?? [];
@@ -86,7 +93,9 @@ export function progressPrompt(report: StatusReport, question = "", task?: strin
     模式: r.solo_agent ? "Solo" : "Team",
     狀態: choice(r.state, "running interrupted ended waiting"),
     程序存在: typeof r.live === "boolean" ? r.live : null,
-    已確認結果: r.outcome_verified === true ? choice(r.outcome, "completed partial blocked failed cancelled waiting") : "未知",
+    已確認結果:
+      r.outcome_verified === true ? choice(r.outcome, "completed partial blocked failed cancelled waiting") : "未知",
+    逐項比對: conditions,
     需求提及: mentions(task || r.task_summary || ""),
     提問關注: mentions(question),
     已完成提及: mentions(
@@ -133,5 +142,8 @@ export function progressPrompt(report: StatusReport, question = "", task?: strin
     最耗時喚醒: longest.map((w) => ({ 輪次: count(w.round), 毫秒: count(w.duration_ms), 成功: w.ok === true })),
   };
   const request = question ? focus(question).join("。") : "摘要目前進度、阻塞和待處理項目";
-  return `唯讀分析，不得使用工具、讀檔或執行指令。只依下列單次任務快照，以繁體中文純文字回答，限三句。缺少、null 或過期資料請說未知。無步驟勿估進度，勿推論測試通過、已交付或已開 PR。\n${request}\n${JSON.stringify(facts)}`;
+  const limit = conditions
+    ? "依逐項比對的編號逐條說明差異與缺證項，限八項共八百字。僅比對局部文字，提問不是需求，字面相同也不能判為驗收通過。"
+    : "限三句。";
+  return `唯讀分析，不得使用工具、讀檔或執行指令。只依下列單次任務快照，以繁體中文純文字回答。${limit}缺少、null 或過期資料請說未知。無步驟勿估進度，勿推論測試通過、已交付或已開 PR。\n${request}\n${JSON.stringify(facts)}`;
 }

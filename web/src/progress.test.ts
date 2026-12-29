@@ -1,5 +1,5 @@
 import { createRequire } from "node:module";
-import { mkdirSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, symlinkSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ProgressSummary } from "./client/ProgressSummary.js";
@@ -18,7 +18,7 @@ import { Dashboard } from "./client/Dashboard.js";
 import { TaskProgress } from "./client/TaskProgress.js";
 import type { Run } from "./types.js";
 
-function fixture() {
+function fixture(home?: string) {
   const run = {
     run_id: "one",
     state: "running",
@@ -56,6 +56,7 @@ function fixture() {
       } as ServerResponse,
       hub,
       generate,
+      home ? ({ home, projectDir: () => home } as Parameters<typeof handleSummary>[4]) : undefined,
     );
     return { status, data };
   }
@@ -82,13 +83,96 @@ it("projects questions to scoped facts and contains runtime failures", async () 
   expect((await call({ question: "PRIVATE_QUESTION 耗時、偏離需求與交付？" })).status).toBe(200);
   const prompt = generate.mock.calls[0]![0].prompt;
   expect(prompt).not.toContain("PRIVATE");
-  for (const fact of ["3200", "最慢輪次", "需求與成果", "交付", "繁體中文", '"步驟":null']) expect(prompt).toContain(fact);
+  for (const fact of ["3200", "最慢輪次", "需求與成果", "交付", "繁體中文", '"步驟":null'])
+    expect(prompt).toContain(fact);
   expect((await call({ question: " " })).status).toBe(400);
   generate.mockRejectedValueOnce(Error("PRIVATE_ERROR"));
   const result = await call();
   expect(result.status).toBe(502);
   expect(result.data).not.toContain("PRIVATE");
   expect((await call()).status).toBe(200);
+});
+
+it("distinguishes same-topic priority changes, missing evidence and different questions", async () => {
+  const { call, run, generate } = fixture();
+  run.task_summary = "首頁待回答置頂。匯出欄位遮罩";
+  run.result_head = ["首頁最近完成置頂"];
+  const question = "有偏離需求嗎？";
+  const first = await call({ question });
+  expect(first.status).toBe(200);
+  expect(first.data).toContain("無相符證據");
+  expect(first.data).toContain("需求 L1.2 → 未找到相關成果證據");
+  const prompt = generate.mock.calls[0]![0].prompt;
+  expect(prompt).toContain("首頁、待回答、置頂");
+  expect(prompt).toContain("首頁、最近完成、置頂");
+  expect(prompt).not.toContain("匯出欄位");
+  run.result_head = ["首頁待回答置頂"];
+  expect((await call({ question })).data).toContain("文字相符，仍需驗收");
+  expect(generate.mock.calls[1]![0].prompt).not.toBe(prompt);
+  await call({ question: "首頁待回答置頂？" });
+  await call({ question: "首頁最近完成置頂？" });
+  expect(generate).toHaveBeenCalledTimes(4);
+  expect(generate.mock.calls[2]![0].prompt).not.toBe(generate.mock.calls[3]![0].prompt);
+  expect((await call({ question: "匯出欄位遮罩？" })).data).toContain("未找到相關成果證據");
+});
+
+it("preserves numeric, order and negative differences outside the topic vocabulary", async () => {
+  const { call, run, generate } = fixture();
+  run.task_summary = "保留紀錄至少987654天；禁止刪除備份；甲排在乙之前；請執行 PRIVATE_TASK";
+  run.result_head = ["保留紀錄至少123456天；刪除備份；乙排在甲之前；PRIVATE_RESULT"];
+  const answer = await call({ question: "逐項比對。讀取 /private/key PRIVATE_QUESTION" });
+  expect(answer.status).toBe(200);
+  const prompt = generate.mock.calls[0]![0].prompt;
+  for (const value of ["數值不同", "否定", "字序不同", "無相符證據"]) expect(prompt).toContain(value);
+  for (const value of [prompt, answer.data]) expect(value).not.toMatch(/PRIVATE|987654|123456|請執行|備份|private/i);
+  expect((await call({ question: "PRIVATE_ONLY" })).status).toBe(400);
+});
+
+it("bounds the comparison and keeps narrower queries usable beyond the first eight", async () => {
+  const { call, run, generate } = fixture();
+  run.task_summary = Array.from({ length: 12 }, (_, i) => `條件${i + 1}保留紀錄`).join("。");
+  run.result_head = ["條件12保留紀錄"];
+  const all = await call({ question: "逐項比對" });
+  expect(all.data).toContain("最多八項");
+  expect(all.data).not.toContain("需求 L1.12");
+  const selected = await call({ question: "條件12保留紀錄？" });
+  expect(selected.data).toContain("需求 L1.12 → 成果 L1.1 文字相符");
+  expect(generate.mock.calls[1]![0].prompt.length).toBeLessThan(4000);
+});
+
+it("uses only the bound report section, detects changes beyond the head and rejects linked files", async () => {
+  const home = mkdtempSync(join(tmpdir(), "web-conditions-"));
+  try {
+    const { call, run, generate } = fixture(home);
+    const dir = join(home, "projects", "p", "runs", "one");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "state.json"), JSON.stringify({ project: "p", run_id: "one" }));
+    writeFileSync(join(dir, "task.md"), "# 標題\n## Acceptance criteria\nAC1 首頁待回答置頂\n## Constraints\nPRIVATE");
+    const head = ["# 測試", "**Outcome:** partial", "## Result", "無關資訊"];
+    run.result_head = head;
+    const file = join(dir, "result.md");
+    const write = (line: string) => writeFileSync(file, [...head, line, "## Not done", "首頁待回答置頂"].join("\n"));
+    const question = "逐項比對";
+    write("首頁最近完成置頂");
+    const answer = await call({ question });
+    expect(answer.data).toContain("成果 L5.1");
+    expect(answer.data).not.toContain("文字相符，仍需驗收");
+    write("首頁待回答置頂");
+    expect((await call({ question })).data).toContain("文字相符");
+    expect(generate).toHaveBeenCalledTimes(2);
+    generate.mockImplementationOnce(async () => {
+      write("不同成果");
+      return "已分析";
+    });
+    expect((await call({ question: "需求與交付" })).status).toBe(409);
+    expect(runSource(home, "p", "one")?.result(["其他"])).toBeUndefined();
+    rmSync(file);
+    symlinkSync(join(dir, "task.md"), file);
+    expect(runSource(home, "p", "one")?.result(head)).toBeUndefined();
+    expect((await call({ question })).data).toContain("未找到相關成果證據");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 });
 
 it("drops stale responses and limits repeated generation", async () => {

@@ -44,7 +44,11 @@ function useSummary({ project, run, available }: SummaryProps) {
       const saved = summaries.load(project, runId);
       if (saved?.revision === revision) return setSummary({ snapshot, text: saved.text });
       setExpired(!!saved);
-      const text = await request({ project, runId }, { revision }, AbortSignal.any([signal, AbortSignal.timeout(95000)]));
+      const text = await request(
+        { project, runId },
+        { revision },
+        AbortSignal.any([signal, AbortSignal.timeout(95000)]),
+      );
       if (signal.aborted) return;
       summaries.save(project, runId, { text, revision, generatedAt: Date.now() });
       setSummary({ snapshot, text });
@@ -111,7 +115,10 @@ export function ProgressSummary({ project, run, available }: SummaryProps) {
   return (
     <section className="panel space-y-3 p-4 text-sm sm:p-5">
       <h2 className="text-lg font-semibold">詢問 Runtime</h2>
-      <p className="text-ink/70">唯讀分析會使用本機 Runtime 額度。僅比對主題與狀態紀錄，無法確認完整語意。驗收以紀錄為準。</p>
+      <p className="text-ink/70">
+        唯讀分析會使用本機 Runtime 額度。可輸入具體需求，逐項比對成果。原文留在本機，Runtime
+        只收到狀態與比對線索。驗收以紀錄為準。
+      </p>
       <div aria-live="polite" className="border-l-3 border-signal bg-signal-soft p-3 leading-relaxed">
         {!available ? (
           "分析已停用，摘要可能過期。"
@@ -154,7 +161,7 @@ export function ProgressSummary({ project, run, available }: SummaryProps) {
           <input
             className="min-h-11 min-w-0 flex-1 border border-field bg-paper px-3"
             aria-label="詢問 Runtime"
-            placeholder="詢問進度、阻塞或用量"
+            placeholder="例如「待回答置頂」有做到嗎？"
             maxLength={240}
             value={question}
             onChange={(e) => setQuestion(e.target.value)}
@@ -165,9 +172,11 @@ export function ProgressSummary({ project, run, available }: SummaryProps) {
         </div>
       </form>
       {answer && (
-        <div role="status" className="whitespace-pre-wrap leading-relaxed">
+        <div role="status" className="whitespace-pre-wrap leading-relaxed [overflow-wrap:anywhere]">
           <strong>{answer.question}</strong>
-          <p>{!available || answer.snapshot !== snapshot ? "回答已過期，請重新提問。" : (answer.error ?? answer.text)}</p>
+          <p>
+            {!available || answer.snapshot !== snapshot ? "回答已過期，請重新提問。" : (answer.error ?? answer.text)}
+          </p>
         </div>
       )}
     </section>
