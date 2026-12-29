@@ -7,13 +7,16 @@ import type { SemanticInvoker, SemanticRequest } from "../src/semantic-contract.
 
 // Scripted transport only. Existing workflow fixtures choose their own labels;
 // neither production selector nor assessment is mocked.
+export const requests: SemanticRequest[] = [];
 export const script = { method: "implementation", fault: "" };
 beforeEach(() => {
+  requests.length = 0;
   Object.assign(script, { method: "implementation", fault: "" });
 });
 let serial = 0;
 export function createSemanticInvoker({ runtime }: { runtime: string }): SemanticInvoker {
   return async (r: SemanticRequest) => {
+    requests.push(r);
     if (script.fault === "selection failure" && r.purpose === "select") throw Error("private");
     const common = { basis: "fixture", cites: ["s0"] };
     const candidates = r.candidates;
@@ -97,6 +100,8 @@ export function createSemanticInvoker({ runtime }: { runtime: string }): Semanti
                   ? "deferred"
                   : "no_match",
           };
+    if (script.fault === "product-blocked" && method === "implementation" && r.purpose === "select")
+      Object.assign(answer, { outcome: "insufficient", selected: [], deferred: [], basis: "PRIVATE" });
     return {
       callId: "fixture-" + ++serial,
       model: runtime === "codex" ? "gpt-6.3-astra" : "claude-opus-5-6",

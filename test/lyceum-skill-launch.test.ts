@@ -630,3 +630,20 @@ describe("dispatch evidence", () => {
     expect(retry).toMatchObject({ ok: false, run_id: RUN_A });
   });
 });
+
+it("#575 forwards a private selection source only on confirmed paused Solo recovery", () => {
+  box.configure({extraHelp: {resume: ["--detach", "--json", "--selection-evidence <file>"]}});
+  box.addRun({run_id: RUN_A, name: "issue-557", state:"ended", end_reason:"paused", outcome:"partial", solo_agent:"dev"});
+  const file = box.file("evidence.json", JSON.stringify({run:RUN_A, revision:1, id:"issue557", version:"v1", text:"PRIVATE"}));
+  fs.chmodSync(file, 0o600);
+  const args = ["--run", RUN_A, "--selection-evidence", file];
+  expect(resume(args).json.error?.code).toBe("needs_resume_confirmation");
+  expect(box.starts()).toHaveLength(0);
+  const result = resume([...args, "--confirm-recover"]);
+  expect(result.json.ok, result.stdout).toBe(true);
+  const [call] = box.starts();
+  expect(call).toContain(RUN_A);
+  expect(call).not.toContain("--task-file");
+  expect(call!.slice(call!.indexOf("--selection-evidence"), call!.indexOf("--selection-evidence")+2)).toEqual(["--selection-evidence", file]);
+  expect(result.stdout).not.toContain("PRIVATE");
+});

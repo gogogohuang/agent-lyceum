@@ -389,7 +389,7 @@ function reportRun(summary: RunSummary, runDir: string): never {
 const firstLine = (t: string): string => t.trim().split("\n")[0]!.trim();
 
 /** Take the lock and continue a run; the lock is released when it stops (also when it stops because it waits for answers). */
-async function continueRun(pr: ResolvedProject, dir: string, runId: string, followup?: { text: string }, reviewLease?: ProjectLease, expected?: RunState, allowWakes?: { agent: string; extra: number; reason: string }, maxRounds?: MaxRoundsRequest, localReceipt?: string): Promise<RunSummary> {
+async function continueRun(pr: ResolvedProject, dir: string, runId: string, followup?: { text: string }, reviewLease?: ProjectLease, expected?: RunState, allowWakes?: { agent: string; extra: number; reason: string }, maxRounds?: MaxRoundsRequest, localReceipt?: string, selectionEvidence?: string): Promise<RunSummary> {
   const planned = loadRunState(dir);
   // Where the run works is decided (from its state) before the lock is taken, and handed to the session as is.
   const plan = planWorkspace(pr, planned);
@@ -411,7 +411,7 @@ async function continueRun(pr: ResolvedProject, dir: string, runId: string, foll
     console.log(`Project ${pr.name} — repo ${pr.dir}`);
     if (followup) console.log(`Reopening run ${runLabel(state)} (follow-up ${(state.reopened?.length ?? 0) + 1}): ${firstLine(followup.text)}`);
     else console.log(`Resuming run ${runLabel(state)} (${state.end_reason ?? "interrupted"}) at round ${roundsLabel(state.rounds, maxRounds?.value ?? roundLimit(state, pr.dispatcher.max_rounds))}: ${state.task_summary}`);
-    return await runTeam({ project: pr, resume: state, evidenceLease: state.schema_version === 6 ? lease : undefined, plan, runDir: dir, signal: cancel.signal, onStarted: () => detachChild?.started(runId), followup, reviewFix: !!reviewLease, allowWakes, maxRounds, localReceipt });
+    return await runTeam({ project: pr, resume: state, evidenceLease: state.schema_version === 6 ? lease : undefined, plan, runDir: dir, signal: cancel.signal, onStarted: () => detachChild?.started(runId), followup, reviewFix: !!reviewLease, allowWakes, maxRounds, localReceipt, selectionEvidence });
   } finally {
     endRunSignals(cancel, dir);
     if (!reviewLease) lease.release();
@@ -688,7 +688,7 @@ async function waitQuota(pr: ResolvedProject, dir: string, ticket: QuotaTicket, 
   return resumeCommand(ticket.runId, undefined, { project: pr.name, due: ticket.dueAt, assumeDefaults });
 }
 
-const resumeCommand = async (runArg: string | undefined, textArg: string | undefined, opts: { localReceipt?: string; project?: string; taskFile?: string; answer?: boolean; edit?: boolean; assumeDefaults?: boolean; waitQuota?: boolean; cancelQuota?: boolean; due?: string; allowWakes?: string; maxRounds?: string; reason?: string; detach?: boolean; json?: boolean }): Promise<never> => {
+const resumeCommand = async (runArg: string | undefined, textArg: string | undefined, opts: { selectionEvidence?: string; localReceipt?: string; project?: string; taskFile?: string; answer?: boolean; edit?: boolean; assumeDefaults?: boolean; waitQuota?: boolean; cancelQuota?: boolean; due?: string; allowWakes?: string; maxRounds?: string; reason?: string; detach?: boolean; json?: boolean }): Promise<never> => {
     try {
       await detachIfAsked("resume", opts, runArg);
       const maxRounds = parseMaxRounds(opts.maxRounds, opts.reason);
@@ -722,6 +722,9 @@ const resumeCommand = async (runArg: string | undefined, textArg: string | undef
         if (!found) fail("No unfinished run to resume. Start one with: agent-lyceum run \"<task>\"", 1, { code: "run_not_found" });
       }
       const { dir, state } = found!;
+      if (opts.selectionEvidence !== undefined && (query !== state.run_id || text !== undefined || !state.skill_issue ||
+          !state.solo_agent || state.end_reason !== "paused" || opts.localReceipt || opts.answer || opts.waitQuota || opts.cancelQuota))
+        fail("Selection evidence requires the exact paused Solo run with a Skill issue, without a follow-up.");
       if (!query && state.end_reason === "paused") fail("Specify the paused run explicitly: agent-lyceum resume " + state.run_id);
       if (detachChild && detachChild.runId !== state.run_id) fail("The resume target changed during launch. Check status before retrying.");
       detachChild?.resolved(state.run_id);
@@ -812,7 +815,7 @@ const resumeCommand = async (runArg: string | undefined, textArg: string | undef
             process.exit(3);
           }
         }
-        const summary = await continueRun(pr, dir, state.run_id, reopen ? { text: text! } : undefined, undefined, state, allowWakes, maxRounds, opts.localReceipt);
+        const summary = await continueRun(pr, dir, state.run_id, reopen ? { text: text! } : undefined, undefined, state, allowWakes, maxRounds, opts.localReceipt, opts.selectionEvidence);
         return await driveRun(pr, dir, summary, !!opts.assumeDefaults);
       });
     } catch (e) {
@@ -833,6 +836,7 @@ program
   .option("--assume-defaults", "if the run waits for answers, use the suggested answer for every unanswered question that has one")
   .option("--wait-quota", "restore a pending one-shot quota wait after restart")
   .option("--cancel-quota", "cancel a pending quota resume")
+  .option("--selection-evidence <file>", "provide a private versioned source for blocked Solo selection only")
   .option("--local-receipt <receipt>", "verify an independently reconciled local Solo result without replay")
   .option("--allow-wakes <agent=n>", "approve n more dispatches for an agent that reached its wake limit (needs --reason)")
   .option("--max-rounds <n>", "round limit for this run only, project.yaml is not changed: the total for a run that is continued, or n more rounds with a follow-up (0 = no limit)")

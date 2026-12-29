@@ -75,8 +75,10 @@ describe("Issue routing", () => {
   const repo = "owner/repo";
   const prefix = "https://github.com/" + repo + "/issues/";
   const gh = async (args: string[]) => {
-    if (args[0] === "issue")
-      return { number: Number(args[2]), url: prefix + args[2], body: "AC " + args[2], comments: [] };
+    if (args[0] === "issue") {
+      expect(args.at(-1)?.split(",")).toContain("updatedAt");
+      return { number: Number(args[2]), url: prefix + args[2], updatedAt: "2026-01-01T00:00:00Z", body: "AC " + args[2], comments: [] };
+    }
     return args.at(-1)?.includes("/1/sub_issues")
       ? [[{ number: 2, html_url: prefix + "2" }], [{ number: 3, html_url: prefix + "3" }]]
       : [[]];

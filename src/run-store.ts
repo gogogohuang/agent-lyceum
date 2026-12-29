@@ -123,6 +123,8 @@ export interface VerifyCommandRecord {
 
 /** One verification of a lead's `done` (spec 27.7). `diff_hash` is the git tree of the lead's workspace when it started; absent outside a git repo. */
 export interface VerifyRecord {
+  selection_key?: string;
+  selection_signal?: "compiler" | "assertion" | "permission" | "missing_dependency";
   at: string;
   passed: boolean;
   /** The `done` mail's source id. */
@@ -171,6 +173,7 @@ export interface RunState {
   needs_human_review?: boolean;
   /** Current selection or delivery failure shown in status. */
   skill_issue?: string;
+  selection_block?: string;
   /** Missed deliveries keyed by member and sorted task IDs. */
   skill_delivery_issues?: Record<string, string>;
   /** Why `review` is `skipped` (spec 36 D-11). Absent otherwise and on older runs. */
@@ -363,6 +366,7 @@ const WireState = z
     review: z.enum(["pass", "exhausted", "fail", "skipped"]).optional(),
     needs_human_review: z.boolean().optional(),
     skill_issue: z.string().optional(),
+    selection_block: z.string().regex(/^[123]:[a-f0-9]{64}$/).optional(),
     skill_delivery_issues: z.record(z.string(), z.string()).optional(),
     review_reason: z.string().optional(),
     review_rounds: z.number().int().nonnegative().optional(),

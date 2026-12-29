@@ -391,6 +391,7 @@ export async function semanticRuntimeSkills(
   units: readonly Omit<SemanticSnapshot, "candidates">[],
   invoke: SemanticInvoker,
   prior: Parameters<typeof prepareSemanticMethods>[6] = [],
+  retry?: Parameters<typeof prepareSemanticMethods>[7],
 ) {
   const notes: string[] = [];
   const sources: CallSource[] = [];
@@ -467,6 +468,7 @@ export async function semanticRuntimeSkills(
     gate,
     notes,
     prior,
+    retry,
   );
 
   const bodies = new Set(input.injectedTexts?.map(bodyOf).filter(Boolean));
