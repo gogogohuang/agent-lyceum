@@ -1018,3 +1018,26 @@ it("attributes a no_match sibling only when independent owners share its call", 
   })));
   expect(project([mixedCall(plans.slice(-1))]).wrong_load.errors).toBe(2);
 });
+
+it("keeps #519 shared loads uncertain in portable snapshots and reports a missing phase receipt", async () => {
+  const { makeEnv, write } = await import("./helpers.js");
+  const { collectSnapshot, compareSnapshots } = await import("../src/eval-portable.js");
+  const env = makeEnv();
+  try {
+    const p = env.project();
+    const dir = join(p.paths.runs, "r");
+    write(join(dir, "state.json"), JSON.stringify({ run_id: "r", wakes: [], ended_at: "2026-01-01" }));
+    const call = mixedCall(await mixedPlans("forbidden"));
+    appendContextCall(dir, call);
+    const collect = () => collectSnapshot(p, "1.0.0", { entries: [], corrupt: false });
+    const open = collect();
+    expect(open.summary.unknownReasons["phase not closed"]).toBe(4);
+    closeIntentCall(dir, call);
+    const closed = collect();
+    expect(closed.summary.unknownReasons).toEqual({ "legacy forbidden: prohibition or unrelated shared skill": 3 });
+    expect(closed.summary.wrong_load.rate).toBeNull();
+    expect(compareSnapshots(open, closed).pairs).toHaveLength(7);
+  } finally {
+    env.cleanup();
+  }
+});

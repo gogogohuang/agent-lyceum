@@ -1687,9 +1687,85 @@ const evalCmd = program
   .summary("Compare run results across windows and across config changes (reads only)")
   .description(
     "Read-only. Compares runs by clean completion (outcome completed and end_reason done), median rounds and median output tokens; also aggregates per-wake metrics.\n\n" +
-      "Subcommands:\n  - trend: one line per window of runs, oldest first\n  - changes: before/after windows around each config change recorded in the run snapshots\n  - wakes: aggregates from wake-metrics.jsonl with coverage against state.wakes\n  - context: duplicate-context audit of the configured files (same-prompt and cross-file)\n  - solo: solo pipeline classification, review and cost by playbook\n  - tasks: cost and delivery quality per task, with the runs worth a look\n  - selection: loading accuracy over labelled cases, from the per-call context records\n\n" +
+      "Subcommands:\n  - snapshot: export portable multi-run evidence with --json\n  - compare: compare two snapshots offline\n  - trend: one line per window of runs, oldest first\n  - changes: before/after windows around each config change recorded in the run snapshots\n  - wakes: aggregates from wake-metrics.jsonl with coverage against state.wakes\n  - context: duplicate-context audit of the configured files (same-prompt and cross-file)\n  - solo: solo pipeline classification, review and cost by playbook\n  - tasks: cost and delivery quality per task, with the runs worth a look\n  - selection: loading accuracy over labelled cases, from the per-call context records\n\n" +
       "The trend/changes numbers are correlations, not causes. Only runs started after snapshots were added can be tied to a config change. Eval never writes to runs/.",
   );
+
+evalCmd
+  .command("snapshot")
+  .description("Collect historical Eval samples read-only. Redirect --json stdout to a new file outside runs.")
+  .option("-p, --project <name>")
+  .option("--run <ids...>", "specific run IDs (default all finished runs)")
+  .option("--json", "emit a portable snapshot with summary")
+  .action(async (opts: { project?: string; run?: string[]; json?: boolean }) => {
+    const { collectSnapshot, formatMetrics } = await import("./eval-portable.js");
+    try {
+      const project = loadProject(opts.project);
+      const result = collectSnapshot(project, program.version()!, loadTaskLedger(ledgerPath(home(), project.name)), opts.run);
+      console.log(
+        opts.json
+          ? JSON.stringify(result)
+          : [
+              result.runs.length +
+                " runs, " +
+                result.excluded.length +
+                " excluded, " +
+                result.skipped +
+                " skipped, " +
+                result.inFlight +
+                " in flight",
+              formatMetrics(result.summary),
+              "Gate status is historical as of collection only.",
+            ].join("\n"),
+      );
+    } catch {
+      fail("Cannot collect Eval snapshot. Check project and historical evidence.");
+    }
+  });
+
+evalCmd
+  .command("compare <before> <after>")
+  .description("Compare two Eval snapshot JSON files offline. No delivery authorization.")
+  .option("--json", "include individual transitions and exclusions")
+  .action(async (before: string, after: string, opts: { json?: boolean }) => {
+    const { compareSnapshots, formatMetrics } = await import("./eval-portable.js");
+    try {
+      const r = compareSnapshots(JSON.parse(fs.readFileSync(before, "utf8")), JSON.parse(fs.readFileSync(after, "utf8")));
+      console.log(
+        opts.json
+          ? JSON.stringify(r)
+          : [
+              "Changed runs " +
+                r.changedRuns.length +
+                ", matched " +
+                r.pairs.length +
+                ", added " +
+                r.added.length +
+                ", removed " +
+                r.removed.length +
+                ", duplicates " +
+                (r.duplicates.before.length + r.duplicates.after.length) +
+                ", unpairable " +
+                (r.unpairable.before.length + r.unpairable.after.length),
+              "Before " + formatMetrics(r.before),
+              "After  " + formatMetrics(r.after),
+              "Comparable before " + formatMetrics(r.comparable.before),
+              "Comparable after  " + formatMetrics(r.comparable.after),
+              "Unknown transitions do not establish improvement. Live gate not checked.",
+            ].join("\n"),
+      );
+    } catch (e) {
+      const message =
+        e instanceof Error &&
+        ["incompatible snapshot schema", "invalid snapshot data", "snapshot integrity mismatch"].includes(e.message)
+          ? e.message
+          : "Cannot read Eval snapshot JSON";
+      if (opts.json) {
+        console.log(JSON.stringify({ error: message }));
+        process.exitCode = 1;
+      } else fail(message);
+    }
+  });
 
 evalCmd
   .command("replay <dir>")

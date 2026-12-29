@@ -767,26 +767,33 @@ export function dailySkills(records: RecordSet[], groupTasks?: typeof groupInten
     for (const finding of item.findings) for (const reason of finding.reasons) count(reason);
   }
   const findings = cases.flatMap((c) => c.findings);
-  function rate(error: string, modes: string[]) {
-    const known = findings.filter((f) => modes.includes(f.mode) && f.result !== "unknown");
-    const errors = known.filter((f) => f.result === error).length;
-    return { errors, denominator: known.length, rate: known.length ? errors / known.length : null };
-  }
   const gaps =
     records.reduce((n, r) => n + r.unreadable + Number(!r.rows.length), 0) + cases.filter((c) => c.gap).length;
-  const known = findings.filter((f) => f.result !== "unknown").length;
   return {
     kind: "automatic-estimate",
     semanticUsage: [...usage.values()],
     disputedSemanticCalls: disputed.size,
     cases,
-    missed: rate("missed", ["required"]),
-    wrong_load: rate("wrong_load", negativeModes),
+    ...skillMetrics(findings, gaps),
     unknownReasons,
-    unknown: gaps + findings.length - known,
-    coverage: findings.length + gaps ? known / (findings.length + gaps) : null,
     gaps: records
       .filter((r) => r.unreadable || !r.rows.length)
       .map((r) => ({ run: r.id, unreadable: r.unreadable, missing: !r.rows.length })),
+  };
+}
+
+/** Keep offline cohort comparisons on the same denominators as eval context. */
+export function skillMetrics(findings: readonly {mode: string; result: string}[], gaps = 0) {
+  function rate(error: string, modes: string[]) {
+    const known = findings.filter((f) => modes.includes(f.mode) && f.result !== "unknown");
+    const errors = known.filter((f) => f.result === error).length;
+    return { errors, denominator: known.length, rate: known.length ? errors / known.length : null };
+  }
+  const known = findings.filter((f) => f.result !== "unknown").length;
+  return {
+    missed: rate("missed", ["required"]),
+    wrong_load: rate("wrong_load", negativeModes),
+    unknown: gaps + findings.length - known,
+    coverage: findings.length + gaps ? known / (findings.length + gaps) : null,
   };
 }
