@@ -1,6 +1,4 @@
-import type { Agent, Run, StatusReport, WatchFrame } from "../types.js";
-
-const INSTRUCTION = "用繁體中文寫這次任務現在的進度。最多三段，每段最多兩句。說明做到哪、誰正在做、卡在哪。沒有卡住就不要寫卡在哪。不要標題，不要條列，不要建議下一步。";
+import type { Agent, StatusReport, WatchFrame } from "../types.js";
 
 /** The CLI the project's lead already runs on. */
 export function leadCli(agents: Agent[]): "claude" | "codex" | undefined {
@@ -18,58 +16,122 @@ export function runReport(frame: WatchFrame, runId: string): StatusReport | unde
   return undefined;
 }
 
-/** What the model is asked to read, then the instruction for how to write it. */
-export function progressPrompt(report: StatusReport): string {
-  return `${INSTRUCTION}\n\n${progressBrief(report)}`;
+// The CLI can read files even in read-only mode. Never interpolate free text
+// (including the question), identifiers, paths, errors, mail or logs.
+const topics: [RegExp, string][] = [
+  [/耗時|多久|時間|慢|瓶頸|效率|time|slow/i, "分析耗時和最慢輪次，平行耗時不可相加當作總時間"],
+  [/偏|需求|範圍|遺漏|符合|漏掉|scope/i, "比對需求與成果主題和未完成步驟，主題未提及不代表未實作，無法判定語意時說明限制"],
+  [/交付|成果|審|測試|驗|pr|合併|完成|deliver/i, "區分任務結果、驗證、獨審與可交付性"],
+  [/卡|阻|問題|失敗|錯|等待|block/i, "分析阻塞與等待原因"],
+  [/進度|目前|現在|剩|步驟|下一步|progress/i, "說明目前狀態、已完成及剩餘步驟"],
+  [/用量|token|成本|額度/i, "說明輸出 token 用量，不能換算費用"],
+];
+export function focus(question: string) {
+  return topics.filter(([pattern]) => pattern.test(question)).map(([, label]) => label);
 }
 
-function progressBrief(report: StatusReport): string {
-  const run = report.run;
-  if (!run) return "";
-  const lines = [
-    `任務：${clip(run.task_summary || run.name || run.run_id, 400)}`,
-    `狀態：${stateText(run)}`,
-    `輪次：${run.rounds}`,
-  ];
-  const steps = run.steps ?? [];
-  if (steps.length) lines.push(`進度：${steps.filter((step) => step.done).length}/${steps.length} 步`);
-  if (run.current_step) lines.push(`目前：${clip(run.current_step, 200)}`);
-  if (steps.length) {
-    lines.push("步驟：");
-    for (const step of steps.slice(0, 20)) lines.push(`${step.done ? "完成" : "未完成"} ${clip(step.text, 160)}`);
-  }
-  const active = Object.entries(run.active ?? {});
-  if (run.state === "running" && active.length) {
-    lines.push("正在做：");
-    for (const [agent, info] of active) {
-      const job = (info.handling ?? []).map((mail) => clip(mail.subject, 120)).filter(Boolean).join("；");
-      lines.push(job ? `${agent}：${job}` : agent);
-    }
-  }
-  const queue = (run.queue ?? []).slice(0, 8);
-  if (queue.length) {
-    lines.push("佇列：");
-    for (const mail of queue) lines.push(`${mail.agent}：${clip(mail.subject, 120)}`);
-  }
-  if (run.failure) lines.push(`失敗：${run.failure.agent} 連續失敗 ${run.failure.attempts} 次${run.failure.error ? `。${clip(run.failure.error, 240)}` : ""}`);
-  for (const item of (run.blocked_integrations ?? []).slice(0, 5)) lines.push(`受阻：${item.agent} ${clip(item.branch, 80)}。${clip(item.reason, 200)}`);
-  if (run.ask && run.ask.unanswered > 0) lines.push(`等待回答：${run.ask.unanswered}/${run.ask.total}`);
-  for (const note of (run.notes ?? []).slice(-3)) lines.push(`備註：${clip(note, 200)}`);
-  for (const line of (run.result_head ?? []).slice(0, 6)) lines.push(`結果：${clip(line, 200)}`);
-  return lines.join("\n");
+const concepts = [
+  "前端",
+  "後端",
+  "介面",
+  "首頁",
+  "手機",
+  "桌機",
+  "登入",
+  "權限",
+  "測試",
+  "文件",
+  "效能",
+  "重構",
+  "修復",
+  "安全",
+  "摘要",
+  "進度",
+  "快取",
+  "部署",
+  "API",
+  "Web",
+  "Runtime",
+  "Solo",
+  "Team",
+  "UI",
+  "CLI",
+];
+function mentions(text: string) {
+  const sample = text.slice(0, 4000).toLowerCase();
+  return concepts.filter((term) => sample.includes(term.toLowerCase()));
+}
+function choice(value: unknown, options: string) {
+  return typeof value === "string" && options.split(" ").includes(value) ? value : "未知";
+}
+function count(n?: number) {
+  return typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : null;
 }
 
-function stateText(run: Run): string {
-  if (run.state === "running") return run.live === false ? "執行中，程序已不存在" : "執行中";
-  if (run.state === "interrupted") return "已中斷";
-  if (run.state === "waiting") return "等待回答";
-  if (!run.outcome_verified) return run.end_reason === "done" ? "完成（未驗證）" : `結束：${run.end_reason ?? "?"}`;
-  if (run.review_status) return run.review_status === "passed" ? "已完成" : "待審查";
-  const outcome: Record<string, string> = { completed: "完成", partial: "部分完成", blocked: "受阻", failed: "失敗", cancelled: "已取消" };
-  return outcome[run.outcome ?? ""] ?? run.outcome ?? "結束";
-}
-
-function clip(text: string, max: number): string {
-  const flat = text.replace(/\s+/g, " ").trim();
-  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+export function progressPrompt(report: StatusReport, question = "", task?: string, recordedPR = false): string {
+  const r = report.run!;
+  const steps = r.steps ?? [];
+  const wakes = r.wakes ?? [];
+  const longest = wakes
+    .filter((w) => count(w.duration_ms) !== null)
+    .sort((a, b) => b.duration_ms - a.duration_ms)
+    .slice(0, 4);
+  const d = r.delivery;
+  const end = r.ended_at
+    ? Date.parse(r.ended_at)
+    : r.state === "running" && r.live === true
+      ? Math.floor(Date.now() / 10000) * 10000
+      : NaN;
+  const facts = {
+    模式: r.solo_agent ? "Solo" : "Team",
+    狀態: choice(r.state, "running interrupted ended waiting"),
+    程序存在: typeof r.live === "boolean" ? r.live : null,
+    已確認結果: r.outcome_verified === true ? choice(r.outcome, "completed partial blocked failed cancelled waiting") : "未知",
+    需求提及: mentions(task || r.task_summary || ""),
+    提問關注: mentions(question),
+    已完成提及: mentions(
+      steps
+        .filter((s) => s.done)
+        .slice(-12)
+        .map((s) => s.text.slice(0, 200))
+        .join(" "),
+    ),
+    目前步驟提及: mentions(r.current_step || ""),
+    成果節錄提及: mentions(
+      (r.result_head ?? [])
+        .slice(0, 20)
+        .map((x) => x.slice(0, 200))
+        .join(" "),
+    ),
+    步驟: steps.length
+      ? {
+          總數: steps.length,
+          完成: steps.filter((s) => s.done).length,
+          未完成提及: mentions(
+            steps
+              .filter((s) => !s.done)
+              .slice(0, 12)
+              .map((s) => s.text.slice(0, 200))
+              .join(" "),
+          ),
+        }
+      : null,
+    輪次: count(r.rounds),
+    未答: count(r.ask?.unanswered),
+    受阻整合: r.blocked_integrations?.length,
+    連續失敗: count(r.failure?.attempts),
+    需人工審查: r.needs_human_review === true,
+    PR網址紀錄: recordedPR ? "有紀錄，未核對遠端" : "未知",
+    交付狀態: choice(d?.state, "running waiting blocked in_review deliverable stopped"),
+    驗證: choice(d?.evidence?.verification, "passed failed missing stale not_configured"),
+    獨審: choice(d?.evidence?.review, "passed changes_requested failed exhausted missing stale not_required"),
+    交付門檻: choice(d?.evidence?.gate, "passed rejected not_required"),
+    執行歷時毫秒: count(end - Date.parse(r.started_at)),
+    輸出tokens: count(r.output_tokens),
+    喚醒次數: wakes.length,
+    失敗次數: wakes.filter((w) => w.ok === false).length,
+    最耗時喚醒: longest.map((w) => ({ 輪次: count(w.round), 毫秒: count(w.duration_ms), 成功: w.ok === true })),
+  };
+  const request = question ? focus(question).join("。") : "摘要目前進度、阻塞和待處理項目";
+  return `唯讀分析，不得使用工具、讀檔或執行指令。只依下列單次任務快照，以繁體中文純文字回答，限三句。缺少、null 或過期資料請說未知。無步驟勿估進度，勿推論測試通過、已交付或已開 PR。\n${request}\n${JSON.stringify(facts)}`;
 }

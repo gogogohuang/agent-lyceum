@@ -1,3 +1,4 @@
+import { TaskProgress, Acceptance } from "./TaskProgress";
 import { RunOverview } from "./RunOverview";
 import { sessionMetrics, sessionSummary } from "./run-overview";
 import type { Mode } from "./modes";
@@ -115,43 +116,51 @@ export function ProjectView({
   const solo = mode === "solo";
   const working = workingAgents(agents, run);
   return (
-    <div className="enter animate-in fade-in grid w-full grid-cols-1 gap-4 [overflow-wrap:anywhere] p-3 duration-200 sm:gap-6 sm:p-4 lg:grid-cols-[minmax(0,1fr)_18rem] lg:p-6 2xl:grid-cols-[minmax(0,1fr)_22rem]">
+    <div className="enter animate-in fade-in grid w-full grid-cols-[minmax(0,1fr)] gap-4 [overflow-wrap:anywhere] p-3 duration-200 sm:gap-6 sm:p-4 lg:grid-cols-[minmax(0,1fr)_18rem] lg:p-6 2xl:grid-cols-[minmax(0,1fr)_22rem]">
       <div className="flex min-w-0 flex-col gap-4 sm:gap-6">
-        <header className={cn(!solo && "panel p-4 sm:p-5")}>
+        <header className="panel p-4 sm:p-5">
 
           <p className="eyebrow text-signal">{solo ? "Solo · 單人任務" : "Team · 團隊協作"}　/　{name}</p>
           {run ? (
-            <RunHeader name={name} historical={evidence?.historical} run={summary ?? run} now={now} />
+            <TaskProgress project={name} run={summary ?? run} live={live} now={now} />
           ) : (
             <>
               <h1 className="text-balance mt-2 text-2xl font-semibold tracking-tight">還沒有 {solo ? "Solo" : "Team"} 任務</h1>
               <p className="text-pretty mt-3 text-sm">{solo ? "選擇一位 agent 開始任務，並在這裡追蹤執行與審查結果。" : "團隊成員列在下面。"}</p>
             </>
           )}
-          {summary && <div className="mt-4"><RunOverview run={summary} live={live} /><a className="text-sm text-signal" href={"#!decisions/"+encodeURIComponent(name)+"/"+encodeURIComponent(summary.run_id)}>查看相關 ADR</a></div>}
           <div className="mt-4">
             <RunActions key={JSON.stringify([name, run?.run_id])} reconcile={reconcile} snapshot={state?.current} evidence={evidence} mode={mode} roster={roster} project={name} run={run} />
           </div>
-          {target && state && <EvidencePanel key={JSON.stringify([name, target])} state={live === "up" ? state : { ...state, current: null }} refresh={refresh} />}
         </header>
-        {run?.ask && run.ask.unanswered > 0 && (
-          <p className="text-pretty mt-4 rounded-lg border border-warn/40 bg-warn-soft px-3 py-2 text-sm text-warn">
-            等待回答 {run.ask.unanswered}/{run.ask.total}。檔案在 {run.ask.path}
-          </p>
-        )}
-        {run?.failure && (
-          <div className="mt-4 rounded-lg border border-failed/40 bg-failed-soft px-3 py-2">
-            <p className="text-sm text-failed">
-              {run.failure.agent} 連續失敗 {run.failure.attempts} 次
-            </p>
-            {run.failure.error && <p className="text-pretty mt-1 text-sm leading-relaxed text-failed">{readableError(run.failure.error)}</p>}
-          </div>
-        )}
-        {!solo && <TeamFlow agents={agents} run={run} live={live} />}
-        {run && <Facts report={current} />}
+        {run && <>
+          <section className="panel p-4 sm:p-5">
+            <Acceptance project={name} live={live} run={run} state={live === "up" ? state : null} />
+            {run.result_head?.length ? <Result lines={run.result_head} /> : <p className="mt-3 text-sm text-ink/70">尚無成果節錄</p>}
+          </section>
+          <ProgressSummary key={JSON.stringify([name, run.run_id])} project={name} run={run} available={live === "up" && !isRunControlLocked(run)} />
+        </>}
         <details className="panel p-4" open={!run}>
-          <summary className="cursor-pointer text-sm font-medium">技術細節</summary>
-          <div className="mt-4 grid gap-4">
+          <summary className="cursor-pointer py-2 font-medium">進階紀錄 · 執行者、郵件、時間軸與證據</summary>
+          <div className="mt-4 grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4">
+          {summary && <Metrics historical={evidence?.historical} run={summary} now={now} />}
+          {summary && <div className="mt-4"><RunOverview run={summary} live={live} /><a className="text-sm text-signal" href={"#!decisions/"+encodeURIComponent(name)+"/"+encodeURIComponent(summary.run_id)}>查看相關 ADR</a></div>}
+          {target && state && <EvidencePanel key={JSON.stringify([name, target])} state={live === "up" ? state : { ...state, current: null }} refresh={refresh} />}
+          {run?.ask && run.ask.unanswered > 0 && (
+            <p className="text-pretty mt-4 rounded-lg border border-warn/40 bg-warn-soft px-3 py-2 text-sm text-warn">
+              等待回答 {run.ask.unanswered}/{run.ask.total}。檔案在 {run.ask.path}
+            </p>
+          )}
+          {run?.failure && (
+            <div className="mt-4 rounded-lg border border-failed/40 bg-failed-soft px-3 py-2">
+              <p className="text-sm text-failed">
+                {run.failure.agent} 連續失敗 {run.failure.attempts} 次
+              </p>
+              {run.failure.error && <p className="text-pretty mt-1 text-sm leading-relaxed text-failed">{readableError(run.failure.error)}</p>}
+            </div>
+          )}
+          {!solo && <TeamFlow agents={agents} run={run} live={live} />}
+          {run && <Facts report={current} />}
           {solo ? run && <SoloActivity run={run}/> : <>
             {working.length > 0 && <AgentTree agents={agents} run={run} now={now} />}
             <Timeline run={run} agents={agents} now={now} />
@@ -181,14 +190,11 @@ export function ProjectView({
   );
 }
 
-function RunHeader({ name, run, now, historical }: { historical?: boolean; name: string; run: Run; now: number }) {
-  const task = run.task_summary || run.name || run.run_id;
-  const badge = tidyBadge(run);
+function Metrics({ run, now, historical }: { historical?: boolean; run: Run; now: number }) {
   const cache = cacheText(run.cache_read_tokens, run.cache_write_tokens);
   const gone = run.live === false && run.state === "running";
   return (
     <>
-      <h1 className="mt-1 text-balance text-2xl font-semibold leading-snug tracking-tight wrap-break-word md:text-3xl">{task}{badge && <TidyBadge info={badge} className="ml-2 align-middle" />}</h1>
       {run.solo_agent ? (
         <SoloView historical={historical} run={run} now={now} />
       ) : (
@@ -207,7 +213,6 @@ function RunHeader({ name, run, now, historical }: { historical?: boolean; name:
         </dl>
       )}
       <div className="mt-3 flex flex-wrap items-center gap-x-4">
-        <ProgressSummary key={`${name}/${run.run_id}`} project={name} runId={run.run_id} locked={isRunControlLocked(run)} />
         {cache && <p className="font-mono text-sm tabular-nums text-ink/70">{cache}</p>}
       </div>
       {!run.solo_agent && run.current_step && <p className="text-pretty mt-3 text-sm text-ink/80"><span className="eyebrow mr-2">目前</span>{run.current_step}</p>}

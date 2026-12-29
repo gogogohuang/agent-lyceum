@@ -84,7 +84,7 @@ export async function startWebServer(opts: StartWebOptions): Promise<{ url: stri
       return;
     }
     if (pathname === "/summary" && req.method === "POST") {
-      void handleSummary(req, res, hub, opts.factory.summarize).catch(() => {
+      void handleSummary(req, res, hub, opts.factory.summarize, opts.console).catch(() => {
         if (res.headersSent) return;
         res.writeHead(500, JSON_HEADERS);
         res.end(JSON.stringify({ error: "沒有寫出摘要。" }));

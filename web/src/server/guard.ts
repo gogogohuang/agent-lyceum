@@ -68,7 +68,7 @@ function safeEqual(a: string, b: string): boolean {
 
 /** The HTTP status to reject with (400 or 403), or undefined when the request may proceed. */
 export function checkRequest(req: GuardRequest, opts: GuardOptions): 400 | 403 | undefined {
-  const apiWrite = req.method === "POST" && req.pathname.startsWith("/api/");
+  const apiWrite = req.method === "POST" && (req.pathname.startsWith("/api/") || req.pathname === "/summary");
   // Match start.ts dispatch even for encoded dot segments.
   const evidence = req.method === "GET" && req.pathname.startsWith("/api/") &&
     new URL("http://127.0.0.1" + req.pathname).pathname === "/api/evidence";

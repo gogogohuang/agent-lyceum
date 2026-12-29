@@ -1,7 +1,7 @@
 /** Progress summaries, one per project run, kept in localStorage like slack-dispatcher's viewer.summaries. */
 const KEY = "lyceum.summaries";
 
-export type SavedSummary = { text: string; generatedAt: number };
+export type SavedSummary = { text: string; generatedAt: number; revision?: string };
 
 export interface KeyValueStorage {
   getItem: (key: string) => string | null;

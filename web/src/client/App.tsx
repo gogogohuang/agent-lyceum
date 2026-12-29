@@ -122,7 +122,7 @@ export function App() {
           </a>
           {(
             [
-              ["overview", "進行中", "M3 12h4l3-8 4 16 3-8h4"],
+              ["overview", "任務進度", "M3 12h4l3-8 4 16 3-8h4"],
               ["history", "歷史紀錄", "M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v5l3 2"],
               ["usage", "用量監控", "M4 20V10m8 10V4m8 16v-7"],
               ["decisions", "決策紀錄 ADR", "M5 3h10l4 4v14H5zM9 11h6M9 15h4"],

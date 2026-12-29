@@ -2,14 +2,16 @@ import { useMemo, useState, type ReactNode } from "react";
 import type { QuotaReport } from "../types";
 import { confirmedRunning, currentAgents } from "./run-overview";
 import { modeLink } from "./modes";
-import { group, status, statusColor, usage, type Task } from "./task-data";
+import { actionLabel, blocker, group, status, statusColor, usage, type Task } from "./task-data";
 import { isRunControlLocked } from "./run-state";
-import { runElapsed, tokenText } from "./view";
+import { progress, runElapsed, tokenText } from "./view";
+import { milestone } from "../progress";
+import { OverviewSummary } from "./ProgressSummary";
 import { ProjectTidy } from "./ProjectTidy";
 import { runtimeName, wholePercent } from "./allowance-view";
 
 const control = "rounded-md border border-field bg-paper px-3 min-h-10 text-sm max-w-full";
-const titles = { overview: "進行中", history: "歷史紀錄", usage: "用量監控", tidy: "記憶整理" };
+const titles = { overview: "任務進度", history: "歷史紀錄", usage: "用量監控", tidy: "記憶整理" };
 const date = new Intl.DateTimeFormat("zh-TW", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
 
 export function Dashboard({
@@ -29,6 +31,7 @@ export function Dashboard({
   quota: QuotaReport[];
   names: string[];
 }) {
+  const [initial] = useState(() => new Map((page === "overview" ? rows : []).map(({project,run}) => [JSON.stringify([project,run.run_id]), milestone(run)])));
   const [expanded, setExpanded] = useState("");
   const [search, setSearch] = useState("");
   const [selection, setProject] = useState("");
@@ -73,21 +76,25 @@ export function Dashboard({
           const kind = group(r);
           const active = kind === "running";
           const agents = currentAgents(r, live);
-          const info = [p, r.solo_agent && (agents.join(", ") || r.solo_agent), active && r.current_step].filter(Boolean).join(" · ");
+          const info = [r.solo_agent ? "Solo" : "Team", p, r.steps?.length ? progress(r) : "未列步驟"].filter(Boolean).join(" · ");
           const time = r.ended_at || r.started_at;
           return (
-            <div key={modeLink(r.solo_agent ? "solo" : "team", p, r.run_id)} className="flex items-center gap-2 border-b border-ink/10 last:border-b-0 hover:bg-wall">
+            <div key={modeLink(r.solo_agent ? "solo" : "team", p, r.run_id)} className="flex flex-wrap items-center gap-2 border-b border-ink/10 max-sm:pb-3 last:border-b-0 hover:bg-wall">
               <a
                 href={modeLink(r.solo_agent ? "solo" : "team", p, r.run_id)}
-                className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 py-3 sm:grid-cols-[minmax(0,1fr)_auto_7rem]"
+                className="grid min-w-0 flex-1 max-sm:basis-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 py-3 lg:grid-cols-[minmax(0,1fr)_auto_7rem]"
               >
-                <div className="col-span-2 min-w-0 sm:col-span-1">
-                  <div className="truncate text-sm font-medium" title={r.task_summary}>
+                <div className="col-span-2 min-w-0 lg:col-span-1">
+                  <div className="line-clamp-2 font-semibold [overflow-wrap:anywhere]" title={r.task_summary}>
                     {r.task_summary || r.name || r.run_id}
                   </div>
-                  <div className="mt-1 truncate text-xs text-ink/65" title={info}>
+                  <div className="mt-1 text-xs text-ink/65 [overflow-wrap:anywhere]" title={info}>
                     {info}
                   </div>
+                  <p className="mt-1 line-clamp-2 text-sm [overflow-wrap:anywhere]">
+                    {live === "down" ? "連線中斷，顯示最後紀錄" : [active ? r.current_step : blocker(r), active ? blocker(r) : undefined, r.delivery?.next?.[0]?.text].filter(Boolean).join(" · ") || (active ? "尚無目前步驟紀錄" : status(r))}
+                  </p>
+                  {overview && <OverviewSummary initial={initial.get(JSON.stringify([p,r.run_id]))} project={p} run={r} available={live === "up" && !isRunControlLocked(r)} />}
                   {!r.solo_agent && active && (
                     <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs">
                       <span className="text-ink/70">目前執行</span>
@@ -102,10 +109,13 @@ export function Dashboard({
                   {status(r)}
                 </span>
                 <time dateTime={time} title={time} className="text-xs text-ink/60 tabular-nums sm:text-right">
-                  {active ? runElapsed(r, now) : Number.isFinite(Date.parse(time)) ? date.format(Date.parse(time)) : "—"}
+                  {active && live === "up" ? runElapsed(r, now) : Number.isFinite(Date.parse(time)) ? date.format(Date.parse(time)) : "—"}
                 </time>
               </a>
-              {isRunControlLocked(r) && <span className="text-xs text-ink/60">已整理</span>}
+              <a href={modeLink(r.solo_agent ? "solo" : "team", p, r.run_id)}
+                className={"action inline-flex min-h-11 shrink-0 items-center px-3 text-sm " + (kind === "attention" ? "action-warning" : "action-primary")}>
+                {isRunControlLocked(r) ? "已整理" : live === "down" ? "查看紀錄" : actionLabel(r)}
+              </a>
             </div>
           );
         })}
@@ -147,6 +157,7 @@ export function Dashboard({
       </div>
       {overview ? (
         <>
+          <p className="mt-2 text-xs text-ink/70">重要進度變更會使用本機 Runtime 額度產生摘要。</p>
           {quota.length > 0 && (
             <a href="#!usage" className="mt-5 flex flex-wrap gap-x-6 gap-y-2 text-xs text-ink/75">
               {quota.map(
@@ -170,9 +181,9 @@ export function Dashboard({
               )}
             </a>
           )}
-          {attention && attention.length > 0 && list("需要處理", attention, 5)}
+          {attention && attention.length > 0 && list("需要我處理", attention.sort((a,b) => Number(!!b.run.ask?.unanswered) - Number(!!a.run.ask?.unanswered)), 5)}
           {list(
-            "執行中",
+            "進行中",
             data.filter((t) => group(t.run) === "running"),
           )}
           {done && done.length > 0 && list("最近完成", done, 5)}
