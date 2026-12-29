@@ -26,12 +26,13 @@ import path from "node:path";
 import { saveReview } from "./recovery-review.js";
 import { observe } from "./recovery-wake.js";
 import { realInvoker, type Invoker } from "./adapters/index.js";
-import { callAgent, resolveCallAgent } from "./call.js";
+import { AgentBusyError, callAgent, resolveCallAgent } from "./call.js";
 import type { GateReason } from "./delivery-gate.js";
 import { collectFacts, type FactsProblem } from "./review-facts.js";
 import { atomicWrite, isRealDir } from "./fs-util.js";
 import { checkVerdict, countFindings, parseFindings } from "./review-findings.js";
 import { buildReviewPrompt, diffOrUndefined } from "./review-input.js";
+import { BUSY_DETAIL } from "./review-quota.js";
 import { reviewPreflight } from "./review-preflight.js";
 import { appendEntry, attemptsFor, deliveryEntries, LedgerCorruptError, type LedgerEntry, ledgerPath, LedgerEntrySchema, readLedger, ReviewLimitError } from "./review-ledger.js";
 
@@ -44,9 +45,11 @@ export type SubmitRefusal =
 
 export type SubmitResult =
   | { ok: true; entry: LedgerEntry; text: string }
-  | { ok: false; reason: SubmitRefusal | "invalid-evidence" | "call-failed" | "no-verdict" | "no-findings" | "inconsistent-verdict" | "voided" | "cancelled"; detail: string; skillIssue?: string };
+  | { ok: false; reason: SubmitRefusal | "invalid-evidence" | "call-failed" | "no-verdict" | "no-findings" | "inconsistent-verdict" | "voided" | "cancelled"; detail: string; busy?: boolean; skillIssue?: string };
 
 export interface SubmitOptions {
+  /** Only the locked pipeline can resume a proven pre-call conflict. */
+  busyRetry?: boolean;
   home: string;
   project: string;
   implRunId: string;
@@ -118,7 +121,7 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
   if (c.implAgents.includes(o.reviewer)) {
     return no("reviewer-is-implementer", `${o.reviewer} worked on run ${run.id} (its agents: ${c.implAgents.join(", ")}), so its review would not be independent. Pick a reviewer that did not work on the run.`);
   }
-  const ready = reviewPreflight(c, run, ledgerPath(o.home, o.project));
+  const ready = reviewPreflight(c, run, ledgerPath(o.home, o.project), o.busyRetry);
   if (!ready.ok) return no(ready.reason, ready.detail);
   const { head, base, changesRequested, workflow } = ready;
   const solo = c.facts.solo;
@@ -405,6 +408,7 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
     if (e instanceof LedgerCorruptError) return no("ledger-corrupt", e.message);
     // Anything that throws once the checkout is being made (git, the call, the ledger write) is a result, never a rejection.
     if (o.signal?.aborted) return no("cancelled", `The review was cancelled (${firstLine(e)}); nothing was recorded.`);
+    if (e instanceof AgentBusyError) return { ok: false, reason: "call-failed", busy: true, detail: BUSY_DETAIL };
     return no("call-failed", `The review could not be completed: ${firstLine(e)}. Nothing was recorded; submit again.`);
   } finally {
     // A checkout the reviewer deleted, or one never made, is not removable: prune below drops its registration.

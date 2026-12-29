@@ -1,4 +1,4 @@
-import { quotaReviewAction, reviewBinding, reviewRecovery, reviewerSettings } from "./review-quota.js";
+import { matchesBusyHistory, quotaReviewAction, reviewBinding, reviewRecovery, reviewerSettings } from "./review-quota.js";
 import { realpathSync } from "node:fs";
 import { readSnapshot } from "./solo-evidence-finalize.js";
 import { reportReview } from "./solo-evidence-proof.js";
@@ -47,6 +47,8 @@ export async function runPipelineReview(d: PipelineRunDeps): Promise<LoopResult>
   const submit = d.submit ?? submitReview;
   let skillIssue: string | undefined;
   let submitted = false;
+  let busy = false;
+  let binding: string | undefined;
   function currentSnapshot() {
     const marker = loadRunState(d.runDir).verify_done;
     if (!marker?.snapshotId) return;
@@ -75,20 +77,27 @@ export async function runPipelineReview(d: PipelineRunDeps): Promise<LoopResult>
     if (ledger.corrupt) throw new Error("Cannot resume review with a corrupt ledger");
     return deliveryEntries(checkedLedger(d.runDir, state, ledger), d.implRunId, state.deliveries?.at(-1));
   };
-  if (action === "retry" && currentEntries().length) throw new Error("Review already recorded. Refusing a duplicate call.");
+  const busyRetry = recovery?.cause === "busy";
+  if (action === "retry") {
+    const rows = currentEntries();
+    if (busyRetry ? (!matchesBusyHistory(initial, rows) || rows.length >= d.maxRounds) : rows.length)
+      throw new Error("Review already recorded or history changed. Refusing a duplicate call.");
+  }
   function recordedPass() {
     const rows = currentEntries();
-    const entry = rows[0];
-    if (rows.length !== 1 || !entry || entry.verdict !== "pass" || entry.head !== loadRunState(d.runDir).result_branch?.head ||
-        !readStoredReply(d.runDir, entry)) throw new Error("Cannot reconcile without a single matching first approval and reply");
+    const entry = rows.at(-1);
+    const prior = rows.slice(0, -1);
+    if ((busyRetry ? !matchesBusyHistory(initial, prior) : prior.length > 0) || !entry || entry.verdict !== "pass" || entry.head !== loadRunState(d.runDir).result_branch?.head ||
+        !readStoredReply(d.runDir, entry)) throw new Error("Cannot reconcile without a matching approval and reply");
     return entry.review_id;
   }
   // Reconciliation has no path to submit or followup. The live gate below
   // still checks the exact review, delivery, test evidence and project policy.
   let result: LoopResult = action === "reconcile"
-    ? { review: "pass", rounds: 1, needsHumanReview: false }
+    ? { review: "pass", rounds: busyRetry ? initial.review_rounds! + 1 : 1, needsHumanReview: false }
     : await driveReviewLoop({
     implRunId: d.implRunId,
+    priorRounds: busyRetry ? initial.review_rounds : 0,
     reviewOnly: !!action || !!history || !!initial.wakes.at(-1)?.timeout_result,
     maxRounds: Math.min(2, d.maxRounds),
     readHead: () => loadRunState(d.runDir).result_branch?.head,
@@ -105,9 +114,10 @@ export async function runPipelineReview(d: PipelineRunDeps): Promise<LoopResult>
     },
     submit: async () => {
       if (replayHistory) throw new Error("Cannot resubmit a completed history review");
-      const r = await submit({ home: d.home, project: d.project, implRunId: d.implRunId, reviewer: d.reviewer, signal: d.signal, structured: true });
+      binding = reviewBinding(loadRunState(d.runDir));
+      const r = await submit({ busyRetry, home: d.home, project: d.project, implRunId: d.implRunId, reviewer: d.reviewer, signal: d.signal, structured: true });
       if (r.ok) submitted = true;
-      else skillIssue = r.skillIssue;
+      else { skillIssue = r.skillIssue; busy = r.busy === true; }
       return r.ok ? { ok: true, text: r.text } : { ok: false, detail: `${r.reason}: ${r.detail}` };
     },
     readReply: (entry) => {
@@ -158,9 +168,10 @@ export async function runPipelineReview(d: PipelineRunDeps): Promise<LoopResult>
     verdict: result.review, reason: state.review_reason, next: result.needsHumanReview ? "human-review" : "delivery-gate",
   });
   saveRunState(d.runDir, state);
-  const retry = state.review_reason === "call-failed" && !result.rounds
-    ? { binding: reviewBinding(initial), reviewer: d.reviewer, reviewerSettings: settings, runtimeRetries: recovery ? recovery.attempts + 1 : 0 }
-    : {};
+  const retry = state.review_reason === "call-failed" && (busy || !result.rounds)
+    ? { binding, reviewer: d.reviewer, reviewerSettings: settings, reviewerBusy: busy,
+        runtimeRetries: (recovery?.attempts ?? 0) + (recovery && !busy ? 1 : 0) }
+    : state.review_reason === "call-failed" ? { reviewerBusy: false } : {};
   stageLogger(d.record).end("pipeline", { ...retry, review: result.review, rounds: result.rounds, needs_human_review: result.needsHumanReview, ...(result.reason ? { reason: result.reason } : {}) });
   return result;
 }

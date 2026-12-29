@@ -26,6 +26,17 @@ const submit = (t: Scenario, more: string[] = ["--authorized"], reviewer = "fe-m
 const submits = (t: Scenario) => t.calls().filter((c) => c.includes("submit") && !c.includes("--help"));
 
 describe("review candidates (C-AC5)", () => {
+  it("directs a busy pipeline to same-run recovery and never submits directly", () => {
+    const t = make(states.completed);
+    t.editRun(run => Object.assign(run, { review: "skipped", review_retryable: true, review_failure: "busy", review_recovery: "retry", needs_human_review: true }));
+    const d = t.run("review.mjs", ["candidates", "--run", RUN_ID]).out.data;
+    expect(d).toMatchObject({ submittable: false, blockers: [{ reason: "pipeline_unfinished" }] });
+    expect(d.blockers[0].next.join(" ")).toContain("resume --run " + RUN_ID + " --confirm-recover");
+    expect(t.run("status.mjs", ["show", "--run", RUN_ID]).out.data.delivery.reason).toBe("review_busy");
+    expect(submit(t).out.error?.reason).toBe("pipeline_unfinished");
+    expect(submits(t)).toEqual([]);
+  });
+
   it("reads both doctor reports in parallel without submitting", () => {
     const t = make();
     const r = t.run("review.mjs", ["candidates", "--run", RUN_ID], { PAIR: "1" });

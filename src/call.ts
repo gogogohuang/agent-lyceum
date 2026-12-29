@@ -211,6 +211,12 @@ function readHolder(file: string): Holder | undefined {
   }
 }
 
+export class AgentBusyError extends Error {}
+
+export function callLockKey(home: string, name: string, project?: string) {
+  return project && !Object.hasOwn(loadGlobal(home, project).agents, name) ? `${project}.${name}` : name;
+}
+
 /** One call per `agent` key at a time (two would write the same global memory); a project-only agent's key is `<project>.<name>`. A lock whose process is gone, or that cannot be read, is taken over. */
 export function lockAgent(home: string, agent: string, callId: string): { release(): void } {
   const dir = callsDir(home);
@@ -224,7 +230,7 @@ export function lockAgent(home: string, agent: string, callId: string): { releas
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
       const cur = readHolder(file);
-      if (cur && lockHolderAlive({ pid: cur.pid } as LockInfo)) throw new Error(`${agent} is already being called (call ${cur.call_id}, pid ${cur.pid}). Wait for it to finish.`);
+      if (cur && lockHolderAlive({ pid: cur.pid } as LockInfo)) throw new AgentBusyError(`${agent} is already being called (call ${cur.call_id}, pid ${cur.pid}). Wait for it to finish.`);
       if (attempt >= 1) throw new Error(`Could not take ${file}; try again.`);
       fs.rmSync(file, { force: true });
     }
@@ -266,7 +272,7 @@ export async function callAgent(o: CallOptions): Promise<CallResult> {
   const callId = newRunId();
   const callDir = path.join(callsDir(o.home), callId);
   // Two projects may each define their own agent of one name; "." cannot occur in a name, so the keys never collide.
-  const lockKey = o.agentProject && !Object.hasOwn(loadGlobal(o.home, o.agentProject).agents, agent.name) ? `${o.agentProject}.${agent.name}` : agent.name;
+  const lockKey = callLockKey(o.home, agent.name, o.agentProject);
   const lease = lockAgent(o.home, lockKey, callId);
   let projectLease: ProjectLease | undefined;
   let stopWatching: (() => void) | undefined;

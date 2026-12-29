@@ -1,3 +1,4 @@
+import { matchesBusyHistory } from "./review-quota.js";
 import type { CollectedFacts } from "./review-facts.js";
 import { attemptsFor, deliveryEntries } from "./review-ledger.js";
 import type { SubmitRefusal } from "./review-submit.js";
@@ -11,7 +12,7 @@ export type ReviewPreflight =
  * Everything about a run, apart from who reviews it, that must hold before a review can be sent. `review submit` refuses with this
  * reason; the status display calls a run "waiting for review" only when this passes. Read-only.
  */
-export function reviewPreflight(c: CollectedFacts, run: NonNullable<CollectedFacts["facts"]["run"]>, ledgerFile: string): ReviewPreflight {
+export function reviewPreflight(c: CollectedFacts, run: NonNullable<CollectedFacts["facts"]["run"]>, ledgerFile: string, busyRetry = false): ReviewPreflight {
   const no = (reason: SubmitRefusal, detail: string): ReviewPreflight => ({ ok: false, reason, detail });
   if (c.problem?.reason === "not-git") return no("not-git", `${c.problem.detail}. Reviews need a git repository with commits.`);
   const { head, base } = c;
@@ -33,7 +34,7 @@ export function reviewPreflight(c: CollectedFacts, run: NonNullable<CollectedFac
   const current = deliveryEntries(c.facts.ledger.entries, run.id, solo?.delivery);
   const { total, changesRequested } = attemptsFor(current, run.id);
   if ((solo ? total : changesRequested) >= (solo?.retryLimit ?? 2)) return no("retry-limit", `Run ${run.id} exhausted the review budget (${total} reviews, ${changesRequested} asking for changes). Seek human review. ${solo && !solo.delivery ? "Legacy run without delivery boundaries shares one budget." : ""}`);
-  if (solo && c.state?.review_reason === "call-failed" && current.length) {
+  if (solo && c.state?.review_reason === "call-failed" && (busyRetry ? !matchesBusyHistory(c.state, current) : current.length)) {
     return no("verify-stale", "This delivery already has a review. Reconcile the recorded verdict before proceeding.");
   }
   let workflow: ReturnType<typeof workflowReview>;
