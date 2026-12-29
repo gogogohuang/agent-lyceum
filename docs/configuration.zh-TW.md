@@ -225,6 +225,28 @@ agents:
 
 `doctor` 逐 agent 列出要求的放寬（`writes outside repo`、`network`、`local_binding`、`unix_sockets`，以及 runtime 是否套用）和上述警告；`doctor --resolved` 只對有設定的 agent 顯示 `agents.<name>.sandbox`。它顯示的是 agent-lyceum 產生的內容，不是 runtime 算出的合併後 policy（使用者層級的 Claude `settings.json` 可能再疊加；未驗證）。每次帶放寬的喚醒會在 run log 寫一筆 `sandbox` 事件，並列要求值與實際套用值。
 
+## Chromium 截圖
+
+截圖功能預設關閉。要啟用，請在專案的 `project.yaml` 最上層加入以下設定。
+
+```yaml
+screenshots: true
+```
+
+在 macOS 主機上，使用可信任的 Playwright 執行 `playwright install chromium --only-shell`，將 Chromium Headless Shell 安裝到目前帳號的預設快取目錄（`~/Library/Caches/ms-playwright`）。請勿授予 worker 寫入這個目錄的權限。主機會從固定路徑選用符合本機架構且安裝完整的最新版本，忽略自訂瀏覽器路徑，也不會啟動桌面版 Chrome。
+
+在主機上執行 `doctor`。啟用截圖後，`doctor` 會啟動同一個瀏覽器，載入簡單的離線頁面並檢查 PNG。若找不到瀏覽器、沙箱或瀏覽器啟動失敗、圖檔無效，或超過 60 秒仍未完成，相關的視覺驗收項目會維持**未驗證**。
+
+`doctor` 只檢查能否正常繪製頁面。要測試完整流程，請在主機的原始碼目錄執行 `LYCEUM_TEST_CHROMIUM=1 npm test -- test/screenshots.test.ts`。測試涵蓋 data URL 頁面，以及使用模擬 worker 的 Solo 和 Team 執行流程。三項測試都要求 Chromium 實際繪製頁面，並記錄 PNG 尺寸和指定像素的顏色。只有在頁面來源不透明（opaque origin）且無法存取 localStorage 時，該像素才會呈現預期顏色。
+
+在 Solo 和 Team 模式下，有寫入權限的 Claude Code worker 每次喚醒都會收到新的請求與結果檔案路徑。Codex 和 Cursor 無法要求截圖。唯讀審查和單獨呼叫（`call`）也無法啟動瀏覽器。所有 worker 指令仍受沙箱限制。
+
+1. 在 worker 沙箱內準備一份可獨立顯示的 UTF-8 HTML。依照專案既有的網路規則取得樣式、指令碼、字型和圖片，直接嵌入 HTML。Chromium 全程離線，載入子資源和重新導向時也一樣。不支援線上網址、本機檔案路徑或額外的瀏覽器參數。請求會包含 HTML 全文，請勿放入敏感資料。主機透過專用的 DevTools 管線將 HTML 以 data URL 傳給瀏覽器，等指定頁面載入完成，再透過同一條管線取得 PNG。過程中不會開啟偵錯連接埠。
+2. 在指定的 outbox 內，先將 JSON（例如 `{"html":"<p>Example</p>","width":390,"height":844}`）寫入暫存檔，再將檔案重新命名為請求路徑。依序使用 1 到 6 的編號，同一次請求須將請求與結果路徑中的 `N` 換成相同編號。HTML 上限為 96 KiB，整份 JSON 上限為 256 KiB，寬和高都必須是 100 到 4096 之間的整數，單位為像素。
+3. 送出下一個請求或結束本次喚醒前，先等候結果，最長 75 秒。檢視 `png` 欄位指向的圖檔，回報路徑並說明頁面的準備方式。若結果為 `unverified: true`，請回報錯誤。若未收到回應或頁面不完整，相關驗收項目也應維持未驗證。
+
+每次截圖都使用獨立的暫存瀏覽器設定檔。dispatcher 會將圖檔和 JSON 回執存放在該次 run 的 `screenshots/` 目錄，位於 Git 工作目錄之外。成功時，回執會包含圖片尺寸和 HTML 的 SHA-256。獨立審查時可查看這個目錄。worker 提供的頁面可能已過時或是模擬內容，審查時應逐張核對截圖是否反映本次變更。
+
 ## Ship（測試過才留下的編輯）
 
 單一 agent 在 wake 內透過 **本套件 CLI**（`internal ship`，不是 Turnpack／外部 MCP）一次套用多檔 search/replace、跑 verify，失敗則逐 byte 還原。Claude Code、Codex 與 Cursor 共用同一入口。不改 mail／dispatcher／`done` 契約；與專案層 `verify`（lead `done` 後）互補。設計見 [spec](superpowers/specs/2026-11-15-agent-ship-design.md)。
