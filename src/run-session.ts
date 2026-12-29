@@ -16,7 +16,7 @@ import { pendingQuota, quotaDue } from "./quota-resume.js";
 import { requestId } from "./review-ledger.js";
 import { nextDeliveries, pinnedProject, reviewPreflight } from "./solo-delivery.js";
 import { saveVerification, checkRecovery, followupEvidence, readRecovery, record, requiredText, startRecovery } from "./recovery.js";
-import { currentHead, importNotes, observe, policyDigest, transfer } from "./recovery-wake.js";
+import { currentHead, saveWorkspace, observe, policyDigest, transfer } from "./recovery-wake.js";
 import { tidyAgent } from "./memory-tidy.js";
 import fs from "node:fs";
 import path from "node:path";
@@ -1784,7 +1784,13 @@ export class RunSession {
           ...(recoveryManifest?.items ?? []).filter((i) => i.kind !== "memory" && !i.exclusion).map((i) => [i.id, i.sha256]),
         ]) : {};
         const beforeTree = state.recovery ? await workingTreeHash(project, ws) : undefined;
-        const handover = state.recovery ? transfer(runDir, agent.memory.task!, cwd, loc, redo.prior[0]?.id, state, instructions, beforeTree) : undefined;
+        const warnNotes = (message: string) => {
+          if (!state.notes?.includes(message)) {
+            this.note(message);
+            this.saveState();
+          }
+        };
+        const handover = state.recovery ? transfer(runDir, agent.memory.task!, cwd, loc, redo.prior[0]?.id, state, instructions, beforeTree, warnNotes) : undefined;
         if (handover) log("checkpoint", { attempt: att.id, status: handover.status });
         const current = memoryRetrievalQuery(unread, this.initialPointerTaskText(unread));
         this.intentCalls.delete(claim.id);
@@ -2067,10 +2073,9 @@ export class RunSession {
         if (state.recovery) {
           const tree = await workingTreeHash(project, ws).catch(() => undefined);
           const snapshotGap = !tree && (ws || scopeError) ? "Workspace snapshot unavailable" : undefined;
-          const notes = scopeError || snapshotGap ? "skipped" : importNotes(runDir, agent.memory.task!, cwd, loc);
-          record(runDir, "workspace", att.id, loc, {
-            notes, tree, ok: result.ok && !scopeError && !snapshotGap, kind: result.kind, scopeError, snapshotGap,
-          });
+          saveWorkspace(runDir, agent.memory.task!, cwd, loc, {
+            tree, ok: result.ok && !scopeError && !snapshotGap, kind: result.kind, scopeError, snapshotGap,
+          }, warnNotes);
           if (evidenceFailure) throw evidenceFailure;
           if (scopeError || snapshotGap) {
             const error = [scopeError, snapshotGap, "Inspect the retained workspace before continuing."].filter(Boolean).join(". ");

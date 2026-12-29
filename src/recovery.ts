@@ -90,37 +90,64 @@ export function record(dir: string, source: string, identity: string, loc: Locat
 }
 
 function append(dir: string, source: string, identity: string, loc: Location, data: Record<string, unknown>, first: boolean) {
+  writeBatch(dir, [{ source, identity, loc, data }], first);
+  return recoveryEventId(path.basename(dir), source, identity);
+}
+
+type PendingEvent = { source: string; identity: string; loc: Location; data: Record<string, unknown> };
+
+export class RecoveryConflict extends Error {
+  constructor(source: string, readonly ordinal: number) {
+    super(`Conflicting recovery event: ${source}`);
+  }
+}
+
+export function recordBatch(dir: string, events: PendingEvent[]) {
+  writeBatch(dir, events, false);
+}
+
+function writeBatch(dir: string, events: PendingEvent[], first: boolean) {
   const key = keyFor(dir);
   const run = path.basename(dir);
-  const id = recoveryEventId(run, source, identity);
-  return withMutexFile(path.join(root(dir), "lock"), () => {
+  withMutexFile(path.join(root(dir), "lock"), () => {
     const rows = first ? [] : index(dir);
-    const existing = rows.find((r) => r.id === id);
-    const plain = diagnosticJson(data);
-    if (existing) {
-      if (JSON.stringify(decode(dir, key, existing).data) !== plain) throw new Error(`Conflicting recovery event: ${source}`);
-      return id;
+    const pending = new Map<string, string>();
+    const blobs = new Map<string, string>();
+    for (const [ordinal, { source, identity, loc, data }] of events.entries()) {
+      const id = recoveryEventId(run, source, identity);
+      const existing = rows.find((r) => r.id === id);
+      const plain = diagnosticJson(data);
+      if (existing) {
+        const previous = pending.get(id) ?? JSON.stringify(decode(dir, key, existing).data);
+        if (previous !== plain) throw new RecoveryConflict(source, ordinal);
+        continue;
+      }
+      pending.set(id, plain);
+      const bytes = Buffer.byteLength(plain);
+      if (bytes > limit) throw new Error(`Recovery snapshot exceeds 16 MiB: ${source}`);
+      const header = meta.omit({ sha256: true }).parse({
+        v: 1, run, id, at: new Date().toISOString(), source, ...loc, previous: rows.at(-1)?.sha256 ?? null,
+        masked: plain !== JSON.stringify(data), bytes,
+      });
+      const aad = JSON.stringify(header);
+      const iv = randomBytes(12);
+      const cipher = createCipheriv("aes-256-gcm", key, iv);
+      cipher.setAAD(Buffer.from(aad));
+      const body = Buffer.concat([cipher.update(plain), cipher.final()]);
+      const encoded = Buffer.concat([iv, cipher.getAuthTag(), body]).toString("base64");
+      const sha256 = sha256Of(aad + encoded);
+      rows.push({ ...header, sha256 });
+      blobs.set(sha256, encoded);
     }
-    const bytes = Buffer.byteLength(plain);
-    if (bytes > limit) throw new Error(`Recovery snapshot exceeds 16 MiB: ${source}`);
-    const header = meta.omit({ sha256: true }).parse({
-      v: 1, run, id, at: new Date().toISOString(), source, ...loc, previous: rows.at(-1)?.sha256 ?? null,
-      masked: plain !== JSON.stringify(data), bytes,
-    });
-    const aad = JSON.stringify(header);
-    const iv = randomBytes(12);
-    const cipher = createCipheriv("aes-256-gcm", key, iv);
-    cipher.setAAD(Buffer.from(aad));
-    const body = Buffer.concat([cipher.update(plain), cipher.final()]);
-    const encoded = Buffer.concat([iv, cipher.getAuthTag(), body]).toString("base64");
-    const sha256 = sha256Of(aad + encoded);
+    if (!blobs.size) return;
+    // Only the final index rename publishes events, even if the process dies between blobs.
+    const serialized = JSON.stringify(rows);
+    if (Buffer.byteLength(serialized) > limit) throw new Error("Recovery index exceeds 16 MiB");
     const options = { flag: "wx", mode: 0o600, flush: true };
-    fs.writeFileSync(path.join(root(dir), sha256), encoded, options);
-    rows.push({ ...header, sha256 });
+    for (const [digest, encoded] of blobs) fs.writeFileSync(path.join(root(dir), digest), encoded, options);
     const tmp = path.join(root(dir), randomUUID());
-    fs.writeFileSync(tmp, JSON.stringify(rows), options);
+    fs.writeFileSync(tmp, serialized, options);
     fs.renameSync(tmp, path.join(root(dir), "index.json"));
-    return id;
   }, "recovery index");
 }
 
