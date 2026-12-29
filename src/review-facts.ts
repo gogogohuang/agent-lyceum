@@ -13,7 +13,7 @@ import { evaluateReviewGate, type GateFacts, type GateReason } from "./delivery-
 import type { LedgerEntry } from "./review-ledger.js";
 import { NAME_RE } from "./paths.js";
 import { responseEvidence, collectRequirements, diffOrUndefined, inputDigest, type RequirementPart, RequirementsNotText, RequirementsTooLarge } from "./review-input.js";
-import { ledgerPath, readLedger } from "./review-ledger.js";
+import { independentSoloReviewer, ledgerPath, readLedger } from "./review-ledger.js";
 import { loadRunState, type RunState } from "./run-store.js";
 import { readWakeMetricsForRun, roundFromWakeId } from "./wake-metrics-read.js";
 
@@ -92,7 +92,7 @@ export function historicalSoloEvidence(state: RunState, dir: string, repo: strin
     const entry = entries.at(-1);
     if (!entry || entry.at < since || entry.head !== rb.head || entry.base !== rb.base ||
         entry.verify_head !== rb.head || entry.input_digest !== last.input_digest ||
-        entry.delivery_id !== state.deliveries?.at(-1) ||
+        entry.delivery_id !== state.deliveries?.at(-1) || !independentSoloReviewer(entry, state) ||
         (state.review_target && state.review_target.head !== rb.head)) return result;
     const target = { head: rb.head, tree, required, input_digest: last.input_digest,
       verify_digest: digestOf(last), verify_index: state.verify!.length };
@@ -169,9 +169,9 @@ export function collectFacts(input: { home: string; project: string; implRunId: 
 
   const state = loadRunState(runDir);
   if (state.solo_agent) {
-    const required = { crossRuntimeRequired: true, verifyRequired: true };
-    Object.assign(policy, required);
-    Object.assign(none.facts, required);
+    // Solo always verifies. Only an explicit cross-runtime policy restricts the chosen reviewer.
+    policy.verifyRequired = true;
+    none.facts.verifyRequired = true;
     none.facts.solo = { delivery: state.deliveries?.at(-1), retryLimit: project.pipeline.enabled ? Math.min(2, project.pipeline.maxReviewRounds) : 2 };
   }
   const lead = state.solo_agent ?? project.lead;
@@ -243,8 +243,8 @@ export function collectFacts(input: { home: string; project: string; implRunId: 
         if (entry) {
           if (entry.head !== rb.head || entry.base !== rb.base || entry.input_digest !== out.facts.inputDigest || entry.verify_head !== rb.head) {
             solo.error = "Stale review target";
-          } else if (!implRuntime || entry.impl_runtime !== implRuntime || implRuntimes.includes(entry.reviewer_runtime)) {
-            solo.error = "Missing, changed or overlapping writing runtimes";
+          } else if (!implRuntime || entry.impl_runtime !== implRuntime || !independentSoloReviewer(entry, state)) {
+            solo.error = "Missing or changed writing runtimes or invalid reviewer identity";
           } else {
             solo.error = storedError(runDir, entry, out.target, projectDir, commands.length, (counts, checks) => {
               out.checks = counts;

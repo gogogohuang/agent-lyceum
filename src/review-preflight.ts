@@ -45,8 +45,8 @@ export function reviewPreflight(c: CollectedFacts, run: NonNullable<CollectedFac
   if (solo && !workflow && current.some(e => e.head === head && e.verdict !== "pass")) {
     return no("verify-stale", "This head was rejected. Fix the change and verify a new head before review.");
   }
-  if (c.policy.crossRuntimeRequired && !c.implRuntime) {
-    return no("runtime-policy", `A reviewer on another runtime is required, but run ${run.id} recorded no successful writing wake, so its runtimes are unknown.`);
+  if ((solo || c.policy.crossRuntimeRequired) && !c.implRuntime) {
+    return no("runtime-policy", `Review requires known implementation runtimes, but run ${run.id} recorded no successful writing wake, so its runtimes are unknown.`);
   }
   return { ok: true, head, base, changesRequested, workflow };
 }

@@ -64,6 +64,20 @@ solo:
 
 Tell the Skill if you want a specific mode. An Epic with independent assignments can use Team even with a Solo default.
 
+## Shared model
+
+During managed setup, choose `--developer codex --reviewer codex` (or use `claude-code` twice). Without an explicit reviewer, setup still looks for a second ready runtime. Review requires verification commands. After registration, set the same supported model for all four roles in `preferences.yaml`. These preferences apply across projects.
+
+```yaml
+agents:
+  developer:   { model: gpt-5 }
+  coordinator: { model: gpt-5 }
+  inspector:   { model: gpt-5 }
+  reviewer:    { model: gpt-5 }
+```
+
+Solo starts a fresh read-only session for each review and never resumes the implementation session. A participant in the run cannot review it. Explicit `verify.cross_runtime: true` requires another runtime even after fallback. Team keeps its existing in-run rule. When all members use one runtime, the coordinator can request an inspection, but completion does not require a cross-runtime pass.
+
 ## Single-agent projects
 
 For a custom roster of one, set the lead to that member.

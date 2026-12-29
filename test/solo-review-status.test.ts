@@ -316,3 +316,9 @@ describe("one delivery state in the terminal and on the Web page", () => {
     expect(old()).toBe("部分完成");
   });
 });
+
+it("shows a verified same-runtime Solo review as deliverable", async () => {
+  fixture(SOLO_REVIEW_PENDING, { crossRuntime: false, reviewerRuntime: "claude-code" });
+  expect(await review()).toMatchObject({ ok: true });
+  expectShown("已完成", READY);
+});

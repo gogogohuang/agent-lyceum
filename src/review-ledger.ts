@@ -2,9 +2,11 @@ import { sha256Of } from "./context-manifest.js";
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
+import type { RunState } from "./run-store.js";
+import { RUNTIMES } from "./schema.js";
 import { isCommitId } from "./attribution.js";
 import { appendJsonLine, atomicWrite } from "./fs-util.js";
-import { projectPaths } from "./paths.js";
+import { NAME_RE, projectPaths } from "./paths.js";
 import { withMutexFile } from "./project-lock.js";
 
 const commitId = z.string().refine(isCommitId, "must be a full lowercase commit id");
@@ -34,6 +36,7 @@ export const LedgerEntrySchema = z.discriminatedUnion("v", [
     .object({
       v: z.literal(2),
       ...LedgerFields,
+      reviewer_agent: z.string().regex(NAME_RE).optional(),
       findings: z.object({ blocking: z.number().int().min(0), nit: z.number().int().min(0), in_scope: z.number().int().min(0), out_of_scope: z.number().int().min(0) }).strict().optional(),
       verdict_adjusted: z.boolean().optional(),
       raw_verdict: z.enum(["pass", "changes_requested", "fail"]).optional(),
@@ -120,4 +123,14 @@ export const requestId = (text: string) => sha256Of(text.trim().replaceAll("\r\n
 /** Untagged legacy runs share one budget. Never infer a reset from timestamps or heads. */
 export function deliveryEntries(entries: readonly LedgerEntry[], runId: string, delivery?: string) {
   return entries.filter(e => e.impl_run_id === runId && (!delivery || e.delivery_id === delivery));
+}
+
+// A shared runtime needs affirmative evidence of a separate reviewer. Older
+// entries without an identity remain valid only across runtimes.
+export function independentSoloReviewer(entry: LedgerEntry, state: Pick<RunState, "solo_agent" | "wakes">): boolean {
+  if (!RUNTIMES.some(rt => rt === entry.reviewer_runtime)) return false;
+  const reviewer = entry.v === 2 && entry.reviewer_agent;
+  if (!reviewer) return !entry.impl_runtime.split(",").some(rt => rt.trim() === entry.reviewer_runtime);
+  return entry.v === 2 && entry.evidence?.read_only === true && !!state.solo_agent && reviewer !== state.solo_agent &&
+    !state.wakes.some(w => w.agent.split("--")[0] === reviewer);
 }

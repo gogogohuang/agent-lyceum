@@ -19,7 +19,7 @@ import { readRegularFileCappedNoFollow } from "./fs-util.js";
 import { REVIEW_PENDING_MARKERS } from "./review-gate.js";
 import { historicalSoloEvidence, type GateOutcome, type GateOutcomeReason } from "./review-facts.js";
 import { collectRequirements, inputDigest } from "./review-input.js";
-import { deliveryEntries, type LedgerEntry, readLedger } from "./review-ledger.js";
+import { deliveryEntries, independentSoloReviewer, type LedgerEntry, readLedger } from "./review-ledger.js";
 import { activeRoundOverride, type RoundOverride } from "./round-limit.js";
 import { loadRunState, outcomeOf, roundsLabel, type RunState } from "./run-store.js";
 import { readWakeMetricsForRun, roundFromWakeId, type WakeMetricsReadDiagnostics } from "./wake-metrics-read.js";
@@ -274,17 +274,17 @@ export function independentReviews(
   reviews: readonly LedgerEntry[],
   wakes: RunState["wakes"],
   runtimeOf: (w: RunState["wakes"][number]) => string | undefined,
+  soloAgent?: string,
 ): boolean {
   const writers = wakes.filter(w => w.ok && !w.read_only);
   return reviews.every(entry => {
     if (entry.v !== 2) return true;
-    const reviewer = entry.reviewer_runtime.trim();
     const declared = entry.impl_runtime.split(",").map(r => r.trim());
-    if (!reviewer || declared.includes(reviewer)) return false;
+    if (!independentSoloReviewer(entry, { solo_agent: soloAgent, wakes })) return false;
     const prior = writers.filter(w => !w.at || !entry.at || !(Date.parse(w.at) > Date.parse(entry.at)));
     return prior.length > 0 && prior.every(w => {
       const rt = runtimeOf(w);
-      return rt && (!w.runtime || w.runtime === rt) && rt !== reviewer && declared.includes(rt);
+      return rt && (!w.runtime || w.runtime === rt) && declared.includes(rt);
     });
   });
 }
@@ -314,7 +314,7 @@ function currentDigest(runDir: string, repoDir: string, head: string): string | 
 
 /**
  * The newest review of the delivered head since the last reopen, counted only when it saw the requirements as they
- * are now and the reviewer's runtime is none the run's code was written on. The ledger's `impl_runtime` can hold a
+ * are now and the reviewer was independent. The ledger's `impl_runtime` can hold a
  * runtime configured later, so every writing wake must also show what it ran on. The run's outcome does not matter:
  * a run waiting for this review stays `partial` after it passes (spec 35 G-11).
  */
@@ -331,7 +331,8 @@ function ledgerVerdict(
   if (!last?.impl_runtime || !last.reviewer_runtime) return undefined;
   const written = (s.wakes ?? []).filter((w) => w.ok && !w.read_only).map(runtimeOf);
   if (written.length === 0 || written.some((r) => r === undefined)) return undefined;
-  if ([...last.impl_runtime.split(","), ...written].includes(last.reviewer_runtime)) return undefined;
+  if ([...last.impl_runtime.split(","), ...written].includes(last.reviewer_runtime) &&
+      !(last.v === 2 && last.reviewer_agent && independentSoloReviewer(last, s))) return undefined;
   return digest(rb.head) === last.input_digest ? last.verdict : undefined;
 }
 
@@ -504,7 +505,7 @@ function toRow(run: EvalRun, s: RunState, diagnostics: MetricsDiagnostics, ledge
   const { entries: reviews, conflicts } = ledgerEntriesFor(ledger.entries, run.id);
   const reviewed = reviews.length > 0 || conflicts.length > 0;
   const trustworthy = !ledger.corrupt && !ledger.error && !conflicts.length;
-  const independent = independentReviews(reviews, wakes, runtimeOf);
+  const independent = independentReviews(reviews, wakes, runtimeOf, s.solo_agent);
   const deliveryId = s.deliveries?.at(-1);
   const current = deliveryEntries(reviews, run.id, deliveryId);
   const changesRequested = [...(s.reviews ?? []), ...reviews].filter((r) => r.verdict === "changes_requested").length;

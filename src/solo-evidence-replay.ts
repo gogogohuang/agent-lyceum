@@ -8,8 +8,7 @@ import { EvidenceMarker } from "./solo-evidence-stage.js";
 
 import { isDeepStrictEqual as equal } from "node:util";
 import { createHash } from "node:crypto";
-import { RUNTIMES } from "./schema.js";
-import { LedgerEntrySchema, LEDGER_FILE } from "./review-ledger.js";
+import { independentSoloReviewer, LedgerEntrySchema, LEDGER_FILE } from "./review-ledger.js";
 import { countFindings, parseFindings } from "./review-findings.js";
 import { codeReview } from "./solo-evidence-review-context.js";
 import { bindEvidence, type EvidenceBinding, type EvidencePolicy } from "./solo-evidence.js";
@@ -86,7 +85,7 @@ function checkReview(root: string, read: (name: string) => string, state: RunSta
       entry.input_digest !== record.input_digest || entry.evidence?.tree !== data.tree ||
       entry.evidence.verify_index !== data.verifyIndex + 1 || entry.evidence.verify_digest !== digestOf(record) ||
       !writers.size || writers.has(undefined) || [...writers].sort().join(",") !== entry.impl_runtime ||
-      !RUNTIMES.some(rt => rt === entry.reviewer_runtime && !writers.has(rt))) return invalid();
+      !independentSoloReviewer(entry, state)) return invalid();
 
   const delivery = entries.filter(row => row.delivery_id === entry.delivery_id);
   // Manual submissions have no pipeline summary. Never relax the approval gate.

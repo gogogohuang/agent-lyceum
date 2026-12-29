@@ -42,8 +42,15 @@ describe("review candidates (C-AC5)", () => {
     expect(submits(t)).toEqual([]);
   });
 
+  it("offers a separate Solo reviewer on the same runtime unless explicitly prohibited", () => {
+    const t = make(states.completed, { reviewerRuntime: "claude-code" });
+    const d = t.run("review.mjs", ["candidates", "--run", RUN_ID]).out.data;
+    expect(d.available).toEqual([{ agent: "fe-member", runtime: "claude-code", cross_runtime: false }]);
+    expect(d.submittable).toBe(true);
+  });
+
   it("no reviewer: lists why, as blockers", () => {
-    const t = make(undefined, { reviewerRuntime: "claude-code" });
+    const t = make(undefined, { reviewerRuntime: "claude-code", crossRuntime: true });
     const d = t.run("review.mjs", ["candidates", "--run", RUN_ID]).out.data;
     expect(d.available).toEqual([]);
     expect(d.submittable).toBe(false);

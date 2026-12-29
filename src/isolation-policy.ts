@@ -1,5 +1,5 @@
 import { resolveCallAgent } from "./call.js";
-import { loadGlobal, type ResolvedProject } from "./config.js";
+import { loadGlobal, loadProjectRaw, type ResolvedProject } from "./config.js";
 import { checkIsolation, isolationScopeProblem } from "./isolation.js";
 import { requireRuntimeAccess } from "./runtime-access.js";
 import type { RunState } from "./run-store.js";
@@ -19,7 +19,7 @@ export function checkRunAccess(project: ResolvedProject, owner?: string, resume?
   const problem = isolationScopeProblem(project);
   if (problem) throw new Error("Launch refused: " + problem);
   const review = resolveCallAgent(project.home, reviewer, project.name);
-  if (review.runtime === agent.runtime) throw new Error("Isolation requires a different reviewer runtime");
+  if (review.runtime === agent.runtime && loadProjectRaw(project.home, project.name).verify?.cross_runtime) throw new Error("verify.cross_runtime requires a different reviewer runtime");
   checkIsolation(agent);
   checkIsolation(review);
   return true;

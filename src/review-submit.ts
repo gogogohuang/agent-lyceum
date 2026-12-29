@@ -257,7 +257,7 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
       home: o.home,
       agent: o.reviewer,
       allowRuntime: runtime => {
-        if (!solo || !c.implRuntimes.includes(runtime)) return true;
+        if (!solo || !c.implRuntimes.includes(runtime) || (!c.policy.crossRuntimeRequired && runtime === reviewerRuntime)) return true;
         excluded.add(runtime);
         return false;
       },
@@ -328,7 +328,8 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
       if (currentWorkflow?.prompt !== workflow?.prompt) return no("voided", "Workflow snapshot changed");
       const issue = currentWorkflow?.check(r.text, verdict);
       if (issue) return no("invalid-evidence", issue);
-      if (JSON.stringify(fresh.target) !== JSON.stringify(c.target) || fresh.implRuntime !== c.implRuntime ||
+      if (fresh.implAgents.includes(o.reviewer) || (fresh.policy.crossRuntimeRequired && fresh.implRuntimes.includes(r.used.runtime)) ||
+          JSON.stringify(fresh.target) !== JSON.stringify(c.target) || fresh.implRuntime !== c.implRuntime ||
           fresh.facts.solo?.delivery !== solo?.delivery || fresh.base !== base || fresh.facts.run?.branchTip !== head || fs.readFileSync(path.join(c.runDir, "review-attempt"), "utf8") !== reviewId) {
         return no("voided", "Review superseded or verified target changed during review");
       }
@@ -359,6 +360,7 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
       verify_head: c.verifyHead,
       ...(c.target ? { evidence: { tree: c.target.tree, verify_digest: c.target.verify_digest, verify_index: c.target.verify_index, read_only: true, ...(workflow ? ("code" in workflow ? { code: workflow.code } : { report: workflow.receipt }) : {}) } } : {}),
       impl_runtime: c.implRuntime ?? "",
+      ...(solo && c.implRuntimes.includes(r.used.runtime) ? { reviewer_agent: o.reviewer } : {}),
       reviewer_runtime: r.used.runtime,
       reviewer_model: r.used.model ?? null,
       verdict: checked.verdict,

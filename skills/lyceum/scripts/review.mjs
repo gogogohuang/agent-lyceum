@@ -132,7 +132,9 @@ async function readReviewers(ctx, run, lead) {
   const installed = new Set(doctor.runtimes.filter((r) => r?.binary === "found").map((r) => r.runtime));
   if (resolved.project !== ctx.project || doctor.project !== ctx.project) throw unreadable("The reviewer project");
   const policy = resolved.values[run.solo_agent ? "solo.pipeline.enabled" : "verify.cross_runtime"];
-  const requiresCross = Boolean(run.solo_agent) || policy === true;
+  const crossPolicy = resolved.values["verify.cross_runtime"];
+  const requiresCross = crossPolicy === true && resolved.sources?.["verify.cross_runtime"]?.default !== true;
+  if (typeof crossPolicy !== "boolean") throw unreadable("The cross-runtime review policy");
 
   const wakes = Array.isArray(run.wakes) ? run.wakes : [];
   const workers = new Set([run.solo_agent ?? lead, ...wakes.map((w) => roleOf(w.agent))].filter(Boolean));
@@ -149,7 +151,7 @@ async function readReviewers(ctx, run, lead) {
     if (!agent) continue;
     const runtime = resolved.values[key] ?? null;
     const cross = runtime !== null && runtimes.length > 0 && !runtimes.includes(runtime);
-    const why = workers.has(agent) ? "worked_on_run" : !runtime ? "no_runtime" : !installed.has(runtime) ? "runtime_missing" : policy === undefined ? "policy_unknown" : requiresCross && !known ? "runtime_unknown" : requiresCross && !cross ? "same_runtime" : undefined;
+    const why = workers.has(agent) ? "worked_on_run" : !runtime ? "no_runtime" : !installed.has(runtime) ? "runtime_missing" : policy === undefined ? "policy_unknown" : (run.solo_agent || requiresCross) && !known ? "runtime_unknown" : requiresCross && !cross ? "same_runtime" : undefined;
     if (why) excluded.push({ agent, runtime, why });
     else available.push({ agent, runtime, cross_runtime: cross });
   }

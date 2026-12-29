@@ -29,7 +29,7 @@ export const callsDir = (home: string): string => path.join(home, "calls");
 export interface CallOptions {
   isolatedReview?: boolean;
   sandboxSink?: SandboxSink;
-  /** Keep Solo review attempts off every runtime used for implementation. */
+  /** Enforce the Solo runtime policy on the primary and each fallback. */
   allowRuntime?: (runtime: string) => boolean;
   home: string;
   agent: string;

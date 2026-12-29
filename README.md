@@ -10,7 +10,7 @@ Run Claude Code, Codex and Cursor agents with reusable project context, controll
 
 - **Choose how to work.** Solo and Team share the same project configuration, roles and knowledge. Start with one agent for a focused task, or let a lead delegate work to multiple agents.
 - **Give agents relevant context.** Persona (`AGENT.md`) defines a role. Skills describe reusable procedures, Memory retains prior experience, and project records hold decisions and lessons. Lyceum selects relevant optional context within a byte budget and records what it included.
-- **Verify deliveries.** Run configured checks, review the committed revision with an independent agent on another runtime, and use the Delivery Gate to check whether the review and its evidence still apply.
+- **Verify deliveries.** Run configured checks, review the committed revision with an independent read-only agent, and use the Delivery Gate to check whether the review and its evidence still apply.
 - **Learn across runs.** Agents retain scoped memory and can propose lessons and decisions. Reviewed knowledge can be promoted to project records, agent Memory or project Skills through the explicit review and tidy workflow.
 - **Control permissions and runtime access.** Agents have scoped write permissions, restricted messaging and configurable web access. The Team lead maintains shared rules and records, and independent reviewers have read-only access to the review target. OS sandboxing enforces supported restrictions. See [Write scope](docs/write-scope.md).
 - **Inspect and recover.** File-based mailboxes, run state, context manifests, verification logs and review ledgers make runs inspectable. Resume interrupted work, use configured fallback models when eligible, and inspect costs and quality through the Skill or browser.
@@ -53,10 +53,10 @@ With the Solo pipeline enabled, the dispatcher follows these stages:
 
 1. **Classify and assemble** — select a playbook, Persona, relevant Skills and Memory under the project's context rules.
 2. **Implement and verify** — the agent works on the task, then the dispatcher runs configured verification commands.
-3. **Review** — a fresh, read-only reviewer on a different runtime examines the committed revision against the task, verification and repository guidance.
+3. **Review** — a read-only reviewer in a fresh session examines the committed revision against the task, verification and repository guidance.
 4. **Fix and re-review** — return in-scope blocking findings to the implementer, with a limit of one or two review rounds per delivery (default two).
 
-Inspect the review result and `needs_human_review` even when the implementation is `completed`. For an independently reviewed delivery, the read-only Delivery Gate rechecks the recorded branch head, requirements, verified tree, review evidence and runtime independence. A failed or blocked run cannot pass. See [Solo pipeline](docs/commands.md#solo-pipeline) and [Independent review gate](docs/how-it-works.md#independent-review-gate).
+Inspect the review result and `needs_human_review` even when the implementation is `completed`. For an independently reviewed delivery, the read-only Delivery Gate rechecks the recorded branch head, requirements, verified tree, review evidence and the configured runtime policy. A failed or blocked run cannot pass. See [Solo pipeline](docs/commands.md#solo-pipeline) and [Independent review gate](docs/how-it-works.md#independent-review-gate).
 
 Ask Lyceum to review the original Run and continue it with confirmed feedback.
 
@@ -115,7 +115,7 @@ dispatcher:
   max_instances: 4
 ```
 
-The package supplies roles and Personas. The preset enables independent review when it registers a second runtime for review. Ask the Skill for Team when you need collaboration. See [Configuration](docs/configuration.md).
+The package supplies roles and Personas. With verification configured, the preset prefers a second available runtime for review. To use one runtime for all four roles, explicitly select `--developer codex --reviewer codex` during setup. You can then pin the same model for each role in [Configuration](docs/configuration.md#shared-model). Ask the Skill for Team when you need collaboration. See [Configuration](docs/configuration.md).
 
 ## Topics
 

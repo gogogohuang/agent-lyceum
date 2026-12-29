@@ -243,13 +243,17 @@ describe("quota recovery with the original Solo reviewer", () => {
     record("stage-end", { schema_version: 1, stage: "pipeline", rounds: 0, review: "skipped", needs_human_review: true, reason });
     return { ...common(f), record, followup: async (): Promise<never> => { throw Error("unexpected rework"); } };
   };
-  it("withdraws legacy auth recovery if any writing wake used the reviewer runtime", () => {
+  it("withdraws legacy auth recovery for a shared runtime only when cross_runtime is required", () => {
     const d = blocked("auth");
-    const project = fx.env.project();
-    const status = () => buildRunReport({ dir: d.runDir, state: loadRunState(d.runDir) },
-      { ...project, pipeline: { ...project.pipeline, enabled: true, reviewer: d.reviewer } });
+    const status = () => {
+      const project = fx.env.project();
+      return buildRunReport({ dir: d.runDir, state: loadRunState(d.runDir) },
+        { ...project, pipeline: { ...project.pipeline, enabled: true, reviewer: d.reviewer } });
+    };
     expect(status().review_recovery).toBe("retry");
     fx.setState(s => { s.wakes.push(wake("lead", { round: 2, runtime: "claude-code" })); });
+    expect(status().review_recovery).toBe("retry");
+    fx.env.editProjectYaml(y => y.replace("verify:", "verify:\n  cross_runtime: true"));
     expect(status()).not.toHaveProperty("review_retryable");
   });
 

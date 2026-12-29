@@ -566,7 +566,8 @@ export function resolveProjectWithSources(home: string, name: string): { project
     "team.lead": { file: projectFile, key: "team.lead" },
   };
   if (project.pipeline.reviewer) sources["solo.pipeline.reviewer"] = { default: true };
-  for (const key of ["solo.default_agent", "solo.pipeline.enabled", "verify.cross_runtime"]) sources[key] = { default: true };
+  for (const key of ["solo.default_agent", "solo.pipeline.enabled"]) sources[key] = { default: true };
+  sources["verify.cross_runtime"] = raw.verify?.cross_runtime === undefined ? { default: true } : { file: projectFile, key: "verify.cross_runtime" };
   const anyFallback = Object.values(project.agents).some((a) => a.fallback.length > 0);
   for (const k of Object.keys(DISPATCHER_DEFAULTS) as (keyof DispatcherSettings)[]) {
     if (k === "fallback_cooldown_sec" && !anyFallback) continue;

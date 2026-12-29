@@ -135,7 +135,7 @@ function presetOptions(command: Command): Command {
   return command
     .addOption(new Option("--preset <preset>", "set up a project").choices(["simple", "managed"]))
     .addOption(new Option("--developer <runtime>", "runtime for the developer").choices(["codex", "claude-code"]))
-    .addOption(new Option("--reviewer <runtime>", "independent reviewer or none").choices(["codex", "claude-code", "none"]))
+    .addOption(new Option("--reviewer <runtime>", "reviewer runtime (may match developer, defaults to another available runtime) or none").choices(["codex", "claude-code", "none"]))
     .option("--approve-local-commit <sha>", "pin managed npm verification to the inspected full local HEAD commit")
     .option("--accept-runtime-access", "accept provider access without read isolation")
     .option("--dry-run", "show the simple preset plan without writing")

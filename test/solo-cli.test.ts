@@ -345,6 +345,22 @@ describe("solo pipeline", { timeout: 120_000 }, () => {
     expect(state.reopened).toHaveLength(1);
   });
 
+  it("runs and gates a Solo pipeline with two roles on one model", () => {
+    const t = setup({ calls: [
+      { agent: "fe-member", writes: { "src/web/new.txt": "x" }, mail: [{ type: "done", outcome: "completed", body: "## Result\nAdded file\n## Files\nsrc/web/new.txt\n## Verification\ntest\n## Decisions\nNone\n## Not done\nNone" }] },
+      { agent: "qa-member", result: "REVIEW_VERDICT: pass" },
+    ] });
+    initGitRepo(env.repo);
+    enablePipeline();
+    env.editProjectYaml(y => y.replace("  fe-member:\n", "  fe-member:\n    model: gpt-5\n    runtime: codex\n")
+      .replace("  qa-member:\n", "  qa-member:\n    model: gpt-5\n"));
+    const r = t.sync(["run", "add a file", "--agent", "fe-member", "-p", "demo"]);
+    expect(r.out, r.err).toContain("review: pass");
+    expect(lastRun()).toMatchObject({ review: "pass", needs_human_review: false });
+    const gate = t.sync(["review", "gate", lastRun().run_id, "-p", "demo", "--json"]);
+    expect(JSON.parse(gate.out)).toMatchObject({ ok: true, entry: { reviewer_model: "gpt-5", impl_runtime: "codex", reviewer_runtime: "codex" } });
+  });
+
   it("never wakes a Solo reviewer fallback on the implementation runtime", () => {
     const t = setup({ calls: [
       { agent: "fe-member", writes: { "src/web/new.txt": "x" }, mail: [{ type: "done", outcome: "completed" }] },
