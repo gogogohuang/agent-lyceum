@@ -31,7 +31,7 @@ function readOnlyWriteDenies(project: ResolvedProject, agent: ResolvedAgent, pol
 }
 
 /** `override`: a policy that replaces the agent's own; `cwd` is then the (scratch) directory the runtime starts in, in place of the repo. */
-export function buildClaudeSettings(project: ResolvedProject, agent: ResolvedAgent, override?: { policy: WritePolicy; cwd: string }): Record<string, unknown> {
+export function buildClaudeSettings(project: ResolvedProject, agent: ResolvedAgent, override?: { policy: WritePolicy; cwd: string }, temp?: string): Record<string, unknown> {
   const pol = override?.policy ?? writePolicy(project, agent);
   const ws = override ? undefined : project.workspaces?.[agent.name];
   const repo = override?.cwd ?? repoDirFor(project, agent.name);
@@ -63,7 +63,7 @@ export function buildClaudeSettings(project: ResolvedProject, agent: ResolvedAge
       enabled: true,
       allowUnsandboxedCommands: false,
       filesystem: {
-        allowWrite: [override?.cwd ?? ws?.root ?? project.dir, ...pol.allowDirs, ...pol.allowFiles],
+        allowWrite: [override?.cwd ?? ws?.root ?? project.dir, ...pol.allowDirs, ...pol.allowFiles, ...(temp ? [temp] : [])],
         denyWrite,
       },
       ...(Object.keys(network).length ? { network } : {}),
@@ -71,7 +71,7 @@ export function buildClaudeSettings(project: ResolvedProject, agent: ResolvedAge
   };
 }
 
-export function buildClaudeInvocation(raw: WakeInput, scratch?: string, filesDir = raw.workDir): Invocation {
+export function buildClaudeInvocation(raw: WakeInput, scratch?: string, filesDir = raw.workDir, temp?: string): Invocation {
   const { input, ship } = applyShipToWake(raw);
   input.observePrompt?.(input.systemPrompt, input.userPrompt);
   const { project, agent, workDir } = input;
@@ -81,7 +81,7 @@ export function buildClaudeInvocation(raw: WakeInput, scratch?: string, filesDir
   const repo = input.policy ? scratch ?? scratchCwd(workDir) : repoDirFor(project, agent.name);
   const scope = input.policy ? { policy: input.policy, cwd: repo } : undefined;
   if (scope) fs.mkdirSync(repo, { recursive: true });
-  fs.writeFileSync(settingsFile, JSON.stringify(buildClaudeSettings(project, agent, scope), null, 2));
+  fs.writeFileSync(settingsFile, JSON.stringify(buildClaudeSettings(project, agent, scope, temp), null, 2));
   fs.writeFileSync(systemFile, input.systemPrompt, { mode: 0o600 });
 
   const pol = input.policy ?? writePolicy(project, agent);

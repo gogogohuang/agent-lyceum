@@ -149,7 +149,7 @@ function checkSavedHistory(run: RunState, project: ResolvedProject, runDir: stri
     throw new Error("Invalid timeout or rate-limit claim.");
   }
   const ids = single ? [claim.id + "-a1"] : [firstId + "-a1", firstId + "-a2", firstId + "-a3", claim.id + "-a1"];
-  const draft = single ? join(attemptOutboxDir(runDir, ids[0]!), "result.md") : undefined;
+  const draft = single && token.split(":").length === 4 ? join(attemptOutboxDir(runDir, ids[0]!), "result.md") : undefined;
   checkSavedMail(runDir, ids, single ? [claim.id] : [firstId, claim.id], initial, draft, request);
   const first = single ? claim : readTimeoutClaim(runDir, firstId);
   if (first.id !== firstId || [first, claim].some(c => c.status !== "abandoned" || c.agent !== run.solo_agent ||
@@ -186,7 +186,7 @@ function checkSavedHistory(run: RunState, project: ResolvedProject, runDir: stri
     const wake = run.wakes[round - 1];
     if (!a || a.claim_id !== owner.id || a.agent !== owner.agent || a.n !== n || a.status !== "failed" ||
       !a.error || a.timeout_pending !== (last ? true : undefined) ||
-      !isDeepStrictEqual(a.parked, single ? ["result.md"] : []) ||
+      !isDeepStrictEqual(a.parked, draft ? ["result.md"] : []) ||
       wake?.round !== round || wake.agent !== owner.agent || wake.ok !== false || wake.sent?.length || wake.read_only ||
       wake.error !== a.error || (wake.kind !== undefined && wake.kind !== kind) ||
       !isDeepStrictEqual(wake.handling, handling) || (last && a.id !== timeout.id)) {
@@ -229,6 +229,9 @@ function checkSavedHistory(run: RunState, project: ResolvedProject, runDir: stri
       output.tools.some(t => !["command_execution", "file_change"].includes(t?.tool) ||
         !["item.started", "item.completed"].includes(t.type) || typeof t.digest !== "string" || !/^[a-f0-9]{64}$/.test(t.digest))) {
       throw new Error("Incomplete or potentially external tool activity at round " + round);
+    }
+    if (workspace.scopeError !== undefined || workspace.snapshotGap !== undefined) {
+      throw new Error("Workspace scope or snapshot failed. Inspect the saved changes and start a new authorized run.");
     }
     if (typeof workspace.tree !== "string" || !objectId.test(workspace.tree)) {
       throw new Error("Missing workspace tree at round " + round);
@@ -389,7 +392,7 @@ export function reconcileLocalTimeout(token: string, run: RunState, project: Res
   const checked = prior ? checkSavedRequest(project, runDir, initial, source, request, prior, queue, !retry && !partial) : undefined;
   const requestState = checked?.state;
   let retirement: string | undefined;
-  if (retry || partial) {
+  if (retry || partial || run.recovery || project.pipeline.enabled) {
     const saved = checked?.files ?? [];
     if (prior && requestState === "delivered") {
       const claimsDir = join(mailDir(runDir), "claims");

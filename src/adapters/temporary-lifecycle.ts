@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import type { ResolvedProject } from "../config.js";
 import { assertRealChain, readRegularFileCappedNoFollow } from "../fs-util.js";
 import { pendingReviewScratch } from "./review-scratch.js";
+import { isInside } from "../paths.js";
 import type { WakeInput } from "./types.js";
 
 type Prefix = ".invocation-" | ".lyceum-tmp-";
@@ -51,6 +52,24 @@ function record(input: WakeInput, dir: string, id: string, group?: number) {
     fs.writeFileSync(fd, bytes);
     return { marker, bytes };
   } finally { fs.closeSync(fd); }
+}
+
+// Interrupted children may keep writing. Isolate their files before spawn so
+// Git never needs a path exception, even while the worktree is being hashed.
+export function soloTemporaryDirectory(input: WakeInput) {
+  const { project, agent } = input;
+  const workspace = project.workspaces?.[agent.name];
+  if (project.solo !== "run" || !workspace || input.policy || input.classifyOnly) return;
+  const root = path.join(project.paths.root, "invocation-temp");
+  assertRealChain(project.home, root);
+  fs.mkdirSync(root, { recursive: true, mode: 0o700 });
+  assertRealChain(project.home, root);
+  const parent = fs.realpathSync(root);
+  if ((input.workspace && input.workspace.dir !== workspace.dir) ||
+      [workspace.root, project.dir].some(dir => isInside(fs.realpathSync(dir), parent))) {
+    throw Error("Cannot isolate Solo temporary directory from checkout");
+  }
+  return privateDirectory(input, parent, ".lyceum-tmp-");
 }
 
 export function privateDirectory(input: WakeInput, parent: string, prefix: Prefix) {

@@ -140,8 +140,12 @@ export function implRuntimesOf(state: RunState, project: ResolvedProject, runDir
   }
   const ran = new Map(rows.map((r) => [roundFromWakeId(r.wakeId, state.run_id), r.runtime]));
   const set = new Set<string>();
-  for (const w of state.wakes ?? []) {
-    if (!w.ok || w.read_only) continue;
+  // A reconciled timeout contributed the saved code even though the writer
+  // failed. The verification wake itself has no write grant.
+  const verified = state.solo_agent && state.recovery
+    ? wakes.find(w => w.ok && w.read_only && w.timeout_result) : undefined;
+  for (const w of wakes) {
+    if (w.read_only || (!w.ok && !(verified && w.round < verified.round))) continue;
     const observed = ran.get(w.round);
     if (state.solo_agent && ((!observed && !w.runtime) || (observed && w.runtime && observed !== w.runtime))) return [];
     const rt = observed ?? w.runtime ?? project.agents[w.agent]?.runtime ?? project.agents[roleOf(w.agent)]?.runtime;

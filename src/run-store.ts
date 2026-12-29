@@ -81,6 +81,8 @@ export interface WakeRecord {
   tier?: Tier;
   /** The wake was not allowed to edit the repo. */
   read_only?: true;
+  /** A verification-only wake for a reconciled timeout, bound to its saved head. */
+  timeout_result?: string;
   /** The wake continued the agent's session from earlier mail (#376). */
   session?: "resumed";
   /** The session's context after the last model call, and that model's window, when the runtime reports them. */

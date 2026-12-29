@@ -375,7 +375,9 @@ describe.skipIf(process.platform === "win32")("Claude child TMPDIR (#427)", () =
       expectNothingOutsideChanged();
     }, TEST_TIMEOUT);
 
-    it.each([true, false])("isolates concurrent Codex output and temp paths (readOnly=%s)", async (readOnly) => {
+    it.each(["review", "writer", "solo"])("isolates concurrent Codex output and temp paths (%s)", async mode => {
+      const readOnly = mode === "review";
+      if (mode === "solo") project.solo = "run";
       const script = path.join(root, "stub", "parallel.mjs");
       write(script, `import fs from "node:fs";
         import { execFileSync } from "node:child_process";
@@ -387,7 +389,8 @@ describe.skipIf(process.platform === "win32")("Claude child TMPDIR (#427)", () =
         if (!output.startsWith(root + "/")) process.exit(3);
         const probe = JSON.parse(execFileSync(process.execPath, [process.argv[3], root, key], {encoding:"utf8"}));
         fs.writeFileSync(output, key);
-        fs.writeFileSync(root + "/reports/" + key + ".json", JSON.stringify({output, probe}));
+        const roots = process.argv.find(s => s.startsWith("sandbox_workspace_write.writable_roots="));
+        fs.writeFileSync(root + "/reports/" + key + ".json", JSON.stringify({output, probe, grants: JSON.parse(roots.split("=")[1])}));
         process.exitCode = fail ? 1 : 0;`);
       const bin = path.join(root, "bin", "codex");
       write(bin, `#!/bin/sh\nexec ${[process.execPath, script, root, path.join(root, "stub", "grandchild.mjs")].map(shellQuote).join(" ")} "$@"\n`);
@@ -399,8 +402,9 @@ describe.skipIf(process.platform === "win32")("Claude child TMPDIR (#427)", () =
         return realInvoker({ ...input, workDir, agent: { ...input.agent, runtime: "codex" } });
       })));
       const reports = jobs.map(job => JSON.parse(fs.readFileSync(path.join(root, "reports", job.key + ".json"), "utf8")));
-      const base = readOnly ? path.join(project.paths.root, "review-scratch") : worktree;
-      for (const { output, probe } of reports) {
+      const base = mode === "writer" ? worktree : path.join(project.paths.root, readOnly ? "review-scratch" : "invocation-temp");
+      for (const { output, probe, grants } of reports) {
+        if (mode === "solo") expect(grants.filter((d: string) => inside(d, probe.osTmp))).toEqual([probe.osTmp]);
         expect(inside(base, probe.osTmp) && probe.osTmp !== base).toBe(true);
         for (const name of TMP_VARS) expect(probe.vars[name]).toBe(probe.osTmp);
         expect(fs.existsSync(probe.osTmp)).toBe(false);
@@ -555,6 +559,23 @@ describe.skipIf(process.platform === "win32")("Claude child TMPDIR (#427)", () =
       });
       expectNothingOutsideChanged();
     });
+
+    it("#526 retains interrupted Solo scratch outside Git with only its own temporary grant", async () => {
+      const job = { key: "solo", leave: true, hang: true, timeoutSec: 3 };
+      const input = wakeInput(job, false);
+      input.project.solo = "run";
+      input.workspace = input.project.workspaces![input.agent.name]!;
+      input.workDir = path.join(input.project.run!.dir, "agents", input.agent.name);
+      const result = await withStub(() => realInvoker(input));
+      expect(result.timedOut).toBe(true);
+      const report = reportOf(job.key);
+      expectIsolated(report);
+      expect(inside(worktree, report.tmp!)).toBe(false);
+      expect(report.allowWrite.filter(d => inside(d, report.tmp!))).toEqual([report.tmp]);
+      expect(fs.readFileSync(report.card!, "utf8")).toBe(job.key);
+      expect(pendingInvocationCleanup(input.project)).toBe(2);
+      expectNothingOutsideChanged();
+    }, TEST_TIMEOUT);
 
     it("reports and retains scratch when a started child is killed by the timeout", async () => {
       const job: Job = { key: "timed-out", leave: true, hang: true, timeoutSec: 3 };
