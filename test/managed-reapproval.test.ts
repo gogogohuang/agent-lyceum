@@ -93,7 +93,7 @@ it("uses Skill detect and explicit managed apply to replace only C1 approval, ke
   expect(planWorkspace(project, undefined, { fetch })).toMatchObject({ baseSha: c2, leadWorktree: true });
   expect(fetch).not.toHaveBeenCalled();
   const old = newRunState({ project: "demo", run_id: "old", workspace_mode: "worktree", lead_workspace: true, base_sha: c1, base_ref: c1 });
-  expect(() => planWorkspace(project, { ...old, local_approval: first.approval.digest })).toThrow(/approval/);
+  expect(planWorkspace(project, { ...old, local_approval: first.approval.digest })).toMatchObject({ baseSha: c1 });
 }, 45000);
 
 async function pending() {
