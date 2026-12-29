@@ -74,10 +74,11 @@ HTTP 模式可用 `timeout 60 node scripts/real-runtime/counter-server.mjs http 
 | 條件 | 測試名稱 |
 | --- | --- |
 | AC1 | isolated empty capabilities and remote-free fixture、isolated runtime settings disable external tools |
-| AC2 | exec preserves PID and arguments, refuses reused PID, wrong PID, exe and cwd, signals then collects |
+| AC2 | exec preserves PID and arguments, refuses reused PID, wrong PID, exe and cwd, signals then collects (direct / symlink) |
 | AC2 實際離開案例 | refuses live process after cwd leaves case |
 | AC3 | projects allowlisted evidence and strips paths, accounts and credentials |
 | AC4 | read-only baseline ignores active runs and detects changed and missing ended state |
+| AC4 工具路徑含符號連結 | symlinked baseline CLI reports changed ended Run |
 | AC5 重複 | repeat preserves evidence |
 | AC5 正式位置 | rejects overlap with CONFIG、rejects overlap with DATA、rejects overlap with repo |
 | AC5 連結與越界 | rejects linked case parent、refuses substituted data symlink and traversal |

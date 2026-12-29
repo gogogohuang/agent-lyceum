@@ -14,8 +14,14 @@ beforeEach(() => {
 });
 afterEach(() => fs.rmSync(home, { recursive: true, force: true }));
 
+function linkedScript(name: string) {
+  const link = join(home, "tools");
+  fs.symlinkSync(resolve("scripts/real-runtime"), link);
+  return join(link, name + ".mjs");
+}
+
 function run(name: string, ...args: string[]) {
-  return spawnSync(process.execPath, [script(name), ...args], { env, cwd: home, encoding: "utf8", timeout: 6000 });
+  return spawnSync(process.execPath, [name.startsWith("/") ? name : script(name), ...args], { env, cwd: home, encoding: "utf8", timeout: 6000 });
 }
 function ok(name: string, ...args: string[]) {
   const r = run(name, ...args);
@@ -38,7 +44,8 @@ test("AC1 isolated empty capabilities and remote-free fixture", () => {
   expect(fs.statSync(join(root, "evidence")).isDirectory()).toBe(true);
 });
 
-test("AC2 exec preserves PID and arguments, refuses reused PID, wrong PID, exe and cwd, signals then collects", async () => {
+test.each(["direct", "symlink"])("AC2 exec preserves PID and arguments, refuses reused PID, wrong PID, exe and cwd, signals then collects (%s)", async mode => {
+  const signal = mode === "symlink" ? linkedScript("signal") : script("signal");
   prepare("-e", "process.on('SIGTERM',()=>process.exit(42)); console.log(JSON.stringify([process.pid,process.argv[1],process.env.GH_TOKEN])); setTimeout(()=>{},12000)", "a '$HOME");
   const child = spawn(join(root, "bin/codex"), { cwd: join(root, "repo"), env, timeout: 15000 });
   const exit = once(child, "exit");
@@ -53,11 +60,11 @@ test("AC2 exec preserves PID and arguments, refuses reused PID, wrong PID, exe a
     expect(ok("collect", "demo").processes).toEqual([{ alive: true }]);
     for (const edit of [{ start: "reused" }, { pid: 1 }, { exe: "/wrong" }, { root: home }]) {
       write(ticket, { ...identity, ...edit });
-      expect(run("signal", "demo", pid, "SIGTERM").status).toBe(1);
+      expect(run(signal, "demo", pid, "SIGTERM").status).toBe(1);
     }
     write(ticket, identity);
-    expect(run("signal", "demo", pid, "SIGINVALID").status).toBe(1);
-    expect(ok("signal", "demo", pid, "SIGTERM").sent).toBe(true);
+    expect(run(signal, "demo", pid, "SIGINVALID").status).toBe(1);
+    expect(ok(signal, "demo", pid, "SIGTERM").sent).toBe(true);
     expect((await exit)[0]).toBe(42);
     expect(ok("collect", "demo").processes).toEqual([{ alive: false }]);
   } finally {
@@ -186,4 +193,17 @@ test("AC1 isolated runtime settings disable external tools", () => {
   expect(fs.readFileSync(join(root, "home/.codex/config.toml"), "utf8")).toContain('web_search = "disabled"');
   const settings = JSON.parse(fs.readFileSync(join(root, "home/.claude/settings.json"), "utf8"));
   expect(settings.permissions.deny).toEqual(expect.arrayContaining(["WebFetch", "WebSearch"]));
+});
+
+test("AC4 symlinked baseline CLI reports changed ended Run", () => {
+  const data = join(home, "data");
+  const state = join(data, "projects/p/runs/r/state.json");
+  const file = join(home, "snapshot.json");
+  const ended_at = "2026-01-01T00:00:00Z";
+  write(state, { ended_at });
+  write(file, ok("baseline", "record", data));
+  write(state, { ended_at, rounds: 2 });
+  const result = run(linkedScript("baseline"), "check", data, file);
+  expect(result.status).toBe(1);
+  expect(JSON.parse(result.stdout)).toEqual({ unchanged: false, checked: 1, changed: 1 });
 });

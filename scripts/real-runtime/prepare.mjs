@@ -14,8 +14,8 @@ export function check(condition, reason = "invalid input") {
   if (!condition) throw new Refusal(reason);
 }
 export function main(url, fn) {
-  if (fileURLToPath(url) !== process.argv[1]) return;
   try {
+    if (!process.argv[1] || fs.realpathSync(fileURLToPath(url)) !== fs.realpathSync(process.argv[1])) return;
     const result = fn(...process.argv.slice(2));
     if (result !== undefined) console.log(JSON.stringify(result));
   } catch (e) {
