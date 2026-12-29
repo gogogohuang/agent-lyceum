@@ -8,6 +8,7 @@ import { resolveProject } from "../src/config.js";
 import { evaluateReviewGate } from "../src/delivery-gate.js";
 import { collectFacts, gateWithFacts } from "../src/review-facts.js";
 import { appendEntry, readLedger, type LedgerEntry } from "../src/review-ledger.js";
+import { runPipelineReview } from "../src/solo-pipeline-run.js";
 import { submitReview } from "../src/review-submit.js";
 import { FULL_DONE, git, write } from "./helpers.js";
 import { lockAgent } from "../src/call.js";
@@ -431,7 +432,9 @@ describe("submitReview", () => {
 
   it("8. without cross_runtime, records the runtime that answered after a fallback", async () => {
     setup({ reviewerExtra: "    fallback: [{ runtime: claude-code }]\n" });
-    const r = await submit(recorder((i) => (i.agent.runtime === "codex" ? FAIL("quota out") : reply(PASS))).invoker);
+    const { seen, invoker } = recorder(i => i.agent.runtime === "codex" ? FAIL("quota out") : reply(PASS));
+    const r = await submit(invoker);
+    expect(seen.map(i => i.timeoutSec)).toEqual([1800, 1800]);
     expect(r).toMatchObject({ ok: true, entry: { reviewer_runtime: "claude-code", impl_runtime: "claude-code" } });
   });
 
@@ -727,5 +730,24 @@ it("refuses a large deletion before isolated review and invalidates a previous p
   expect(facts.target).toBeUndefined();
   expect(await submit(async () => { throw new Error("unexpected review"); })).toMatchObject({
     ok: false, detail: expect.stringContaining("256 KiB"),
+  });
+});
+
+describe.each([true, false])("independent review (Solo pipeline=%s)", solo => {
+  it.each([undefined, 0, 45, 600, 1800])("passes the review timeout %s through the synthetic call", async value => {
+    setup({ teamRun: !solo });
+    if (value !== undefined) fx.env.editProjectYaml(t => t + `dispatcher:\n  wake_timeout_sec: ${value}\n`);
+    const { seen, invoker } = recorder(i => solo ? evidenceReply(i.userPrompt) : reply(PASS));
+    if (solo) {
+      const result = await runPipelineReview({
+        home: fx.env.home, project: "demo", implRunId: fx.runId, runDir: fx.runDir, maxRounds: 2,
+        reviewer: "fe-member", record: () => {}, followup: async () => ({ ok: true }),
+        submit: options => submitReview({ ...options, invoker, say: () => {} }),
+      });
+      expect(result.review).toBe("pass");
+    } else {
+      expect((await submit(invoker)).ok).toBe(true);
+    }
+    expect(seen.map(i => i.timeoutSec)).toEqual([value ?? 1800]);
   });
 });

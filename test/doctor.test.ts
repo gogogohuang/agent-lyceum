@@ -1,3 +1,4 @@
+import { flattenResolved, resolveProjectWithSources } from "../src/config.js";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -528,4 +529,33 @@ describe("diagnoseProject verify suggestion", () => {
     expect(checks).toHaveLength(1);
     expect(checks[0].level).toBe("warn");
   });
+});
+
+it.each([undefined, 0, 45, 600, 1800])("doctor --resolved identifies timeout values and sources for %s", value => {
+  env = makeEnv();
+  env.editProjectYaml(t => t.replace("  wake_timeout_sec: 600\n", value === undefined ? "" : `  wake_timeout_sec: ${value}\n`));
+  const { project, sources } = resolveProjectWithSources(env.home, "demo");
+  const values = flattenResolved(project);
+  const key = "dispatcher.wake_timeout_sec";
+  const run = "effective.run_and_review_timeout_sec";
+  expect(values[key]).toBe(value ?? 600);
+  expect(sources[key]).toEqual(value === undefined ? { default: true } : { file: project.paths.config, key });
+  expect(values[run]).toBe(value === undefined ? 1800 : undefined);
+  expect(sources[run]).toEqual(value === undefined ? { default: true } : undefined);
+});
+
+it("prints both defaults and the explicit 600 source in doctor --resolved", { timeout: 30_000 }, () => {
+  env = makeEnv();
+  const show = (...extra: string[]) => execFileSync(process.execPath,
+    ["--import", "tsx", "src/cli.ts", "--home", env.home, "doctor", "--resolved", "-p", "demo", ...extra],
+    { encoding: "utf8", timeout: 10_000 });
+  const explicit = JSON.parse(show("--json"));
+  expect(explicit.values["dispatcher.wake_timeout_sec"]).toBe(600);
+  expect(explicit.sources["dispatcher.wake_timeout_sec"]).toEqual({
+    file: env.project().paths.config, key: "dispatcher.wake_timeout_sec",
+  });
+  env.editProjectYaml(t => t.replace("  wake_timeout_sec: 600\n", ""));
+  const text = show();
+  expect(text).toMatch(/dispatcher\.wake_timeout_sec = 600\s+default/);
+  expect(text).toMatch(/effective\.run_and_review_timeout_sec = 1800\s+default/);
 });

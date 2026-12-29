@@ -114,6 +114,7 @@ async function request(i: AssembleWakeInput, prompt: string, context: { sources:
       home,
       dir,
       agent: CLASSIFIER,
+      timeoutSec: i.project.dispatcher.wake_timeout_sec,
       task: prompt,
       readOnly: true,
       signal,
@@ -130,7 +131,7 @@ async function request(i: AssembleWakeInput, prompt: string, context: { sources:
         plan.common_agent = record;
         const start = Date.now();
         try {
-          const result: WakeResult = await invoke({ ...input, classifyOnly: true, timeoutSec: i.project.dispatcher.wake_timeout_sec });
+          const result: WakeResult = await invoke({ ...input, classifyOnly: true });
           raw = result.text;
           if (!result.usageUnreported)
             for (const k of ["inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens"] as const)

@@ -418,3 +418,15 @@ describe("dispatcher.max_awake", () => {
     }
   });
 });
+
+it("defaults without a dispatcher and keeps verification independent", () => {
+  env = makeEnv();
+  env.editProjectYaml(t => t.replace(/dispatcher:\n[\s\S]*?\nagents:/, "agents:") +
+    "\nverify:\n  commands: [{ name: check, run: 'true' }, { name: unit, run: 'true', timeout_sec: 90 }]\n");
+  const p = env.project();
+  expect(p.runWakeTimeoutSec).toBe(1800);
+  expect(p.dispatcher.wake_timeout_sec).toBe(600);
+  expect(p.verify?.commands.map(c => c.timeout_sec)).toEqual([0, 90]);
+  env.editProjectYaml(t => t + "dispatcher: { wake_timeout_sec: 0 }\n");
+  expect(env.project().verify?.commands.map(c => c.timeout_sec)).toEqual([0, 90]);
+});

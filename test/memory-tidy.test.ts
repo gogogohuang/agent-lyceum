@@ -1194,3 +1194,16 @@ it("serializes global tidy and undo across projects sharing a home, releasing on
   expect(fs.readFileSync(path.join(env.home,"memory/.personas/common-reviewer/ci/memory/live.md"), "utf8")).toBe("original");
   expect(() => restoreMemory({ ...opts, stamp: "20261008T031500Z" })).toThrow(/archive/i);
 });
+
+it.each([undefined, 0, 45, 600, 1800])("tidy passes the project timeout %s", async value => {
+  env = makeMemoryEnv();
+  env.editProjectYaml(t => t.replace("  wake_timeout_sec: 600\n", value === undefined ? "" : `  wake_timeout_sec: ${value}\n`));
+  seed(env);
+  const seen: number[] = [];
+  await tidyMemory({ ...only(env), invoker: async input => {
+    seen.push(input.timeoutSec);
+    report(archiveOf(input.userPrompt));
+    return OK;
+  } });
+  expect(seen).toEqual([value ?? 600]);
+});

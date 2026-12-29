@@ -1,3 +1,4 @@
+import { runInvocation } from "../src/process-runner.js";
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -17,8 +18,9 @@ const answer = {
   reasons: { playbook: "bug", persona: "none", skills: "none", memory: "retry", tier: "default" },
   confidence: 0.8,
 };
-function setup(): import("../src/assemble-wake.js").AssembleWakeInput {
+function setup(value?: number): import("../src/assemble-wake.js").AssembleWakeInput {
   env = makeEnv();
+  env.editProjectYaml(t => t.replace("  wake_timeout_sec: 600\n", value === undefined ? "" : `  wake_timeout_sec: ${value}\n`));
   const project = env.project();
   project.pipeline = { enabled: true, maxReviewRounds: 2, commonAgent: { runtime: "codex", model: "gpt-5", effort: "low" } };
   for (const name of PLAYBOOKS) write(path.join(env.home, "playbooks", name, "PLAYBOOK.md"), name);
@@ -216,4 +218,31 @@ it("reports malformed metadata without echoing its contents", () => {
   const warnings = assembleWake(input).manifest.warnings;
   expect(warnings).toEqual([expect.stringContaining("broken")]);
   expect(JSON.stringify(warnings)).not.toContain("PRIVATE_KEY");
+});
+
+it.each([undefined, 0, 45, 600, 1800])("classifier passes the project timeout %s", async value => {
+  const invoke = vi.fn(reply(JSON.stringify(answer)));
+  await classify(setup(value), vi.fn(), invoke);
+  expect(invoke.mock.calls.map(([input]) => input.timeoutSec)).toEqual([value ?? 600]);
+});
+
+it.each([599_999, 600_000])("stops a stalled classifier at 600 seconds (elapsed %i ms)", async elapsed => {
+  const plan = await classify(setup(), vi.fn(), async input => {
+    // Advance only the runner's deadline and cleanup timers. Keep process I/O real.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const controller = new AbortController();
+    try {
+      const pending = runInvocation({
+        cmd: process.execPath, args: ["-e", "setTimeout(() => {}, 30000)"], cwd: env.repo, stdin: "",
+        parse: () => ({ ok: false, text: "" }),
+      }, { timeoutSec: input.timeoutSec, logDir: null, signal: controller.signal, killGraceMs: 0, settleWaitMs: 0 });
+      vi.advanceTimersByTime(elapsed);
+      controller.abort(); // A longer or disabled deadline would yield cancellation.
+      vi.advanceTimersByTime(10);
+      return await pending;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  expect(plan).toMatchObject({ source: "deterministic", fallback_reason: elapsed === 600_000 ? "timeout" : "call-failed", playbook: "unclassified" });
 });

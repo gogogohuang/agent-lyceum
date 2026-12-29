@@ -20,13 +20,15 @@ import { acquireProjectLock, listRunLocks, lockHolderAlive, type LockInfo, type 
 import { shortIdOf } from "./proposals.js";
 import { buildSoloSystemPrompt, callSystemSources, callUserPrompt } from "./prompt.js";
 import { newRunId } from "./run-store.js";
-import { DISPATCHER_DEFAULTS } from "./schema.js";
+import { DISPATCHER_DEFAULTS, RUN_WAKE_TIMEOUT_SEC } from "./schema.js";
 
 export const CALL_PROJECT = "(call)";
 
 export const callsDir = (home: string): string => path.join(home, "calls");
 
 export interface CallOptions {
+  /** Pinned by the caller for a review or classification in a synthetic project. */
+  timeoutSec?: number;
   isolatedReview?: boolean;
   sandboxSink?: SandboxSink;
   /** Enforce the Solo runtime policy on the primary and each fallback. */
@@ -181,6 +183,7 @@ export function callProject(home: string, agent: ResolvedAgent, dir: string, cal
     dir,
     lead: agent.name,
     dispatcher: DISPATCHER_DEFAULTS,
+    runWakeTimeoutSec: RUN_WAKE_TIMEOUT_SEC,
     agents: { [agent.name]: agent },
     modelTiers: {},
     modelTiersFrom: {},
@@ -386,7 +389,7 @@ export async function callAgent(o: CallOptions): Promise<CallResult> {
             workDir: callDir,
             systemPrompt: buildSoloSystemPrompt(project, agent, { readOnly: o.readOnly }),
             userPrompt: extra ? userPrompt + "\n\n" + extra : userPrompt,
-            timeoutSec: project.dispatcher.wake_timeout_sec,
+            timeoutSec: o.timeoutSec ?? dispatcher.wake_timeout_sec,
             signal: o.signal,
             logDir: logDirFor(c),
             ...(policy ? { policy } : {}),

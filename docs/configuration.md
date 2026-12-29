@@ -133,6 +133,14 @@ Write one `PLAYBOOK.md` each for `investigate`, `fix`, `feature` and `refactor`.
 - Persona selection uses an optional `agents/<name>/persona.yaml` (`scope`, `keywords`, `skills`); keep keyword lists short, because the score is the fraction of listed keywords found in the task.
 - Skills are folders with a `SKILL.md` under `projects/<name>/skills/` or `<Config>/skills/`; a task file (`skills: [a, b]` in its front matter) or a persona (`skills` in `persona.yaml`) asks for them by name. See [commands.md](commands.md#solo-pipeline).
 
+## Wake timeouts
+
+Omit `dispatcher.wake_timeout_sec` or the entire `dispatcher` section in `project.yaml` to give each Run wake, independent Run review and `review submit` attempt 1800 seconds. Each `call`, classification and memory tidy attempt gets 600 seconds.
+
+An explicit nonnegative integer applies to all six operations using that project. For example, `dispatcher: { wake_timeout_sec: 600 }` also limits Run wakes and reviews to 600 seconds. Setting `0` disables the timer, so a stalled attempt may need manual cancellation. A standalone `call` without a project always gets 600 seconds. Verification uses its own `verify.commands[].timeout_sec`.
+
+With the key omitted, `doctor --resolved` shows `dispatcher.wake_timeout_sec = 600` and `effective.run_and_review_timeout_sec = 1800`, both from `default`. The second key is for display only. With an explicit setting it shows the single shared value and its source in `project.yaml`.
+
 ## Parallel instances
 
 A lead can run one member as several instances at once; see [Parallel instances of one member](how-it-works.md#parallel-instances-of-one-member). The only setting is optional:
@@ -374,7 +382,7 @@ A mixed-runtime solo run with repository changes ends as `partial` while an exte
 - **`max_rejections`:** integer 0-5, default 2. How many times a failed verification sends the `done` back to the lead before the run is accepted as `partial`. `0` accepts as `partial` at once. The limit can end early: when a `done` fails exactly as the previously rejected one did and the lead's worktree has not changed, it is accepted as `partial` without using another rejection (see [How a run works](how-it-works.md#verifying-a-completed-done)). (Spec 28)
 - **`commands[].name`:** lowercase letters, digits and `-`, unique within the list. It names the log file and appears in messages.
 - **`commands[].run`:** one string, run with `sh -c` (macOS/Linux only).
-- **`commands[].timeout_sec`:** integer 1-7200, default 600. On timeout the command's process group is stopped (SIGTERM, then SIGKILL) and the command counts as failed.
+- **`commands[].timeout_sec`:** integer 0–7200, default 0 (no time limit). On timeout the command's process group is stopped (SIGTERM, then SIGKILL) and the command counts as failed.
 - Any other key under `verify` or a command is a load error that names the key. Only you write `project.yaml`; `verify` is not accepted in `preferences.yaml`.
 - `project.yaml` is read when the run starts; editing `verify` during a run does not change that run.
 
