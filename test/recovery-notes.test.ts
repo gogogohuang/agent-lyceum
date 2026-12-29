@@ -61,11 +61,29 @@ it("imports corrected notes exactly once and rejects changed content under the s
   expect(readRecovery(dir)).toEqual(rows);
 });
 
-it("resolves a forward reference to the fourth note", () => {
-  const id = sha256Of(JSON.stringify(["solo", "progress", "batch/3"]));
+it("allows the third note to reference the first note", () => {
+  const id = sha256Of(JSON.stringify(["solo", "progress", "batch/0"]));
   expect(replay(batch(id))).toBe("recorded");
+  expect(readRecovery(dir).at(-4)?.id).toBe(id);
   expect(readRecovery(dir).at(-2)?.data.related).toEqual([id]);
-  expect(readRecovery(dir).at(-1)?.id).toBe(id);
+});
+
+it.each([
+  ["the fourth note", "progress", 3],
+  ["itself", "error", 2],
+] as const)("rejects the third note referencing %s without importing any notes", (_, kind, index) => {
+  const before = readRecovery(dir);
+  const id = sha256Of(JSON.stringify(["solo", kind, `batch/${index}`]));
+  expect(() => replay(batch(id))).toThrow(/line 3: related/);
+  expect(readRecovery(dir)).toEqual(before);
+});
+
+it("keeps the fourth note out of scope on replay even when already recorded", () => {
+  const lines = batch(verifyId());
+  expect(replay(lines)).toBe("recorded");
+  const before = readRecovery(dir);
+  expect(() => replay(batch(before.at(-1)!.id))).toThrow(/line 3: related/);
+  expect(readRecovery(dir)).toEqual(before);
 });
 
 it.each(["JSON", "evidence", "size"])("rejects %s errors without importing earlier notes", problem => {

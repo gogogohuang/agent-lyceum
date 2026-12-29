@@ -92,7 +92,7 @@ function prepareNotes(dir: string, memory: string, cwd: string, loc: Attempt) {
   if (input.truncated) throw new InvalidNote(body.split("\n").length, "size");
   if (!body.trim()) return [];
   const known = new Set(readRecovery(dir).map((r) => r.id));
-  const batch: { note: z.infer<typeof entry>; identity: string; line: number }[] = [];
+  const batch: { note: z.infer<typeof entry>; id: string; identity: string; line: number }[] = [];
   for (const [n, line] of body.split("\n").entries()) {
     if (!line.trim()) continue;
     const identity = loc.attempt + "/" + batch.length;
@@ -115,13 +115,16 @@ function prepareNotes(dir: string, memory: string, cwd: string, loc: Attempt) {
       throw new InvalidNote(n + 1, String(field));
     }
     const note = item.data;
-    known.add(recoveryEventId(path.basename(dir), note.kind, identity));
-    batch.push({ note, identity, line: n + 1 });
+    const id = recoveryEventId(path.basename(dir), note.kind, identity);
+    // On replay, persisted notes in this batch must still follow file order.
+    known.delete(id);
+    batch.push({ note, id, identity, line: n + 1 });
   }
-  return batch.map(({ note, identity, line }) => {
-    if ("related" in note && note.related.some((id) => !known.has(id))) throw new InvalidNote(line, "related");
+  return batch.map(({ note, id, identity, line }) => {
+    if ("related" in note && note.related.some((ref) => !known.has(ref))) throw new InvalidNote(line, "related");
     try {
       const files = note.kind === "progress" ? note.evidence.map((rel) => ({ rel, digest: evidenceFile(cwd, rel) })) : [];
+      known.add(id);
       return { line, source: note.kind, identity, loc, data: { ...note, files } };
     } catch {
       throw new InvalidNote(line, "evidence", " Missing or oversized progress evidence");
