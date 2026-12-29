@@ -1,4 +1,4 @@
-import type { Run } from "../types";
+import type { Run } from "../types.js";
 
 /** A run is idle (resume/clear allowed) when it is not running, or claims to run but its dispatcher is gone. */
 export function isIdleRun(run: Pick<Run, "state" | "live"> | undefined): boolean {

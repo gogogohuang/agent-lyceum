@@ -40,7 +40,7 @@ function token(): string {
   return document.querySelector('meta[name="lyceum-token"]')?.getAttribute("content") ?? "";
 }
 
-const headers = () => ({ "Content-Type": "application/json", "X-Lyceum-Token": token() });
+export const headers = () => ({ "Content-Type": "application/json", "X-Lyceum-Token": token() });
 
 async function json(res: Response): Promise<Record<string, unknown>> {
   return ((await res.json().catch(() => ({}))) as Record<string, unknown>) ?? {};

@@ -4,7 +4,7 @@ import path from "node:path";
 
 const LIMIT = 4 * 1024 * 1024;
 
-function snapshot(home: string, project: string, run: string) {
+function snapshot(home: string, project: string, run: string, name: "state.json" | "task.md" | "result.md" = "state.json") {
   let dir = home;
   for (const part of ["projects", project, "runs", run]) {
     dir = path.join(dir, part);
@@ -12,11 +12,11 @@ function snapshot(home: string, project: string, run: string) {
     if (!stat) return undefined;
     if (!stat.isDirectory()) throw Error("Invalid directory");
   }
-  const file = path.join(dir, "state.json");
+  const file = path.join(dir, name);
   const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
   try {
     const stat = fs.fstatSync(fd);
-    if (!stat.isFile() || stat.size > LIMIT) throw Error("Invalid state");
+    if (!stat.isFile() || stat.size > (name !== "state.json" ? 128 * 1024 : LIMIT) || (name !== "state.json" && stat.nlink !== 1)) throw Error("Invalid state");
     const bytes = Buffer.alloc(stat.size + 1);
     let offset = 0;
     while (offset < bytes.length) {
@@ -153,5 +153,38 @@ export async function readEvidence(home: string, project: string, run: string, r
     return { status: 200, body: parseEvidence({ ...target, ...view }, project, run) };
   } catch {
     return blocked("無法確認 Solo 狀態，請檢查 state.json。");
+  }
+}
+
+export function runSource(home: string, project: string, run: string) {
+  if (![project, run].every(id => /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,119}$/.test(id))) return;
+  try {
+    const state = JSON.parse(snapshot(home, project, run)?.toString() ?? "null");
+    if (state?.project !== project || state.run_id !== run) return;
+    const pr = typeof state.pr_url === "string" && /^https:\/\/github\.com\/[a-zA-Z0-9_-]+\/[a-zA-Z0-9_.-]+\/pull\/[1-9]\d*$/.test(state.pr_url)
+      ? state.pr_url : undefined;
+    return {
+      pr,
+      result(head: string[]) {
+        if (!head.length) return;
+        try {
+          const text = snapshot(home, project, run, "result.md")?.toString();
+          const first = text?.split("\n").filter(line => line.trim()).slice(0, 4);
+          if (JSON.stringify(first) === JSON.stringify(head)) return text;
+        } catch {
+          return undefined;
+        }
+      },
+      task() {
+        try {
+          return snapshot(home, project, run, "task.md")?.toString();
+        } catch {
+          return undefined;
+        }
+      },
+    };
+  } catch {
+    // Missing or unsafe files must never fall back to a user-provided path.
+    return undefined;
   }
 }

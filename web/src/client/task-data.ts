@@ -18,7 +18,7 @@ export function status(run: Run) {
 
 export function group(run: Run) {
   if (run.delivery?.state === "blocked" || run.delivery?.state === "in_review" || run.delivery?.state === "waiting") return "attention";
-  if (run.ask?.unanswered || run.state === "waiting" || run.state === "interrupted" || awaitsReview(run)) return "attention";
+  if (run.blocked_integrations?.length || run.review_status === "pending" || run.ask?.unanswered || run.state === "waiting" || run.state === "interrupted" || awaitsReview(run)) return "attention";
   if (run.state === "running") return run.live === false ? "attention" : "running";
   if (run.outcome === "cancelled") return "history";
   return (run.outcome === "completed" || run.review_status === "passed") && run.outcome_verified ? "done" : "attention";
@@ -43,4 +43,22 @@ export function usage(rows: Task[], by: "agent" | "model") {
       totals.set(key, (totals.get(key) ?? 0) + wake.output_tokens);
     }
   return [...totals].sort((a, b) => b[1] - a[1]);
+}
+
+export function blocker(run: Run) {
+  if (run.ask?.unanswered) return `等待回答 ${run.ask.unanswered} 個問題`;
+  if (run.state === "running" && run.live === false) return "程序已停止，請檢查是否續跑";
+  if (run.blocked_integrations?.length) return run.blocked_integrations[0]?.reason || "整合受阻";
+  if (run.delivery?.detail) return run.delivery.detail;
+  if (run.failure) return `連續失敗 ${run.failure.attempts} 次`;
+  if (awaitsReview(run) || run.review_status === "pending") return "請核對審查結果";
+  if (run.state === "interrupted") return "執行中斷，請檢查是否續跑";
+  return run.outcome_note;
+}
+
+export function actionLabel(run: Run) {
+  if (run.ask?.unanswered) return "回答問題";
+  if (group(run) === "done") return "查看成果";
+  if (awaitsReview(run) || run.delivery?.state === "in_review") return "查看審查";
+  return group(run) === "attention" ? "查看原因" : "查看進度";
 }
