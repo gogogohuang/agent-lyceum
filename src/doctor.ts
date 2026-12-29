@@ -2,6 +2,7 @@ import { checkRunAccess } from "./isolation-policy.js";
 import { defaultSoloAgent } from "./solo.js";
 import { loadGlobal } from "./config.js";
 import { runtimeAccess } from "./runtime-access.js";
+import { capturePage } from "./chromium.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -202,6 +203,17 @@ function archivedRecordLookup(project: ResolvedProject) {
 /** Everything `agent-lyceum doctor` reports. Reads configuration and asks the CLIs for `--version`/`--help`; never runs an agent. */
 export async function diagnoseProject(project: ResolvedProject, opts: ProbeOptions = {}): Promise<DoctorReport> {
   const checks: DoctorCheck[] = [];
+  const subject = "screenshots";
+  if (!project.screenshots) {
+    checks.push({ level: "info", subject, message: "Screenshots disabled (default). Claude Code on macOS only. Codex unsupported." });
+  } else {
+    try {
+      await capturePage({ html: "<p>Screenshot probe</p>", width: 800, height: 600 }, undefined, project);
+      checks.push({ level: "ok", subject, message: "Screenshots enabled. Chromium PNG probe passed. Claude Code on macOS only. Codex unsupported." });
+    } catch (error) {
+      checks.push({ level: "warn", subject, message: "Screenshots unverified (Claude Code only, Codex unsupported). " + (error as Error).message });
+    }
+  }
   const access = runtimeAccess(project.home);
   const isolated = loadGlobal(project.home).runtime_access === "require-read-isolation";
   if (isolated) {

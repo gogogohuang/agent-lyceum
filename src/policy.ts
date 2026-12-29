@@ -144,7 +144,7 @@ function runDenyPaths(project: ResolvedProject): string[] {
   const unique = (xs: string[]) => [...new Set(xs)];
   return unique([
     ...entries(runs).filter((e) => e !== project.run!.id).map((e) => path.join(runs, e)),
-    ...[...RUN_ENTRIES, ...entries(runDir)].filter((e) => e !== "mail").map((e) => path.join(runDir, e)),
+    ...[...RUN_ENTRIES, ...(project.screenshots ? ["screenshots"] : []), ...entries(runDir)].filter((e) => e !== "mail").map((e) => path.join(runDir, e)),
     ...[...MAIL_ENTRIES, ...entries(mail)].filter((e) => e !== "outbox").map((e) => path.join(mail, e)),
   ]);
 }

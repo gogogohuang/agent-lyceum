@@ -292,6 +292,7 @@ const domains = z.array(z.object({
 export const ProjectConfig = z
   .object({
     dir: z.string(),
+    screenshots: z.boolean().optional(),
     domains: domains.optional(),
     team: z.object({ lead: z.string() }).strict(),
     model_tiers: ModelTiersPartial.optional(),
