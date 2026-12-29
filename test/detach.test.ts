@@ -70,7 +70,8 @@ const alive = (pid: number) => {
   try {
     process.kill(pid, 0);
     return true;
-  } catch {
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
     return false;
   }
 };
@@ -118,8 +119,20 @@ describe("run/resume --detach --json", { timeout: 60_000 }, () => {
     git("commit", "-m", "init");
     const bin = path.join(env.root, "bin");
     fs.mkdirSync(bin);
-    // With HOLD set, `claude --version` (the preflight) hangs until <root>/go exists: a start that is slow to prove itself.
-    fs.writeFileSync(path.join(bin, "claude"), `#!/bin/sh\nif [ "$1" = --version ] && [ -n "$HOLD" ]; then touch "$HOLD.waiting"; while [ ! -e "$HOLD" ]; do sleep 0.1; done; fi\nexec "${process.execPath}" "${fake}" "$@"\n`, { mode: 0o755 });
+    // Keep the probe alive through the cancellation assertion, but bound the wait even if teardown never runs.
+    fs.writeFileSync(path.join(bin, "claude"), `#!/bin/sh
+if [ "$1" = --version ] && [ -n "$HOLD" ]; then
+  echo $$ > "$HOLD.pid"
+  touch "$HOLD.waiting"
+  remaining=600
+  while [ ! -e "$HOLD" ]; do
+    [ -d "${env.root}" ] && [ "$remaining" -gt 0 ] || exit 1
+    remaining=$((remaining - 1))
+    sleep 0.1
+  done
+fi
+exec "${process.execPath}" "${fake}" "$@"
+`, { mode: 0o755 });
     // npm_execpath: as started by npx, whose exit must not stop a detached run.
     const base = { ...clean, AGENT_LYCEUM_CONFIG_HOME: env.config, PATH: `${bin}:${process.env.PATH}`, npm_execpath: "/npx", FAKE_MODE: "sleep" };
     const start = (args: string[], extra: Record<string, string> = {}) => {
@@ -296,11 +309,15 @@ fs.renameSync = (src, dst) => {
     const t = setup();
     const s = t.start(["run", "x", "-p", "demo", "--detach", "--json"], t.hold);
     expect(await until(() => fs.existsSync(`${t.hold.HOLD}.waiting`))).toBe(true);
+    const probePid = Number(fs.readFileSync(`${t.hold.HOLD}.pid`, "utf8"));
+    expect(probePid).toBeGreaterThan(0);
+    expect(alive(probePid)).toBe(true);
     s.child.kill("SIGINT");
     const r = await s.result;
     expect(r.code).toBe(130);
     expect(r.json).toMatchObject({ ok: false, status: "cancelled", run_id: null });
     expect(await until(() => !alive(r.json.pid))).toBe(true);
+    expect(await until(() => !alive(probePid), 2000)).toBe(true);
     expect(t.runIds()).toEqual([]);
   });
 

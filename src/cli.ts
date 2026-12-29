@@ -259,6 +259,18 @@ async function detachIfAsked(command: "run" | "resume", opts: DetachFlags, query
   process.exit(exitCode);
 }
 
+// A default signal exit skips the exit hook that kills detached probe groups.
+async function probeRuntimes(pr: ResolvedProject) {
+  const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+  const cancel = () => process.exit(130);
+  for (const signal of signals) process.on(signal, cancel);
+  try {
+    return await preflightRuntimes(pr);
+  } finally {
+    for (const signal of signals) process.off(signal, cancel);
+  }
+}
+
 /** Ask the runtime CLIs what they support: refuse to start when something the team needs is explicitly missing, warn when unknown. */
 async function preflight(pr: ResolvedProject, known: readonly string[] = []): Promise<void> {
   const blockers = [...known];
@@ -267,7 +279,7 @@ async function preflight(pr: ResolvedProject, known: readonly string[] = []): Pr
   } catch (error) {
     fail([...blockers, (error as Error).message].join("\n"));
   }
-  const r = await preflightRuntimes(pr);
+  const r = await probeRuntimes(pr);
   for (const w of r.warnings) console.error(`warn   ${w}`);
   if (r.errors.length) blockers.push(...r.errors.map(e => `ERROR  ${e}`), "Fix the above (see `agent-lyceum doctor`).");
   if (blockers.length) fail([...new Set(blockers)].join("\n"));
@@ -753,7 +765,7 @@ const resumeCommand = async (runArg: string | undefined, textArg: string | undef
           }
           try {
             const reviewer = resolveCallAgent(pr.home, effective.pipeline.reviewer, pr.name);
-            const probe = isolated ? { errors: [] } : await preflightRuntimes(callProject(pr.home, reviewer, pr.dir, path.join(callsDir(pr.home), "preflight")));
+            const probe = isolated ? { errors: [] } : await probeRuntimes(callProject(pr.home, reviewer, pr.dir, path.join(callsDir(pr.home), "preflight")));
             blockers.push(...probe.errors);
           } catch (error) {
             blockers.push((error as Error).message);
