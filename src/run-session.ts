@@ -1,10 +1,10 @@
 import { askChoice, readChoice, saveChoice, type InstanceChoice } from "./instance-choice.js";
 import { captureRunModels } from "./recovery-models.js";
 import { randomUUID } from "node:crypto";
-import { pauseRequested } from "./run-pause.js";
+import { pauseRequested, requestPause } from "./run-pause.js";
 import { replayWarning, mayActExternally, needsReconciliation, recordScope } from "./wake-effects.js";
 import { pendingInvocationCleanup } from "./adapters/temporary-lifecycle.js";
-import { semanticSkills } from "./semantic-session.js";
+import { semanticSkills, skillDelivery } from "./semantic-session.js";
 import {openIntent,type IntentSession} from "./intent-session.js";
 import { reconcileLocalTimeout } from "./timeout-receipt.js";
 import {prefixEvidence} from "./cache-eval.js";
@@ -575,6 +575,7 @@ export class RunSession {
       // A follow-up or a resumed fix can produce a new head. The earlier review cannot cover it.
       if (opts.followup || (resume.review === "skipped" && resume.review_reason === "fix-failed")) {
         state.review = undefined;
+        delete state.skill_issue;
         delete state.review_reason;
         delete state.review_rounds;
         state.needs_human_review = undefined;
@@ -666,6 +667,8 @@ export class RunSession {
       state.schema_version = 6;
       state.verify_done = this.evidence.marker;
     }
+    // A failed selection left its input unread. Resume will select again.
+    if (resume?.end_reason === "paused") delete state.skill_issue;
     state.pause_epoch = randomUUID().replaceAll("-", "");
     const saveState = () => saveRunState(runDir, state);
 
@@ -1814,7 +1817,9 @@ export class RunSession {
           budget: Math.max(0, (project.dispatcher.max_optional_bytes ?? 16384) - contextSelection.optionalBytes),
           gate: { noDiff, exclude: pipelineAssemble ? planForWake()?.choice.exclude : undefined },
         };
-        const auto = useKnowledge && (!coordinate || facts?.length)
+        // Team notifications can have no assignment. Once assigned, an empty snapshot must still fail.
+        const needsSelection = this.intent && !project.solo ? facts?.length !== 0 : !coordinate;
+        const auto = useKnowledge && needsSelection
           ? this.intent ? await semanticSkills(this.intent, skillInput,
               this.intent.semanticUnits(facts ?? [], c.runtime, unread),
               { home:project.home, runtime:c.runtime, model:c.model, signal:opts.signal,
@@ -1823,6 +1828,14 @@ export class RunSession {
           : {sources: [], roots: [], notes: []};
         if (this.intent && checkScope) inspect();
         if (auto.notes.length) log("skill_selection", { agent: agent.name, runtime: c.runtime, round, reasons: auto.notes, selected: auto.sources.map(s => ({id:s.id, version:s.version})) });
+        if ("summary" in auto) say(`  ${agent.name} (${c.runtime}) ${auto.summary}`);
+        if ("failure" in auto && typeof auto.failure === "string" && !opts.signal?.aborted) {
+          state.skill_issue = auto.failure;
+          this.note(auto.failure + "，請排除原因後續跑。");
+          requestPause(runDir, state);
+          finishAttempt(runDir, att.id, "failed", { error: auto.failure, parked: [] });
+          return { ok: false, cancelled: true, timedOut: false, exitCode: null, text: "", error: auto.failure };
+        }
         const skillParts = auto.sources.map(s => ({source: "persona" as const, text: s.text!}));
         const unavailable = auto.notes.filter(note => /^required skill unavailable: [a-zA-Z0-9_.-]+$/.test(note));
         if (unavailable.length) {
@@ -2022,6 +2035,15 @@ export class RunSession {
           timedOut: false,
           error: e.message,
         }));
+        if (response.ok && "summary" in auto) {
+          const { loaded, issue } = skillDelivery(this.intentCalls.get(claim.id), "plans" in auto ? auto.plans : undefined, skillInput.explicit);
+          log("skill_delivery", { agent: agent.name, runtime: c.runtime, round, loaded, issue });
+          if (issue) {
+            state.skill_issue = issue;
+            say("  " + issue);
+            this.note(issue);
+          } else if (loaded.length) say("  已載入 Skill " + loaded.join(", "));
+        }
         // Persist the disposition before Intent can reject the workspace.
         const unsafe = observedExternal || (external && (response.timedOut || response.kind === "timeout"));
         const result = unsafe ? { ...response, noExternalEffects: undefined } : response;
@@ -2662,9 +2684,10 @@ export class RunSession {
         if (why) gateFailure = { note: why };
       }
     }
+    if (state.skill_issue) gateFailure = { note: [state.skill_issue, gateFailure?.note].filter(Boolean).join(" ") };
     // Spec 27: a completed done that met the contract is judged by the project's verify commands (the contract came first).
     let verified: { record: VerifyRecord; cwd: string; failure?: { note: string } } | undefined;
-    const completed = route.done && contract && contract.missing.length === 0 && contract.outcome === "completed";
+    const completed = !state.skill_issue && route.done && contract && contract.missing.length === 0 && contract.outcome === "completed";
     let gate: ReturnType<NonNullable<typeof this.evidence>["begin"]> | undefined;
     if (this.evidence && completed && route.done) {
       fault("evidence:routed");
@@ -3420,6 +3443,7 @@ export class RunSession {
 
     const endReason = must(this.endReason, "end reason");
     let { outcome, note: outcomeNote } = endOutcome(endReason, endReason === "done" ? { outcome: this.doneOutcome ?? "partial", note: this.doneNote } : undefined, this.failure, this.overLimit);
+    if (endReason === "paused" && state.skill_issue) outcomeNote = state.skill_issue + "，請排除原因後續跑。";
     state.end_reason = endReason;
     delete state.pause_epoch;
     state.outcome = outcome;

@@ -63,6 +63,15 @@ describe("runPipelineReview: review_reason on the run state (spec 36 D-11)", () 
     expect(loadRunState(fx.runDir)).toMatchObject({ review: "skipped", needs_human_review: true, review_reason: code });
   });
 
+  it("keeps the safe Skill reason for delivery without copying raw review details", async () => {
+    fx = makeReviewFixture();
+    const skillIssue = "未載入 Skill（選取失敗，select / sandbox refused）";
+    await run(fx, { submit: async () => ({ ok: false, reason: "call-failed", detail: "PRIVATE", skillIssue }) });
+    const state = loadRunState(fx.runDir);
+    expect(state).toMatchObject({ review: "skipped", needs_human_review: true, review_reason: "call-failed", skill_issue: skillIssue });
+    expect(JSON.stringify(state)).not.toContain("PRIVATE");
+  });
+
   it("not-committed: no committed head", async () => {
     fx = makeReviewFixture();
     fx.setState((s) => {

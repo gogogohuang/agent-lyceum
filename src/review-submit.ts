@@ -1,4 +1,4 @@
-import { semanticSkills } from "./semantic-session.js";
+import { semanticSkills, skillDelivery } from "./semantic-session.js";
 import { openIntent } from "./intent-session.js";
 import { reviewWake } from "./intent-review.js";
 import { bindRunProject } from "./run-store.js";
@@ -44,7 +44,7 @@ export type SubmitRefusal =
 
 export type SubmitResult =
   | { ok: true; entry: LedgerEntry; text: string }
-  | { ok: false; reason: SubmitRefusal | "invalid-evidence" | "call-failed" | "no-verdict" | "no-findings" | "inconsistent-verdict" | "voided" | "cancelled"; detail: string };
+  | { ok: false; reason: SubmitRefusal | "invalid-evidence" | "call-failed" | "no-verdict" | "no-findings" | "inconsistent-verdict" | "voided" | "cancelled"; detail: string; skillIssue?: string };
 
 export interface SubmitOptions {
   home: string;
@@ -102,7 +102,8 @@ const firstLine = (e: unknown): string => String((e as Error)?.message ?? e).spl
  */
 export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
   const say = o.say ?? ((s: string) => console.error(s));
-  const no = (reason: Extract<SubmitResult, { ok: false }>["reason"], detail: string): SubmitResult => ({ ok: false, reason, detail });
+  let skillIssue: string | undefined;
+  const no = (reason: Extract<SubmitResult, { ok: false }>["reason"], detail: string): SubmitResult => ({ ok: false, reason, detail, ...(skillIssue ? { skillIssue } : {}) });
 
   let reviewerRuntime: string;
   try {
@@ -174,6 +175,7 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
     let gaps: string[] = [];
     let personaMemory: MemoryRoot[] = [];
     let pending: ContextCall | undefined;
+    let plans: ReturnType<typeof runtimeSkills>["plans"];
     let reviewSkills: import("./call.js").CallRecord["reviewSkills"];
     if (solo || session) {
       const paths = git(repo, ["diff", "--name-only", "-z", from, head]).split("\0").filter(Boolean);
@@ -202,6 +204,12 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
           {home:o.home,runtime,model,signal:o.signal,timeoutSec:project.dispatcher.wake_timeout_sec,isolated})
           : runtimeSkills(skillInput);
         checkIntent();
+        plans = auto.plans;
+        if ("summary" in auto) say(`  ${o.reviewer} (${runtime}) ${auto.summary}`);
+        if ("failure" in auto && typeof auto.failure === "string") {
+          skillIssue = auto.failure;
+          throw Error(skillIssue);
+        }
         return { ...auto, pending: (row: ContextCall) => { pending = row; }, classifier: () => lookupClassifier({ project, agent: resolveCallAgent(o.home, o.reviewer, o.project),
           extra: personaMemory, skillRoots: auto.roots, reviewer: o.reviewer }) };
       };
@@ -301,6 +309,15 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
       return no("runtime-policy", `Review call failed (${r.error ?? "unknown error"}). Skipped reviewer fallback on implementation runtime ${[...excluded].join(", ")}. Retry with an independent reviewer.`);
     }
     if (!r.ok) return no("call-failed", `The review call failed: ${r.error ?? "unknown error"}. Nothing was recorded; submit again.`);
+    if (session) {
+      const { loaded, issue } = skillDelivery(pending, plans);
+      if (issue) {
+        skillIssue = issue;
+        say(issue);
+        return no("call-failed", issue);
+      }
+      if (loaded.length) say("  已載入 Skill " + loaded.join(", "));
+    }
     const verdict = parseVerdict(r.text);
     if (!verdict) return no("no-verdict", "The reviewer's reply has no valid `REVIEW_VERDICT: pass|changes_requested|fail` line. Nothing was recorded; submit again.");
     const findings = structured ? parseFindings(r.text) : [];

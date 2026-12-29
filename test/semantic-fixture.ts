@@ -14,6 +14,7 @@ beforeEach(() => {
 let serial = 0;
 export function createSemanticInvoker({ runtime }: { runtime: string }): SemanticInvoker {
   return async (r: SemanticRequest) => {
+    if (script.fault === "selection failure" && r.purpose === "select") throw Error("private");
     const common = { basis: "fixture", cites: ["s0"] };
     const candidates = r.candidates;
     const local = candidates.find((c) => ["trace guide", "build guide"].includes(c.description));
@@ -89,7 +90,7 @@ export function createSemanticInvoker({ runtime }: { runtime: string }): Semanti
               .flatMap((g) => g.ids)
               .filter((id) => !selected.includes(id)),
             outcome: !candidates.length
-              ? "insufficient"
+              ? script.fault === "insufficient" ? "insufficient" : "no_match"
               : selected.length
                 ? "selected"
                 : defer

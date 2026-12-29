@@ -218,6 +218,7 @@ export interface RunReport {
   /** False for runs that ended before outcomes were recorded: `outcome` is then only a cautious reading. */
   outcome_verified: boolean;
   outcome_note?: string;
+  skill_issue?: string;
   quota_due_at?: string;
   /** Solo pipeline: a person has to review this delivery before it is merged. */
   needs_human_review?: boolean;
@@ -389,6 +390,7 @@ export function buildRunReport(run: { dir: string; state: RunState }, project?: 
     outcome: o?.outcome,
     outcome_verified: o?.verified ?? false,
     outcome_note: s.outcome_note,
+    ...(s.skill_issue ? { skill_issue: s.skill_issue } : {}),
     ...(s.quota_resume?.status === "pending" ? { quota_due_at: s.quota_resume.dueAt } : {}),
     ...(s.needs_human_review ? { needs_human_review: true } : {}),
     ...(s.review ? { review: s.review } : {}),
@@ -441,7 +443,7 @@ const roundsText = (r: RunReport): string => `${roundsLabel(r.rounds, r.max_roun
 const lastVerifyOf = new WeakMap<RunReport, VerifyRecord>();
 
 /** A run that ended with a `completed` or `partial` outcome: the only kinds the monitor stops listing (blocked, failed and cancelled stay). */
-export const isFinishedRun = (r: Pick<RunReport, "state" | "outcome">): boolean => r.state === "ended" && (r.outcome === "completed" || r.outcome === "partial");
+export const isFinishedRun = (r: Pick<RunReport, "state" | "outcome" | "skill_issue">): boolean => !r.skill_issue && r.state === "ended" && (r.outcome === "completed" || r.outcome === "partial");
 
 /** An ended run whose pipeline review did not settle on a pass (or that is flagged for a person): the monitor keeps listing it as needing a human. */
 export const awaitsReview = (r: Pick<RunReport, "state" | "review" | "needs_human_review">): boolean =>
@@ -618,6 +620,7 @@ function flowLine(r: RunReport, c: Paint): string {
 
 /** The state label of a report: an outcome that was only inferred (old runs) is not shown as a checked result. */
 function reportLabel(r: RunReport) {
+  if (r.skill_issue) return "交付暫停 · " + r.skill_issue;
   if (r.review_recovery) {
     const hint = r.review_recovery === "reconcile" ? "核對既有獨審" : r.review_failure === "auth" ? "恢復審查登入後重試" : "額度恢復後重試";
     return `${hint} · 經同意後 resume ${r.run_id}（不附任務）`;

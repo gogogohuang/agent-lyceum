@@ -30,7 +30,7 @@ export type Delivery = {
 
 export interface DeliveryFacts {
   project: string;
-  run: Pick<RunReport, "run_id" | "state" | "end_reason" | "outcome_verified" | "outcome" | "quota_due_at" | "review" | "needs_human_review" | "review_recovery" | "review_failure">;
+  run: Pick<RunReport, "run_id" | "skill_issue" | "state" | "end_reason" | "outcome_verified" | "outcome" | "quota_due_at" | "review" | "needs_human_review" | "review_recovery" | "review_failure">;
   branch?: string;
   files?: number;
   policy: { verify_configured: boolean; review_required: boolean; in_run_review: boolean };
@@ -184,6 +184,10 @@ const states: Partial<Record<Reason, Delivery["state"]>> = {
 export function deriveDelivery(f: DeliveryFacts): Delivery {
   const head = f.gate?.run?.head;
   const evidence: Evidence = { verification: "unknown", review: "unknown", gate: "unknown", ...(head ? { head } : {}) };
+  if (f.run.skill_issue) {
+    return { state: "blocked", reason: "skill_unavailable", detail: f.run.skill_issue,
+      next: [{ text: "請檢查 Skill 選取與載入紀錄，排除原因後續跑" }], evidence };
+  }
   const reason = decision(f, evidence);
   const [detail, text] = messages[reason];
   const command = reason === "review_pending" ? ["agent-lyceum", "review", "gate", f.run.run_id, "-p", f.project] : undefined;
@@ -235,7 +239,7 @@ function reviewed(project: ResolvedProject, facts: DeliveryFacts, stamp?: string
   const dir = path.join(project.paths.runs, implRunId);
   const key = stamp && JSON.stringify([
     stamp, inputs(dir), digestOf([project.verify, project.pipeline]), facts.policy,
-    facts.verify_unbound, facts.verify_changed, facts.run.outcome, facts.run.review_recovery, facts.run.review_failure, facts.run.needs_human_review, facts.gate?.run,
+    facts.verify_unbound, facts.verify_changed, facts.run.outcome, facts.run.skill_issue, facts.run.review_recovery, facts.run.review_failure, facts.run.needs_human_review, facts.gate?.run,
   ]);
   const hit = recent.get(dir);
   if (key && hit?.stamp === key && Date.now() - hit.at < 300_000) return hit.delivery;

@@ -1,3 +1,4 @@
+import { doctorSkills } from "./doctor-skills.js";
 import { checkRunAccess } from "./isolation-policy.js";
 import { defaultSoloAgent } from "./solo.js";
 import { loadGlobal } from "./config.js";
@@ -226,6 +227,7 @@ export async function diagnoseProject(project: ResolvedProject, opts: ProbeOptio
   } else {
     checks.push({ level: access.allowed ? "warn" : "error", subject: "runtime_access", message: access.message });
   }
+  checks.push(...await doctorSkills(project, opts, isolated, access.allowed || isolated));
   const v = validateProject(project);
   for (const i of v.issues) checks.push({ level: i.level === "error" ? "error" : "warn", subject: "config", message: i.message });
   if (!v.issues.length) checks.push({ level: "ok", subject: "config", message: "Configuration is valid." });

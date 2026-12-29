@@ -1,3 +1,4 @@
+import { executable } from "./semantic-auth.js";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -24,14 +25,11 @@ export function isolatedTool(runtime: string | undefined) {
   const port = Number(process.env[key]);
   if (!/^[0-9]+$/.test(process.env[key] ?? "") || !Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Set " + key + " to the trusted loopback model relay port.");
   const name = codex ? "codex" : "claude";
-  for (const dir of (process.env.PATH ?? "").split(path.delimiter)) {
-    if (!path.isAbsolute(dir)) continue;
-    const file = path.join(dir, name);
-    if (!fs.existsSync(file)) continue;
-    fs.accessSync(file, fs.constants.X_OK);
-    if (fs.statSync(file).isFile()) return { bin: fs.realpathSync(file), port, runtime };
+  try {
+    return { bin: executable(name), port, runtime };
+  } catch {
+    throw new Error("Missing isolated CLI: " + name);
   }
-  throw new Error("Missing isolated CLI: " + name);
 }
 
 // Only interpolate quoted absolute paths, never shell fragments or user-supplied SBPL.
