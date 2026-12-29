@@ -2,7 +2,8 @@ import { collectSnapshot, compareSnapshots, sealSnapshot } from "../src/eval-por
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
+import * as calls from "../src/context-calls.js";
 import { contextCall } from "../src/context-calls.js";
 import { assessSkills } from "../src/skill-assessment.js";
 import { makeEnv, type TestEnv, write } from "./helpers.js";
@@ -162,4 +163,93 @@ it("isolates additions, removals, duplicates, project collisions and changed ide
   expect(() => compareSnapshots(first, { ...first, cli: "2.0.0" })).toThrow(/integrity/);
   expect(() => compareSnapshots(first, { ...first, summary: { ...summary, coverage: null } })).toThrow(/integrity/);
   expect(() => compareSnapshots(first, { ...first, sha256: sha256.slice(1) })).toThrow(/invalid/);
+});
+
+it("disqualifies only pairs whose recorded calls or boundary receipts changed", () => {
+  env = makeEnv();
+  seed("stable", 1);
+  seed("r", 1);
+  const dir = path.join(env.project().paths.runs, "r");
+  const first = collect();
+  write(path.join(dir, "intent-boundaries.jsonl"), "receipt\n");
+  const second = collect();
+  const file = path.join(dir, "context-calls.jsonl");
+  const row = JSON.parse(fs.readFileSync(file, "utf8"));
+  write(file, JSON.stringify({ ...row, round: 2 }));
+  for (const report of [compareSnapshots(first, second), compareSnapshots(second, collect())]) {
+    expect.soft(report.changedRuns).toMatchObject([{ fields: ["evidence"] }]);
+    expect.soft(report.comparable.before.total).toBe(1);
+    expect.soft(report.pairs.filter(p => !p.comparable)).toMatchObject([{ evidence: "changed" }]);
+  }
+});
+
+it("retains unknown causes separately from missing identity", () => {
+  env = makeEnv();
+  seed("r", 1);
+  const file = path.join(env.project().paths.runs, "r", "context-calls.jsonl");
+  const row = JSON.parse(fs.readFileSync(file, "utf8"));
+  row.request_sha256 = null;
+  row.incomplete = "interrupted";
+  row.skill_assessment[0].result = "unknown";
+  write(file, JSON.stringify(row));
+  const snapshot = collect();
+  expect(snapshot.summary.unknownReasons).toEqual({ "missing request hash": 1, "incomplete call": 1 });
+  expect(snapshot.samples[0]?.identityGap).toBe("missing identity");
+});
+
+it("does not count reasons on known results as unknown", () => {
+  env = makeEnv();
+  seed("r", 1);
+  const file = path.join(env.project().paths.runs, "r", "context-calls.jsonl");
+  const row = JSON.parse(fs.readFileSync(file, "utf8"));
+  row.skill_expectation.groups[0].ids = [];
+  row.skill_assessment = assessSkills(row, row.skill_expectation);
+  write(file, JSON.stringify(row));
+  const { summary, sha256, ...data } = collect();
+  expect(data.samples[0]).toMatchObject({ result: "allowed", identityGap: "missing identity", reasons: [] });
+  expect(summary.unknownReasons).toEqual({});
+  const known = sealSnapshot({ ...data, samples: [
+    { ...data.samples[0]!, result: "allowed", sources: [], unit: null, reasons: ["missing identity"] },
+  ] });
+  expect(known.summary.unknown).toBe(0);
+  expect(known.summary.unknownReasons).toEqual({});
+});
+
+it("keeps the recorded evidence digest independent of the evaluator projection", () => {
+  env = makeEnv();
+  seed("r", 1);
+  const before = collect();
+  const read = calls.readContextCalls;
+  const spy = vi.spyOn(calls, "readContextCalls").mockImplementation(dir => {
+    const records = read(dir);
+    records.rows[0]!.skill_assessment![0]!.result = "unknown";
+    return records;
+  });
+  try {
+    const report = compareSnapshots(before, collect());
+    expect(report.pairs[0]?.change).toBe("wrong_load -> unknown");
+    expect(report.changedRuns).toEqual([]);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+it("ignores JSONL order and excludes pairs with unavailable evidence", () => {
+  env = makeEnv();
+  seed("r", 2);
+  const dir = path.join(env.project().paths.runs, "r");
+  const receipts = path.join(dir, "intent-boundaries.jsonl");
+  const file = path.join(dir, "context-calls.jsonl");
+  write(receipts, "a\nb\n");
+  const before = collect();
+  write(file, fs.readFileSync(file, "utf8").split("\n").reverse().join("\n"));
+  write(receipts, "b\na\n");
+  const reordered = compareSnapshots(before, collect());
+  expect(reordered.changedRuns).toEqual([]);
+  expect(reordered.comparable.after.total).toBe(2);
+  const { summary, sha256, ...data } = before;
+  const missing = sealSnapshot({ ...data, runs: data.runs.map(r => ({ ...r, evidence: null })) });
+  const report = compareSnapshots(before, missing);
+  expect(report.pairs.every(p => p.evidence === "missing")).toBe(true);
+  expect(report.comparable.after.total).toBe(0);
 });

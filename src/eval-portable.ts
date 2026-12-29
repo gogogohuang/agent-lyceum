@@ -3,7 +3,8 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import { z } from "zod";
 import type { ResolvedProject } from "./config.js";
-import { groupIntentTasks, readContextCalls } from "./context-calls.js";
+import { readRegularFileCappedNoFollow } from "./fs-util.js";
+import { CONTEXT_CALLS_FILE, groupIntentTasks, readContextCalls } from "./context-calls.js";
 import { loadEvalRuns } from "./eval-metrics.js";
 import { buildTaskReport, type Ledger } from "./eval-tasks.js";
 import { collectFacts, gateWithFacts } from "./review-facts.js";
@@ -61,6 +62,7 @@ const sample = z.strictObject({
   result: z.enum(["missed", "wrong_load", "satisfied", "allowed", "unknown"]),
   actual,
   reasons: z.array(reason),
+  identityGap: z.literal("missing identity").optional(),
   duplicate: z.boolean(),
 });
 type Sample = z.infer<typeof sample>;
@@ -95,6 +97,25 @@ type Payload = z.infer<typeof payload>;
 function hash(value: unknown) {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
+// readContextCalls re-evaluates tasks. Fingerprint the stored JSONL independently,
+// preserving duplicate lines but ignoring record order. Latin1 maps bytes one-to-one.
+function recordedEvidence(dir: string) {
+  const files = [];
+  for (const name of [CONTEXT_CALLS_FILE, "intent-boundaries.jsonl"]) {
+    const read = readRegularFileCappedNoFollow(path.join(dir, name), 64 * 1024 * 1024);
+    if (!read.ok) {
+      if (name === CONTEXT_CALLS_FILE || read.reason !== "open_error:ENOENT") return null;
+      files.push(null);
+      continue;
+    }
+    if (read.truncated) return null;
+    const lines = read.buf.toString("latin1").split("\n");
+    if (lines.at(-1) === "") lines.pop();
+    files.push(hash(lines.sort()));
+  }
+  return hash(files);
+}
+
 function ordered<T>(items: T[]) {
   return items
     .map((value) => ({ value, key: JSON.stringify(value) }))
@@ -108,7 +129,10 @@ function safeReason(value: string) {
 
 function metrics(rows: Sample[]) {
   const unknownReasons: Record<string, number> = {};
-  for (const row of rows) for (const r of row.reasons) unknownReasons[r] = (unknownReasons[r] ?? 0) + 1;
+  for (const row of rows) {
+    if (row.result !== "unknown") continue;
+    for (const r of row.reasons) unknownReasons[r] = (unknownReasons[r] ?? 0) + 1;
+  }
   return { total: rows.length, ...skillMetrics(rows), unknownReasons };
 }
 
@@ -151,7 +175,8 @@ export function collectSnapshot(project: ResolvedProject, cli: string, ledger: L
   const facts = new Map([...history.tasks, ...history.reviewRuns].map((t) => [t.id, t]));
   const records = runs.map((r) => {
     const calls = readContextCalls(r.runDir!);
-    return { id: r.id, rows: ordered(calls.rows), unreadable: calls.unreadable };
+    const evidence = calls.rows.length ? recordedEvidence(r.runDir!) : null;
+    return { id: r.id, rows: ordered(calls.rows), unreadable: calls.unreadable, evidence };
   });
   const samples: Sample[] = [];
   const duplicates = new Set<string>();
@@ -166,6 +191,7 @@ export function collectSnapshot(project: ResolvedProject, cli: string, ledger: L
       actual: "unknown",
       result: "unknown",
       reasons: [safeReason(why)],
+      identityGap: "missing identity",
       duplicate: false,
     });
   }
@@ -215,7 +241,8 @@ export function collectSnapshot(project: ResolvedProject, cli: string, ledger: L
         mode: f.mode,
         result: f.result,
         actual: actual.safeParse(f.actual).data ?? "unknown",
-        reasons: missing ? ["missing identity"] : f.reasons.map(safeReason).sort(),
+        reasons: f.reasons.map(safeReason).sort(),
+        ...(missing ? { identityGap: "missing identity" as const } : {}),
         duplicate: calls.some((id) => duplicates.has(hash([c.run, id]))),
       });
     }
@@ -231,7 +258,7 @@ export function collectSnapshot(project: ResolvedProject, cli: string, ledger: L
       return {
         run: hash(r.id),
         config: r.snapshot ? hash(r.snapshot) : null,
-        evidence: records[i]!.rows.length ? hash(records[i]) : null,
+        evidence: records[i]!.evidence,
         verification: h?.verification ?? "unknown",
         review: h?.review ?? "unknown",
         pipeline: h?.pipeline ?? "unknown",
@@ -262,7 +289,7 @@ function indexSnapshot(data: Payload) {
   const duplicates: Sample[] = [];
   const unique = new Map<string, Sample>();
   for (const row of data.samples) {
-    if (!row.requirement || !row.unit || !row.calls.length || !row.sources.length) {
+    if (row.identityGap || !row.requirement || !row.unit || !row.calls.length || !row.sources.length) {
       unpairable.push(row);
       continue;
     }
@@ -285,6 +312,8 @@ export function compareSnapshots(left: unknown, right: unknown) {
     y = indexSnapshot(b);
   const added: Sample[] = [],
     removed: Sample[] = [];
+  const prior = new Map(a.runs.map((r) => [r.run, r]));
+  const current = new Map(b.runs.map((r) => [r.run, r]));
   const pairs = [];
   for (const key of [...new Set([...x.unique.keys(), ...y.unique.keys()])].sort()) {
     const before = x.unique.get(key),
@@ -292,7 +321,10 @@ export function compareSnapshots(left: unknown, right: unknown) {
     if (!before && after) (x.groups.has(key) ? y.unpairable : added).push(after);
     if (!after && before) (y.groups.has(key) ? x.unpairable : removed).push(before);
     if (!before || !after) continue;
-    const comparable = before.result !== "unknown" && after.result !== "unknown" && before.mode === after.mode;
+    const leftDigest = prior.get(before.run)?.evidence;
+    const rightDigest = current.get(after.run)?.evidence;
+    const evidence = !leftDigest || !rightDigest ? "missing" : leftDigest === rightDigest ? "same" : "changed";
+    const comparable = evidence === "same" && before.result !== "unknown" && after.result !== "unknown" && before.mode === after.mode;
     const change =
       before.result !== after.result
         ? before.result + " -> " + after.result
@@ -306,10 +338,9 @@ export function compareSnapshots(left: unknown, right: unknown) {
     const reason =
       [...before.reasons, ...after.reasons].join(" / ") ||
       before.mode + " (" + before.actual + ") -> " + after.mode + " (" + after.actual + ")";
-    pairs.push({ key, before, after, change, reason, comparable });
+    pairs.push({ key, before, after, change, reason, evidence, comparable });
   }
   const known = pairs.filter((p) => p.comparable);
-  const prior = new Map(a.runs.map((r) => [r.run, r]));
   const changedRuns =
     a.project !== b.project
       ? []
