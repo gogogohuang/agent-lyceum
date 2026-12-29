@@ -8,7 +8,7 @@ import { listUnread } from "../src/mailbox.js";
 import { outboxDir } from "../src/policy.js";
 import { bindRunProject, loadRunState } from "../src/run-store.js";
 import { prepareTask } from "../src/task.js";
-import { FULL_DONE, makeEnv, write, type TestEnv } from "./helpers.js";
+import { FULL_DONE, makeEnv, withSections, write, type TestEnv } from "./helpers.js";
 
 let env: TestEnv;
 afterEach(() => env?.cleanup());
@@ -172,4 +172,54 @@ describe("runs without ask", () => {
     expect(s.endReason).toBe("done");
     expect(fs.existsSync(askReplyPath(runDir))).toBe(false);
   });
+});
+
+it("pauses a QA return across correction and confirmation before dispatching the fix", async () => {
+  env = makeEnv();
+  const change = "Change: abc123";
+  const report = (verdict: string) =>
+    `---\nto: lead\ntype: reply\nsubject: QA\nverdict: ${verdict}\n---\n${withSections("reply", change)}`;
+  let key = "";
+  const first = start(async i => {
+    const p = i.project;
+    if (i.agent.name === "qa-member") {
+      write(path.join(outboxDir(p, "qa-member"), "qa.md"), report("fail"));
+    } else if (i.userPrompt.includes("Hold fixes")) {
+      key = i.userPrompt.match(/spec-[0-9a-f]+-/)?.[0] ?? "";
+      mail(p, "lead", "done", FULL_DONE);
+      mail(p, "lead", "ask", ASK(key + "1", "QA found a missing CSV header. Export orders with headers?"));
+    } else {
+      mail(p, "lead", "task", withSections("task", change), "qa-member");
+    }
+    return OK;
+  });
+  expect((await first.run()).endReason).toBe("waiting");
+  expect(key).toMatch(/^spec-[0-9a-f]+-$/);
+  expect(readAskReply(first.runDir)?.questions[0]?.suggested).toBeUndefined();
+  const answer = (value: string) => {
+    const r = readAskReply(first.runDir)!;
+    r.questions.at(-1)!.answer = { by: "user", value };
+    writeAskReply(first.runDir, r);
+  };
+  answer("Include refunds too");
+  const summary = "QA found missing headers. Export orders and refunds to CSV with headers. Confirm?";
+  const corrected = await resume(first.project, first.runDir, async i => {
+    expect(i.userPrompt).toContain("Hold fixes");
+    mail(i.project, "lead", "ask", ASK(key + "2", summary));
+    return OK;
+  });
+  expect(corrected.endReason).toBe("waiting");
+  answer("確認");
+  const record = `## Decisions\nUser ${key}2 ${summary}`;
+  const second = scripted([
+    (a, p) => mail(p, a, "task", withSections("task", change) + "\n" + record, "fe-member"),
+    (a, p) => mail(p, a, "reply", withSections("reply", change + "\nRevision complete: 1")),
+    (a, p) => write(path.join(outboxDir(p, a), "check.md"),
+      `---\nto: qa-member\ntype: task\nread_only: true\nsubject: check\n---\n${withSections("task", change)}\n${record}`),
+    (a, p) => write(path.join(outboxDir(p, a), "pass.md"), report("pass")),
+    (a, p) => mail(p, a, "done", FULL_DONE.replace("## Decisions\nNone", record)),
+  ]);
+  const result = await resume(first.project, first.runDir, second.invoker);
+  expect(second.woken).toEqual(["lead", "fe-member", "lead", "qa-member", "lead"]);
+  expect(result.outcome).toBe("completed");
 });

@@ -41,6 +41,9 @@ Report results to the lead by mail; the lead decides what happens next.
 Each wake-up handles one message, except that consecutive `reply`/`failure` messages on the same thread may be handed to you together: handle them together. Do the work it asks, then send the replies that are needed, then stop.
 Mail that repeats an earlier mail of yours to the same agent (same type, same text) is not sent again; you are told, and should wait for the answer or ask for something different instead of resending.
 
+For team review and QA, keep one standalone line 'Change: <id>' in every related task and reply. Use the original implementation report mail id across reviewers and revisions. Reply to the assignment with reply_to.
+Report returns with verdict: changes_requested (request_change or major) or fail (QA failure), and successful checks with pass. For a completed fix only, include 'Revision complete: 1' or 'Revision complete: 2'. Never count initial work, assignments or reviews. Use the confirmed Decisions for implementation and review.
+
 ## Playbooks
 On a new task you send, set `playbook` to one of: investigate, fix, feature, refactor. Leave it out only when none of these fits.
 - `investigate`: read only. Do not change product code. The dispatcher runs that wake without a writable repo. The reply puts the answer under Open items and `None` under Changes.
