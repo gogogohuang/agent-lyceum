@@ -2,7 +2,8 @@ import { executeRunCleanup, planRunCleanup } from "../src/run-cleanup.js";
 import { tidyMemory } from "../src/memory-tidy.js";
 import fs from "node:fs";
 import path from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import * as messages from "../src/message-store.js";
 import { runTeam } from "../src/dispatcher.js";
 import { archiveRecovery, checkRecovery, readRecovery, record, saveVerification, startRecovery } from "../src/recovery.js";
 import { checkedLedger, saveReview } from "../src/recovery-review.js";
@@ -171,4 +172,77 @@ it("resumes with fresh instructions, keeps the old input, and expires only run d
   expect(archived).not.toContain("instructions");
   await tidyMemory({ project, layer: "project", say: () => {}, invoker: async () => ({ ok: true, exitCode: 0, timedOut: false, text: "" }) });
   expect(fs.readFileSync(archive, "utf8")).toBe(archived);
+});
+
+it.each([false, true])("keeps output and edits, resumes bad notes and verifies with saved session=%s", async saved => {
+  env.editProjectYaml(t => t + "\nverify:\n  commands:\n    - { name: proof, run: 'test -f kept' }\n");
+  const opts = fixture();
+  const agent = opts.project.agents["fe-member"]!;
+  agent.resume = true;
+  agent.resumeAcrossMail = false;
+  const stop = new AbortController();
+  const kept = path.join(env.repo, "kept");
+  let badFile = "";
+  const interrupt = saved ? vi.spyOn(messages, "finishAttempt").mockImplementationOnce(() => {
+    throw Error("interrupted before output_ready");
+  }) : undefined;
+  const start = runTeam({ ...opts, signal: stop.signal, invoker: async i => {
+    badFile = /per line to (.*\.jsonl) as work/.exec(i.userPrompt)![1]!;
+    const verify = record(dir, "verify", "previous", { round: 0 }, { passed: true });
+    const related = [verify.slice(0, 18) + (verify[18] === "0" ? "1" : "0").repeat(46)];
+    const progress = { kind: "progress", completed: ["checked"], next: "report", cleanup: [], evidence: [] };
+    const common = { scope: "test", status: "confirmed" };
+    write(kept, "local changes");
+    write(badFile, [progress,
+      { ...common, kind: "decision", related: [], context: "test", options: ["keep"], decision: "keep", reason: "ok", tradeoffs: "none" },
+      { ...common, kind: "error", related, expected: "ok", actual: "private detail", trigger: "test", impact: "none", cause: null, before: [], after: [], prevention: "check" },
+      progress].map(line => JSON.stringify(line)).join("\n"));
+    if (saved) return { ok: true, sessionId: "saved", text: "first reply", timedOut: false, exitCode: 0 };
+    stop.abort();
+    return { ok: false, cancelled: true, text: "", timedOut: false, exitCode: null };
+  } });
+  try {
+    if (saved) await expect(start).rejects.toThrow("interrupted before output_ready");
+    else await start;
+  } finally {
+    interrupt?.mockRestore();
+  }
+  const resume = loadRunState(dir);
+  const rows = checkRecovery(dir, resume);
+  const input = rows.find(r => r.source === "input")!;
+  const warning = `筆記未匯入 attempt=${input.attempt} line=3 field=related`;
+  expect(resume.notes).toContain(warning);
+  expect(rows.find(r => r.source === "output")?.attempt).toBe(input.attempt);
+  expect(rows.find(r => r.source === "workspace")).toMatchObject({ attempt: input.attempt, data: { notes: "rejected" } });
+  if (saved) expect(resume.sessions["fe-member"]).toBe("saved");
+  let session: string | undefined;
+  const result = await runTeam({ project: opts.project, runDir: dir, resume, log: () => {}, invoker: async i => {
+    session = i.sessionId;
+    write(/per line to (.*\.jsonl) as work/.exec(i.userPrompt)![1]!, "{private detail");
+    write(path.join(outboxDir(i.project, "fe-member"), "done.md"), `---\nto: fe-member\ntype: done\nsubject: done\noutcome: completed\n---\n\n${FULL_DONE}\n`);
+    return { ok: true, exitCode: 0, timedOut: false, text: "retained reply" };
+  } });
+  expect(result.outcome).toBe("completed");
+  expect(session).toBe(saved ? "saved" : undefined);
+  expect(fs.readFileSync(badFile, "utf8")).toContain("private detail");
+  expect(fs.readFileSync(kept, "utf8")).toBe("local changes");
+  const state = loadRunState(dir);
+  const final = checkRecovery(dir, state);
+  expect(final.filter(r => ["progress", "decision", "error"].includes(r.source))).toEqual([]);
+  expect(final.filter(r => r.source === "output").at(-1)?.data.reply).toBe("retained reply");
+  expect(final.filter(r => r.source === "workspace")).toHaveLength(2);
+  expect(state.verify?.at(-1)?.passed).toBe(true);
+  const log = fs.readFileSync(path.join(dir, "log.jsonl"), "utf8");
+  expect(log).toContain(warning);
+  expect(log).toContain("line=1 field=JSON");
+  expect(JSON.stringify(state.notes) + log).not.toContain("private detail");
+  expect(log).toContain('"status":"rejected"');
+  // The pipeline consumes the completed run via its independently supplied review ledger.
+  const reply = "REVIEW_VERDICT: pass";
+  const entry = { v: 2 as const, impl_run_id: "solo", review_id: "review", head: "a".repeat(40), base: "b".repeat(40), attempt_no: 1,
+    at: "now", input_digest: "d", reply_sha256: sha256Of(reply), verdict: "pass" as const, verify_head: null,
+    impl_runtime: "claude-code", reviewer_runtime: "codex", reviewer_model: null };
+  write(path.join(dir, "reviews/review.md"), reply);
+  checkedLedger(dir, state, { entries: [entry], corrupt: false });
+  expect(readRecovery(dir).at(-1)?.source).toBe("review");
 });

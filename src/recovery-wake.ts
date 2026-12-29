@@ -7,7 +7,7 @@ import type { ResolvedProject } from "./config.js";
 import { sha256Of } from "./context-manifest.js";
 import { isRealDir, readRegularFileCappedNoFollow } from "./fs-util.js";
 import { writePolicy } from "./policy.js";
-import { readRecovery, record, recoveryEventId, requiredText, type RecoveryEvent } from "./recovery.js";
+import { readRecovery, record, recordBatch, RecoveryConflict, recoveryEventId, type RecoveryEvent } from "./recovery.js";
 import type { RunState } from "./run-store.js";
 import { agentGit, git, type AgentWorkspace } from "./worktree.js";
 
@@ -74,48 +74,123 @@ function evidenceFile(cwd: string, rel: string) {
 type Attempt = { attempt: string; round: number; head?: string };
 const notesFile = (memory: string, id: string) => path.join(memory, `recovery-${sha256Of(id)}.jsonl`);
 
+class InvalidNote extends Error {
+  constructor(readonly line: number, readonly field: string, reason = "") {
+    super(`Invalid recovery entry at line ${line}: ${field}${reason}`);
+  }
+}
+
 /** Import complete entries after the wake, or after a dispatcher crash on the next redo. */
-export function importNotes(dir: string, memory: string, cwd: string, loc: Attempt) {
+function prepareNotes(dir: string, memory: string, cwd: string, loc: Attempt) {
   const file = notesFile(memory, loc.attempt);
-  if (!fs.existsSync(file)) return "absent";
-  if (!isRealDir(memory)) throw new Error("Unsafe recovery memory");
-  const body = requiredText(file, 32 * 1024);
-  if (!body.trim()) return "absent";
+  if (!fs.existsSync(memory)) return [];
+  if (!isRealDir(memory)) throw new InvalidNote(1, "memory");
+  if (!fs.lstatSync(file, { throwIfNoEntry: false })) return [];
+  const input = readRegularFileCappedNoFollow(file, 32 * 1024);
+  if (!input.ok) throw new InvalidNote(1, "file");
+  const body = input.buf.toString("utf8");
+  if (input.truncated) throw new InvalidNote(body.split("\n").length, "size");
+  if (!body.trim()) return [];
   const known = new Set(readRecovery(dir).map((r) => r.id));
-  let ordinal = 0;
+  const batch: { note: z.infer<typeof entry>; identity: string; line: number }[] = [];
   for (const [n, line] of body.split("\n").entries()) {
     if (!line.trim()) continue;
-    const identity = loc.attempt + "/" + ordinal++;
+    const identity = loc.attempt + "/" + batch.length;
     let parsed: unknown;
     try {
       parsed = JSON.parse(line);
     } catch {
-      throw new Error("Malformed recovery note at line " + (n + 1));
+      throw new InvalidNote(n + 1, "JSON");
     }
     // Some runtimes echo the proposal reference. Only accept the dispatcher-derived ID.
-    const invalid = "Invalid recovery entry at line " + (n + 1);
     if (parsed && typeof parsed === "object" && "kind" in parsed && parsed.kind === "progress" && "id" in parsed) {
       const { id, ...fields } = parsed;
-      if (id !== recoveryEventId(path.basename(dir), "progress", identity)) throw new Error(invalid + ": id mismatch");
+      if (id !== recoveryEventId(path.basename(dir), "progress", identity)) throw new InvalidNote(n + 1, "id", " mismatch");
       parsed = fields;
     }
     const item = entry.safeParse(parsed);
     if (!item.success) {
       const issue = item.error.issues[0];
       const field = issue?.code === "unrecognized_keys" ? "unexpected field" : issue?.path[0] ?? "invalid format";
-      throw new Error(invalid + ": " + String(field));
+      throw new InvalidNote(n + 1, String(field));
     }
     const note = item.data;
-    if ("related" in note && note.related.some((id) => !known.has(id))) throw new Error("Unknown recovery reference");
-    const files = note.kind === "progress" ? note.evidence.map((rel) => ({ rel, digest: evidenceFile(cwd, rel) })) : [];
-    const id = record(dir, note.kind, identity, loc, { ...note, files });
-    known.add(id);
+    known.add(recoveryEventId(path.basename(dir), note.kind, identity));
+    batch.push({ note, identity, line: n + 1 });
   }
-  return "recorded";
+  return batch.map(({ note, identity, line }) => {
+    if ("related" in note && note.related.some((id) => !known.has(id))) throw new InvalidNote(line, "related");
+    try {
+      const files = note.kind === "progress" ? note.evidence.map((rel) => ({ rel, digest: evidenceFile(cwd, rel) })) : [];
+      return { line, source: note.kind, identity, loc, data: { ...note, files } };
+    } catch {
+      throw new InvalidNote(line, "evidence", " Missing or oversized progress evidence");
+    }
+  });
 }
 
-export function transfer(dir: string, memory: string, cwd: string, loc: Attempt, prior: string | undefined, state: RunState, instructions: Record<string, string>, tree?: string) {
-  let rows = readRecovery(dir);
+type Workspace = Record<string, unknown>;
+
+export function importNotes(dir: string, memory: string, cwd: string, loc: Attempt, workspace?: Workspace) {
+  const notes = prepareNotes(dir, memory, cwd, loc);
+  const status = notes.length ? "recorded" : "absent";
+  // Publish the workspace and accepted notes together. A crash can never leave
+  // a workspace claiming success without all its notes.
+  const events = workspace ? [
+    { source: "workspace", identity: loc.attempt, loc, data: { ...workspace, notes: status } },
+    ...notes,
+  ] : notes;
+  if (!events.length) return status;
+  try {
+    recordBatch(dir, events);
+  } catch (error) {
+    if (error instanceof RecoveryConflict) {
+      const event = events[error.ordinal];
+      if (event && "line" in event) throw new InvalidNote(event.line, "id", " Conflicting recovery event");
+    }
+    throw error;
+  }
+  return status;
+}
+
+type Warn = (message: string) => void;
+
+/** On rejection save the workspace before reporting. Ledger failures still propagate. */
+export function saveWorkspace(dir: string, memory: string, cwd: string, loc: Attempt, data: Workspace | undefined, warn: Warn) {
+  if (data?.scopeError || data?.snapshotGap) {
+    record(dir, "workspace", loc.attempt, loc, { ...data, notes: "skipped" });
+    return "skipped";
+  }
+  try {
+    return importNotes(dir, memory, cwd, loc, data);
+  } catch (error) {
+    if (!(error instanceof InvalidNote)) throw error;
+    if (data) record(dir, "workspace", loc.attempt, loc, { ...data, notes: "rejected" });
+    warn(`筆記未匯入 attempt=${loc.attempt} line=${error.line} field=${error.field}`);
+    return "rejected";
+  }
+}
+
+// Older dispatchers could publish a prefix before failing. Keep that audit
+// history, but never use it as a checkpoint until a retry publishes notes.
+function handoverRows(dir: string) {
+  const rows = readRecovery(dir);
+  const rejected = new Set<string>();
+  const isNote = (row: RecoveryEvent) => ["progress", "decision", "error", "correction"].includes(row.source);
+  for (const row of rows) {
+    if (!row.attempt) continue;
+    if (row.source === "workspace" && row.data.notes === "rejected") rejected.add(row.attempt);
+    if (isNote(row)) rejected.delete(row.attempt);
+  }
+  return rows.filter(row => !row.attempt || !rejected.has(row.attempt) || !isNote(row));
+}
+
+export function transfer(
+  dir: string, memory: string, cwd: string, loc: Attempt, prior: string | undefined, state: RunState,
+  instructions: Record<string, string>, tree?: string,
+  warn: Warn = message => { state.notes = [...(state.notes ?? []), message]; },
+) {
+  let rows = handoverRows(dir);
   const previous = rows.slice().reverse().find((e) => e.source === "input");
   const old = rows.find((r) => r.source === "input" && r.attempt === prior);
   let status = "absent";
@@ -124,11 +199,14 @@ export function transfer(dir: string, memory: string, cwd: string, loc: Attempt,
     const close = rows.find((r) => r.source === "end" && r.round === old.round);
     const after = rows.find((r) => r.source === "workspace" && r.attempt === prior);
     if (old.data.cwd !== cwd || (close?.head ?? old.head) !== loc.head || (after?.data.tree && after.data.tree !== tree)) throw new Error("Recovery worktree or head changed");
-    if (!after) {
-      importNotes(dir, memory, cwd, { attempt: prior, round: old.round, head: old.head });
-      rows = readRecovery(dir);
+    const priorLoc = { attempt: prior, round: old.round, head: old.head };
+    const imported = rows.some(r => r.attempt === prior && ["progress", "decision", "error", "correction"].includes(r.source));
+    if (!after || (after.data.notes === "rejected" && !imported)) {
+      const result = saveWorkspace(dir, memory, cwd, priorLoc, after ? undefined : { tree, interrupted: true }, warn);
+      if (result === "rejected") status = result;
+      rows = handoverRows(dir);
     }
-    latest = rows.filter((r) => r.source === "progress" && r.attempt === prior).at(-1);
+    latest = status === "rejected" ? undefined : rows.filter((r) => r.source === "progress" && r.attempt === prior).at(-1);
     if (latest) {
       for (const file of latest.data.files as { rel: string; digest: string }[]) {
         if (evidenceFile(cwd, file.rel) !== file.digest) throw new Error("Stale recovery progress evidence");
