@@ -1,3 +1,4 @@
+import type { InstanceChoice } from "./instance-choice.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -30,7 +31,7 @@ export function assertSupportedVersion(version: number | undefined, supported: n
   }
 }
 
-export type EndReason = "done" | "idle" | "max_rounds" | "lead_failed" | "agent_failed" | "cancelled" | "waiting" | "wake_limit";
+export type EndReason = "done" | "idle" | "max_rounds" | "lead_failed" | "agent_failed" | "cancelled" | "waiting" | "paused" | "wake_limit";
 export type MailLayout = "run" | "legacy";
 
 export interface WakeTopic {
@@ -247,6 +248,8 @@ export interface RunState {
   last_wake: Record<string, { at: string; ok: boolean; error?: string; runtime?: Runtime; model?: string; tier?: Tier }>;
   /** Process running this dispatcher, so a monitor can tell "running" from "interrupted". */
   pid: number;
+  /** Changes on every dispatch, including resumes within the same process. */
+  pause_epoch?: string;
   /** One line describing the run's task. */
   task_summary: string;
   /** Agents being woken right now and what they were asked to handle. */
@@ -272,6 +275,8 @@ export interface RunState {
   round_floor?: number;
   /** Every `--max-rounds` given for this run, oldest first; see `activeRoundOverride` for the one in force. Absent without one. */
   max_rounds_overrides?: RoundOverride[];
+  /** Dispatcher-owned question batch for a pending project instance choice. */
+  instance_question?: string;
   /** Same-role instances opened in this run (spec 23.6); present only from the first parallel task on, together with `schema_version` 3. */
   instances?: InstanceTable;
 }
@@ -343,7 +348,7 @@ const WireState = z
     ended_at: z.string().optional(),
     rounds: nonNeg.optional(),
     max_rounds: nonNeg.optional(),
-    end_reason: z.enum(["done", "idle", "max_rounds", "lead_failed", "agent_failed", "cancelled", "waiting", "wake_limit"]).optional(),
+    end_reason: z.enum(["done", "idle", "max_rounds", "lead_failed", "agent_failed", "cancelled", "waiting", "paused", "wake_limit"]).optional(),
     outcome: z.enum(["completed", "partial", "blocked", "failed", "waiting", "cancelled"]).optional(),
     outcome_note: z.string().optional(),
     verification: z.string().optional(),
@@ -371,6 +376,7 @@ const WireState = z
     cache_read_tokens: nonNeg.optional(),
     cache_write_tokens: nonNeg.optional(),
     last_wake: z.record(z.string(), z.any()).optional(),
+    pause_epoch: z.string().regex(/^[a-f0-9]{32}$/).optional(),
     pid: z.number().optional(),
     task_summary: z.string().optional(),
     active: z.record(z.string(), z.any()).optional(),
@@ -408,6 +414,7 @@ const WireState = z
     origin_url: z.string().optional(),
     checkout_from: z.string().optional(),
     task_sent: z.literal(true).optional(),
+    instance_question: z.string().optional(),
     instances: z.object({ roles: z.record(z.string(), z.array(z.string()).min(1)) }).optional(),
   })
   .passthrough();
@@ -485,12 +492,12 @@ export function saveRunState(runDir: string, state: RunState): void {
  * The project as one run sees it. Per-task memory is always private to the run. With the "run" layout the
  * mailboxes live inside the run dir; with "legacy" they stay the shared project mailboxes older versions used.
  */
-export function bindRunProject(project: ResolvedProject, runDir: string, layout: MailLayout, instances?: InstanceTable): ResolvedProject {
+export function bindRunProject(project: ResolvedProject, runDir: string, layout: MailLayout, instances?: InstanceTable, choice?: InstanceChoice): ResolvedProject {
   const runId = path.basename(runDir);
   const bound = Object.fromEntries(
     Object.entries(project.agents).map(([n, a]) => [n, { ...a, memory: { ...a.memory, task: path.join(project.paths.taskMemory, runId, n) } }]),
   );
-  const agents = instances ? synthesizeSlots(bound, instances, (slot) => path.join(project.paths.taskMemory, runId, slot)) : bound;
+  const agents = instances ? synthesizeSlots(bound, instances, (slot) => path.join(project.paths.taskMemory, runId, slot), choice) : bound;
   const paths =
     layout === "run"
       ? { ...project.paths, inboxRoot: path.join(runDir, "mail", "inbox"), outboxRoot: path.join(runDir, "mail", "outbox") }

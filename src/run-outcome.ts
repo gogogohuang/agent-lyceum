@@ -53,6 +53,8 @@ export function endOutcome(endReason: EndReason, done?: { outcome: RunOutcome; n
       };
     case "waiting":
       return { outcome: "waiting", note: "Waiting for your answers. Fill in ask-reply.md or run `agent-lyceum resume <run-id> --answer`, then continue with `agent-lyceum resume`." };
+    case "paused":
+      return { outcome: "partial", note: "Paused at a safe point. Continue with agent-lyceum resume <run-id>." };
     case "cancelled":
       return { outcome: "cancelled", note: "Cancelled before the lead finished. Unread mail was kept; continue with `agent-lyceum resume`." };
     case "idle":

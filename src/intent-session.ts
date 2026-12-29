@@ -254,6 +254,9 @@ export class IntentSession {
         sources.push({kind:"dispatch",id:"mail:"+b.taskId,version:route.dispatchDigest,at,text:[msg.meta.subject,...sections].join("\n")});
       }
       units.push({version:1, revision:this.root.intent.contract.revision, cutoff, runtime, sources,
+        // Siblings have different path grants. Bind the common contract separately
+        // for attribution only, never for extending an individual requirement.
+        sharedAuthority:sha256Of(JSON.stringify([this.root.fingerprint, b.fingerprint, b.readOnly, review])),
         authority:sha256Of(JSON.stringify([this.root.fingerprint, b.fingerprint, b.pathIds])),
         runId:b.runId, instanceId:b.instanceId, taskId:b.taskId, unitId:b.unitId, role:b.role, phase:b.phase});
     }

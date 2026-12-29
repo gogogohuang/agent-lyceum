@@ -1,6 +1,7 @@
+import { isCommitId } from "./attribution.js";
 import { RUNTIMES } from "./schema.js";
 import { quotaReviewAction } from "./review-quota.js";
-import { type AcceptanceChecks, criteria, digestOf, storedError, type Target } from "./review-evidence.js";
+import { type AcceptanceChecks, type CheckCounts, criteria, digestOf, storedError, type Target } from "./review-evidence.js";
 import { isolationScopeProblem } from "./isolation.js";
 import { readSnapshot } from "./solo-evidence-finalize.js";
 import { commandPassed } from "./verify.js";
@@ -62,6 +63,50 @@ function gitOut(dir: string, args: string[]): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+/** Eval only. Check the recorded snapshot without consulting today's command
+ * approvals. This intentionally returns no GateFacts, target or authorization. */
+export function historicalSoloEvidence(state: RunState, dir: string, repo: string, entries: LedgerEntry[]) {
+  const result: { verification: "unknown" | "pass" | "fail"; review: LedgerEntry["verdict"] | "unknown"; checks: CheckCounts | null } =
+    { verification: "unknown", review: "unknown", checks: null };
+  const rb = state.result_branch;
+  const last = state.verify?.at(-1);
+  const since = state.reopened?.at(-1)?.at ?? "";
+  if (!rb || !last?.at || last.at < since || last.head !== rb.head ||
+      !last.diff_hash || !/^[a-f0-9]{64}$/.test(last.commands_digest ?? "") || !Array.isArray(last.commands) || !last.commands.length ||
+      !last.commands.every(c => c?.name && /^[a-f0-9]{64}$/.test(c.command_digest ?? "") && typeof c.timed_out === "boolean") ||
+      !isCommitId(rb.head)) return result;
+  try {
+    const tree = gitOut(repo, ["rev-parse", "--verify", "--quiet", rb.head + "^{tree}"]);
+    if (!tree || tree !== last.diff_hash) return result;
+    const { parts } = collectRequirements(dir, repo, rb.head);
+    const required = criteria(parts);
+    if (!required.length || last.input_digest !== inputDigest(parts)) return result;
+    if (last.passed === false) {
+      result.verification = "fail";
+      return result;
+    }
+    if (last.passed !== true || !last.commands.every(commandPassed)) return result;
+    result.verification = "pass";
+    const entry = entries.at(-1);
+    if (!entry || entry.at < since || entry.head !== rb.head || entry.base !== rb.base ||
+        entry.verify_head !== rb.head || entry.input_digest !== last.input_digest ||
+        entry.delivery_id !== state.deliveries?.at(-1) ||
+        (state.review_target && state.review_target.head !== rb.head)) return result;
+    const target = { head: rb.head, tree, required, input_digest: last.input_digest,
+      verify_digest: digestOf(last), verify_index: state.verify!.length };
+    let checks: CheckCounts | null = null;
+    const error = storedError(dir, entry, target, repo, last.commands.length,
+      counts => { checks = counts; }, state, entries.slice(0, -1));
+    if (!error) {
+      result.review = entry.verdict;
+      result.checks = checks;
+    }
+  } catch {
+    // Missing archived inputs cannot establish an independent verdict.
+  }
+  return result;
 }
 
 /** An instance `fe-member--2` is its role `fe-member`. */

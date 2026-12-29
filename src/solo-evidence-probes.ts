@@ -14,7 +14,7 @@ const digest = z.string().regex(/^[a-f0-9]{64}$/);
 export const probePlan = z.strictObject({
   overlayDigest: digest,
   commands: z.array(z.strictObject({
-    name: id, run: z.string().min(1), timeout_sec: z.number().int().min(1).max(7200),
+    name: id, run: z.string().min(1), timeout_sec: z.number().int().min(0).max(7200),
   })).min(1).max(32),
   findings: z.array(z.strictObject({
     id, head: sha, disputed: z.boolean(), mutant: sha.optional(),
@@ -158,7 +158,9 @@ export function runProbes(input: Input, isolated?: IsolatedProbe) {
     for (const request of probeRequests(input)) {
       at = request.phase+" "+request.check+" #"+request.seq;
       const command = commands.find(c=>c.name===request.check)!;
-      receipts.push(checked(request,isolated(structuredClone(request),{...command})));
+      // Bind the original verification settings, but keep isolated probes bounded as before.
+      const timeout_sec = command.timeout_sec === 0 ? 600 : command.timeout_sec;
+      receipts.push(checked(request,isolated(structuredClone(request),{...command,timeout_sec})));
     }
     return {status:"PASS" as const,receipts};
   } catch {

@@ -17,7 +17,7 @@ import { pickEvalRunById } from "./eval-wakes.js";
 import type { EvalRun } from "./eval-metrics.js";
 import { readRegularFileCappedNoFollow } from "./fs-util.js";
 import { REVIEW_PENDING_MARKERS } from "./review-gate.js";
-import type { GateOutcome, GateOutcomeReason } from "./review-facts.js";
+import { historicalSoloEvidence, type GateOutcome, type GateOutcomeReason } from "./review-facts.js";
 import { collectRequirements, inputDigest } from "./review-input.js";
 import { deliveryEntries, type LedgerEntry, readLedger } from "./review-ledger.js";
 import { activeRoundOverride, type RoundOverride } from "./round-limit.js";
@@ -101,7 +101,14 @@ export interface TaskRow {
   doneRejections: number;
   verification: VerificationStatus;
   review: ReviewStatus;
+  historical: {
+    verification: VerificationStatus;
+    review: ReviewStatus;
+    pipeline: NonNullable<RunState["review"]> | "unknown";
+    checks: Checks | null;
+  };
   gate: GateStatus;
+  gateDetail?: string;
   gateReason?: GateOutcomeReason;
   tokens: TokensByRuntime;
   /** Usage of this run's `review submit` reviews, by reviewer runtime; never added to `tokens`. */
@@ -158,6 +165,12 @@ export interface TaskReport {
     verification: Record<VerificationStatus, number>;
     review: Record<ReviewStatus, number>;
     gate: Record<GateStatus, number>;
+    gateRejections: { reason: GateOutcomeReason; detail: string; count: number }[];
+    historical: {
+      verification: Record<VerificationStatus, number>;
+      review: Record<ReviewStatus, number>;
+      pipeline: Record<TaskRow["historical"]["pipeline"], number>;
+    };
     verificationPass: PassCount;
     reviewPass: PassCount;
     tokens: TokensByRuntime;
@@ -338,14 +351,15 @@ function ledgerTokens(entries: LedgerEntry[]): TokensByRuntime {
 type Gate = (runId: string) => GateOutcome & { checks?: Checks };
 
 /** The delivery gate's answer as of now, so a result branch deleted since shows as rejected. */
-function gateStatus(gate: Gate | undefined, ledger: Ledger, runId: string, reviewed: boolean): { gate: GateStatus; gateReason?: GateOutcomeReason; approvedReview?: string; checks?: Checks } {
+function gateStatus(gate: Gate | undefined, ledger: Ledger, runId: string, reviewed: boolean): { gate: GateStatus; gateReason?: GateOutcomeReason; gateDetail?: string; approvedReview?: string; checks?: Checks } {
   if (ledger.corrupt || ledger.error) return { gate: "unknown" };
   if (!reviewed) return { gate: "n/a" };
   try {
     const res = gate?.(runId);
     if (!res) return { gate: "unknown" };
     return res.ok ? { gate: "passed", approvedReview: res.entry.review_id, checks: res.checks }
-      : { gate: "rejected", gateReason: res.reason, checks: res.checks };
+      : { gate: "rejected", gateReason: res.reason,
+          gateDetail: res.detail.replace(/\p{Cc}/gu, " ").slice(0, 512), checks: res.checks };
   } catch {
     return { gate: "unknown" };
   }
@@ -498,6 +512,13 @@ function toRow(run: EvalRun, s: RunState, diagnostics: MetricsDiagnostics, ledge
   const digest = (head: string): string | undefined => (repoDir && run.runDir ? currentDigest(run.runDir, repoDir, head) : undefined);
   // What could not be read may hold a newer verdict, so no review result can be trusted then (the gate refuses too).
   const review = !trustworthy ? "unknown" : (ledgerVerdict(s, current, runtimeOf, digest) ?? recorded.review);
+  const historical: TaskRow["historical"] = { verification: "unknown", review: "unknown",
+    pipeline: s.review ?? "unknown", checks: null };
+  if (!s.solo_agent) Object.assign(historical, { verification: recorded.verification, review });
+  else if (run.runDir && repoDir) {
+    Object.assign(historical, historicalSoloEvidence(s, run.runDir, repoDir,
+      trustworthy && independent ? current : []));
+  }
   const resumes: number[] = [];
   const log = run.runDir ? evalLog(run.runDir, s, resumes) : undefined;
   const sentBack = log?.count ?? null;
@@ -598,6 +619,7 @@ function toRow(run: EvalRun, s: RunState, diagnostics: MetricsDiagnostics, ledge
     doneRejections: s.done_rejections ?? 0,
     verification: recorded.verification,
     review,
+    historical,
     ...status,
     tokens: attemptTokens(wakes, rowBy),
     reviewTokens: ledgerTokens(reviews),
@@ -659,6 +681,14 @@ function top(rows: TaskRow[], score: (t: TaskRow) => number): string[] {
 }
 
 function summarize(tasks: TaskRow[], reviewRuns: ReviewRunRow[]): TaskReport["summary"] {
+  const rejections = new Map<string, TaskReport["summary"]["gateRejections"][number]>();
+  for (const { gateReason: reason, gateDetail: detail } of tasks) {
+    if (!reason || detail === undefined) continue;
+    const key = JSON.stringify([reason, detail]);
+    const item = rejections.get(key) ?? { reason, detail, count: 0 };
+    item.count++;
+    rejections.set(key, item);
+  }
   const verification = countBy<VerificationStatus>(["pass", "fail", "unknown"], tasks.map((t) => t.verification));
   const review = countBy<ReviewStatus>(["pass", "changes_requested", "fail", "pending", "unknown"], tasks.map((t) => t.review));
   return {
@@ -667,6 +697,12 @@ function summarize(tasks: TaskRow[], reviewRuns: ReviewRunRow[]): TaskReport["su
     outcomes: countBy<string>(["completed", "partial", "blocked", "failed", "waiting", "cancelled", "unknown"], tasks.map((t) => t.outcome)),
     verification,
     review,
+    historical: {
+      verification: countBy<VerificationStatus>(["pass", "fail", "unknown"], tasks.map(t => t.historical.verification)),
+      review: countBy<ReviewStatus>(["pass", "changes_requested", "fail", "pending", "unknown"], tasks.map(t => t.historical.review)),
+      pipeline: countBy(["pass", "fail", "exhausted", "skipped", "unknown"], tasks.map(t => t.historical.pipeline)),
+    },
+    gateRejections: [...rejections.values()],
     gate: countBy<GateStatus>(["passed", "rejected", "unknown", "n/a"], tasks.map((t) => t.gate)),
     verificationPass: { passed: verification.pass, determined: verification.pass + verification.fail, total: tasks.length },
     reviewPass: { passed: review.pass, determined: review.pass + review.changes_requested + review.fail, total: tasks.length },
@@ -764,6 +800,8 @@ function rowLines(t: TaskRow): string[] {
     `  attempts=${t.attempts}  failed=${t.failedAttempts}  retries=${t.retries.count === null ? "n/a" : `${t.retries.count} (${t.retries.rows}/${t.attempts})`}  fallbacks=${t.fallbacks}  interrupted=${t.interrupted}  reopens=${t.reopens}`,
     ...roundLimitLines(t.roundLimit),
     `  ${t.recovery ? "recovery=" + t.recovery + "  " : ""}verification=${t.verification}  review=${t.review}  gate=${t.gate}${t.gateReason ? `(${t.gateReason})` : ""}  verifyFailures=${t.verifyFailures}  changesRequested=${t.changesRequested}  sentBack=${t.sentBack ?? "n/a"}  doneRejections=${t.doneRejections}`,
+    `  historical verification=${t.historical.verification} review=${t.historical.review} pipeline=${t.historical.pipeline} checks=${t.historical.checks ? t.historical.checks.passed + "/" + t.historical.checks.required : "unknown"}`,
+    ...(t.gateDetail ? [`  current gate detail=${t.gateDetail}`] : []),
     ...(t.pipeline ? [`  pipeline rounds=${t.pipeline.rounds ?? "unknown"} stop=${t.pipeline.stopReason} human=${t.pipeline.needsHumanReview ?? "unknown"} head=${t.pipeline.currentHead} budget=${t.pipeline.budgetScope} used=${t.pipeline.reviewsUsed ?? "unknown"} changesRequested=${t.pipeline.changesRequested ?? "unknown"} history=${t.pipeline.historicalVerdicts.join(",") || "none"}`] : []),
     `  first=${t.delivery.first} pipeline=${t.delivery.pipeline} humanRequired=${t.delivery.needsHuman ?? "unknown"} stale=${t.delivery.stale} classifyFallback=${t.classification?.fallback ?? "n/a"}`,
     `  total tokens=${t.totals.tokens ?? `n/a (${t.totals.missing.join(", ")})`}  wall=${duration(t.totals.wallMs)}  active=${duration(t.totals.activeMs)}  stopped=${duration(t.totals.stoppedMs)}  logicalWakes=${t.totals.logicalWakes ?? "n/a"}  version=${t.totals.version ?? "unknown"}`,
@@ -789,7 +827,9 @@ export function formatTasks(r: TaskReport): string {
     lines.push("", `outcome  ${counts(s.outcomes)}`);
     lines.push(`verification  ${counts(s.verification)}  通過 ${rate(s.verificationPass)}`);
     lines.push(`review  ${counts(s.review)}  通過 ${rate(s.reviewPass)}`);
-    lines.push(`delivery gate  ${counts(s.gate)}`);
+    for (const [kind, values] of Object.entries(s.historical)) lines.push(`historical ${kind}  ${counts(values)}`);
+    lines.push(`delivery gate  ${counts(s.gate)} (current)`);
+    for (const { reason, detail, count } of s.gateRejections) lines.push(`  ${reason} x${count}  ${detail}`);
     for (const [label, metric] of Object.entries(s.delivery)) {
       if (typeof metric === "object" && "passed" in metric)
         lines.push(`  ${label} ${metric.passed}/${metric.total}${metric.insufficient ? " 樣本不足" : ""}`);

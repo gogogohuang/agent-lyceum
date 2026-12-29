@@ -1,5 +1,6 @@
 import { dailySkills } from "../src/skill-assessment.js";
 import fs from "node:fs";
+import { choicePath } from "../src/instance-choice.js";
 import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { runTeam } from "../src/dispatcher.js";
@@ -255,6 +256,7 @@ it("isolates overlapping Team members end to end and reads back without a model"
   const { project, runDir } = options;
   const member = project.agents["fe-member"]!;
   Object.assign(member, { runtime: "codex", model: "gpt-6.3-astra" });
+  fs.writeFileSync(choicePath(project), JSON.stringify({ runtime: "codex", model: "gpt-6.3-astra", effort: "medium" }));
   fs.appendFileSync(member.agentMd, "\nLEAK-persona\n");
   skill(".agents", "music", "Music");
   skill(".agents", "denied", "LEAK-denied", "lyceum: {projects: [other]}\n");

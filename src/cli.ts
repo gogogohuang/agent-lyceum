@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { requestPause } from "./run-pause.js";
 import { withRecoveredModels } from "./recovery-models.js";
 import { previewDrafts } from "./draft-preview.js";
 import { pinnedProject, reviewPreflight } from "./solo-delivery.js";
@@ -709,6 +710,7 @@ const resumeCommand = async (runArg: string | undefined, textArg: string | undef
         if (!found) fail("No unfinished run to resume. Start one with: agent-lyceum run \"<task>\"", 1, { code: "run_not_found" });
       }
       const { dir, state } = found!;
+      if (!query && state.end_reason === "paused") fail("Specify the paused run explicitly: agent-lyceum resume " + state.run_id);
       if (detachChild && detachChild.runId !== state.run_id) fail("The resume target changed during launch. Check status before retrying.");
       detachChild?.resolved(state.run_id);
       if (opts.waitQuota || opts.cancelQuota || opts.due) {
@@ -937,6 +939,23 @@ function clearMerged(pr: ResolvedProject, opts: { dryRun: boolean; olderThan?: s
   for (const s of skipped) console.log(`  skipped       ${s.runId}: ${s.reason}`);
   console.log(`${opts.dryRun ? "Dry run: would clear" : "Cleared"} ${deleted} run(s); ${skipped.length} skipped (they still hold work that is not in the repo, or are in use).`);
 }
+
+program
+  .command("pause <run>")
+  .description("Stop at the next safe point after active wakes settle")
+  .option("-p, --project <name>")
+  .option("--json")
+  .action((query: string, opts: { project?: string; json?: boolean }) => {
+    try {
+      const pr = loadProject(opts.project);
+      const { dir, state } = findRun(pr, query);
+      if (!state.end_reason && !runIsAlive(state, pr)) throw Error("Run is interrupted. Check status.");
+      const status = requestPause(dir, state);
+      console.log(opts.json ? JSON.stringify({ run_id: state.run_id, status }) : state.run_id + " " + status);
+    } catch (e) {
+      fail((e as Error).message);
+    }
+  });
 
 program
   .command("export <run>")

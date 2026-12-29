@@ -43,6 +43,11 @@ export function candidatesFor(agent: ResolvedAgent, tierModel?: string): Candida
   return out;
 }
 
+/** A runtime change must not implicitly grant web search. */
+export function webForRuntime(agent: ResolvedAgent, runtime: Runtime): ResolvedAgent["allowWeb"] {
+  return agent.allowWeb ?? (agent.runtime === "claude-code" && runtime === "codex" ? "none" : undefined);
+}
+
 /**
  * The agent as it runs on candidate `c`: itself for the primary; for a backup, the same agent on the backup's runtime, model
  * and effort, at the primary's effective web level (spec 20.12). A set `allow_web` carries over. Unset, claude-code has no web
@@ -51,7 +56,7 @@ export function candidatesFor(agent: ResolvedAgent, tierModel?: string): Candida
 export function agentForCandidate(agent: ResolvedAgent, c: Candidate): ResolvedAgent {
   if (c.primary) return agent;
   if (c.tiered) return { ...agent, model: c.model };
-  const allowWeb = agent.allowWeb ?? (agent.runtime === "claude-code" && c.runtime === "codex" ? "none" : undefined);
+  const allowWeb = webForRuntime(agent, c.runtime);
   return { ...agent, runtime: c.runtime, model: c.model, effort: c.effort, allowWeb };
 }
 

@@ -212,3 +212,46 @@ describe("teamRunFindings for a one-agent project", () => {
     expect(found[1]!.message).toContain("2");
   });
 });
+
+it("uses the actual instance runtime and excludes passes from another slot of the same author", () => {
+  const p = project({ lead: "codex", fe: "codex", qa: "claude-code", independent: "codex" });
+  const state = {
+    instances: { roles: { fe: ["fe", "fe--2"] } },
+    implementers: [{ agent: "fe--2", at: "2" }],
+    wakes: [{ agent: "fe--2", runtime: "claude-code", at: "1", handling: [] }, { agent: "fe", runtime: "codex", at: "3", handling: [] }],
+    reviews: [{ reviewer: "qa", verdict: "pass", at: "4" }, { reviewer: "fe", verdict: "pass", at: "4" }],
+  };
+  expect(crossRuntimeBlock(p, state, "worktree")).toContain("independent");
+  state.reviews.push({ reviewer: "independent", verdict: "pass", at: "5" });
+  expect(crossRuntimeBlock(p, state, "worktree")).toBeUndefined();
+  delete p.agents.independent;
+  expect(crossRuntimeBlock(p, state, "worktree")).toContain("No eligible");
+});
+
+describe("reviews from sibling instances", () => {
+  function block(...reviews: [string, string][]) {
+    return crossRuntimeBlock(
+      project({ lead: "codex", fe: "codex", qa: "claude-code" }),
+      {
+        instances: { roles: { qa: ["qa", "qa--2"] } },
+        implementers: [{ agent: "fe", at: "1" }],
+        wakes: [{ agent: "qa--2", runtime: "codex", at: "2", handling: [] }],
+        reviews: reviews.map(([reviewer, verdict], i) => ({ reviewer, verdict, at: String(i + 3) })),
+      },
+      "worktree",
+    );
+  }
+
+  it("keeps the independent pass in either order", () => {
+    expect(block(["qa", "pass"], ["qa--2", "pass"])).toBeUndefined();
+    expect(block(["qa--2", "pass"], ["qa", "pass"])).toBeUndefined();
+  });
+
+  it("rejects a same-runtime pass alone", () => {
+    expect(block(["qa--2", "pass"])).toContain("qa");
+  });
+
+  it.each(["changes_requested", "fail"])("blocks a later %s from a sibling", (verdict) => {
+    expect(block(["qa", "pass"], ["qa--2", verdict])).toContain("qa");
+  });
+});

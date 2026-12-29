@@ -47,6 +47,7 @@ export function authority(b: Binding) {
     b.phase,
     b.revision,
     b.authority,
+    ...(b.sharedAuthority ? [b.sharedAuthority] : []),
     b.sources.filter((s) => s.kind !== "evidence"),
   ]);
 }

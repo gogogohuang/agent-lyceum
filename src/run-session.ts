@@ -1,5 +1,8 @@
+import { askChoice, readChoice, saveChoice, type InstanceChoice } from "./instance-choice.js";
 import { captureRunModels } from "./recovery-models.js";
-import { mayActExternally, needsReconciliation, recordScope } from "./wake-effects.js";
+import { randomUUID } from "node:crypto";
+import { pauseRequested } from "./run-pause.js";
+import { replayWarning, mayActExternally, needsReconciliation, recordScope } from "./wake-effects.js";
 import { pendingInvocationCleanup } from "./adapters/temporary-lifecycle.js";
 import { semanticSkills } from "./semantic-session.js";
 import {openIntent,type IntentSession} from "./intent-session.js";
@@ -151,9 +154,9 @@ function readIndex(file: string | undefined): string | undefined {
 }
 
 /** The `state.sessions` key of the session an agent runs in on candidate `c`: a backup has a session of its own. */
-const sessionKeyOf = (agent: ResolvedAgent, c: Candidate): string => (c.primary ? agent.name : `${agent.name}@${c.key}`);
+const sessionKeyOf = (agent: ResolvedAgent, c: Candidate): string => (c.primary && (agent.instance?.k ?? 1) === 1 ? agent.name : `${agent.name}@${c.key}`);
 
-/** A backup's key is `name@runtime/model`; the primary's key is the agent name. */
+/** Backups and configurable extra slots use `name@runtime/model` to isolate retries across model changes. */
 const ownsSessionKey = (agent: string, key: string): boolean => key === agent || key.startsWith(`${agent}@`);
 
 /** Stable identity of the mail this wake is handling, so a saved session can be matched to that mail only. */
@@ -361,6 +364,7 @@ export class RunSession {
   private readonly noMoreInstances = new Set<string>();
   private readonly heldLogged = new Set<string>();
   private readonly ignoredNoted = new Set<string>();
+  private instanceChoice?: InstanceChoice;
   /** Held mail the assigner left in `pending/` this round (read by the stall check). */
   private waiting: WaitingMail[] = [];
   private readonly wsMode: WorkspaceMode;
@@ -460,8 +464,14 @@ export class RunSession {
     const roundOverride = opts.maxRounds && newRoundOverride(opts.maxRounds, resume ?? { rounds: 0 }, { projectMax: cfg.max_rounds, followup: !!opts.followup });
     const runId = path.basename(runDir);
     const layout = resume ? resume.mail_layout : "run";
+    if (resume?.instance_question) {
+      if (resume.end_reason !== "waiting" || opts.signal?.aborted) throw new Error("Instance setup interrupted");
+      this.instanceChoice = saveChoice(base, runDir, resume.instance_question);
+    } else if (!resume?.tidy && resume?.instances && Object.values(resume.instances.roles).some(slots => slots.length > 1)) {
+      this.instanceChoice = readChoice(base);
+    }
     // Each run gets its own memory directory per agent and (new runs) its own mailboxes.
-    const project = bindRunProject(base, runDir, layout, resume?.instances);
+    const project = bindRunProject(base, runDir, layout, resume?.instances, this.instanceChoice);
     this.intent = openIntent(project, resume?.reopened?.length ?? 0, task?.content, opts.followup?.text, opts.reviewFix);
     // Where agents work was decided before the lock was taken and is kept for the run's resumes. A resumed run that uses worktrees
     // is refused early (before anything is written) when its repo can no longer give them.
@@ -526,7 +536,7 @@ export class RunSession {
     let state: RunState;
     if (resume) {
       const ticket = pendingQuota(resume);
-      state = { ...resume, ...(ticket ? { quota_resume: { ...ticket, status: "consumed" } } : {}), pid: process.pid, ended_at: undefined, end_reason: undefined, failure: undefined, workspace_mode: stateMode, outcome: undefined, outcome_note: undefined, verification: undefined, active: {}, wakes: [...resume.wakes], usage_baselines: staleBaselines(resume.usage_baselines, resume.usage_wakes, resume.wakes.length, Object.keys(resume.active ?? {})) };
+      state = { ...resume, instance_question: undefined, ...(ticket ? { quota_resume: { ...ticket, status: "consumed" } } : {}), pid: process.pid, ended_at: undefined, end_reason: undefined, failure: undefined, workspace_mode: stateMode, outcome: undefined, outcome_note: undefined, verification: undefined, active: {}, wakes: [...resume.wakes], usage_baselines: staleBaselines(resume.usage_baselines, resume.usage_wakes, resume.wakes.length, Object.keys(resume.active ?? {})) };
       if (ticket) log("quota_wait_end", { reason: "resume" });
       if (opts.allowWakes) {
         const exception = { ...opts.allowWakes, at: new Date().toISOString() };
@@ -641,6 +651,7 @@ export class RunSession {
       state.schema_version = 6;
       state.verify_done = this.evidence.marker;
     }
+    state.pause_epoch = randomUUID().replaceAll("-", "");
     const saveState = () => saveRunState(runDir, state);
 
     // Concurrent runs: the repo's instruction files the run can touch are the lead worktree's copies; your own tree is never watched (or restored).
@@ -890,7 +901,7 @@ export class RunSession {
 
   /** Bind the project to this run again, after its slot table changed. */
   private rebind(): void {
-    this.project = withCapability(tidyRunProject(bindRunProject(this.base, this.runDir, this.layout, this.state.instances), this.state.tidy === true), this.wsMode, this.instanceCheck, this.state.instances);
+    this.project = withCapability(tidyRunProject(bindRunProject(this.base, this.runDir, this.layout, this.state.instances, this.instanceChoice), this.state.tidy === true), this.wsMode, this.instanceCheck, this.state.instances);
   }
 
   /** What the router needs to hold and place mail for roles with several instances (spec 23.7.1). */
@@ -952,10 +963,27 @@ export class RunSession {
     return true;
   }
 
+  private ensureInstanceChoice(): boolean {
+    if (this.state.tidy || this.instanceChoice) return true;
+    this.instanceChoice = readChoice(this.base);
+    if (this.instanceChoice) {
+      this.rebind();
+      return true;
+    }
+    this.state.instance_question = askChoice(this.runDir, this.state.rounds);
+    this.log("ask", { questions: readAskReply(this.runDir)?.questions.filter(q => !q.delivered).map(q => q.id) });
+    this.say(`  waiting for subsequent instance settings: ${askReplyPath(this.runDir)}`);
+    this.endReason = "waiting";
+    return false;
+  }
+
   /** The one round of placing held mail, at the top of the loop (spec 23.7.2). Leaves what it could not place in `this.waiting`. */
   private assignHeld(): void {
     this.waiting = [];
-    for (const role of Object.keys(this.state.instances?.roles ?? {}).sort()) this.assignRole(role);
+    for (const role of Object.keys(this.state.instances?.roles ?? {}).sort()) {
+      this.assignRole(role);
+      if (this.endReason) return;
+    }
   }
 
   private assignRole(role: string): void {
@@ -1018,6 +1046,7 @@ export class RunSession {
       coolingDown: this.cooldowns.active(primary.key, Date.now()) > 0,
       mayOpen: (name) => (this.noMoreInstances.has(role) ? "containment" : name in this.base.agents ? "collision" : true),
     });
+    if (plan.assign.some(a => a.open) && !this.ensureInstanceChoice()) return;
     const byFile = new Map(msgs.map((m) => [m.file, m]));
     const wait = (m: HeldMsg, reason: string) => {
       this.waiting.push({ id: m.id, role, to: m.to, subject: subjects.get(m.id) ?? "", reason });
@@ -1186,7 +1215,7 @@ export class RunSession {
     // Preserve unread input when a crash left no trustworthy completion receipt.
     for (const [attempt, { claim: pending, timeout }] of this.unresolvedEffects) {
       if (pending.agent !== agent.name || !unread.some(m => pending.message_ids.includes(m.meta.id))) continue;
-      const error = "Cannot safely replay " + attempt + ": reconcile the " + (timeout ? "timed-out" : "interrupted") + " operation against its external receipt first.";
+      const error = replayWarning(attempt, timeout);
       log("recovery_blocked", { agent: agent.name, attempt, reason: timeout ? "timeout_unconfirmed" : "external_unconfirmed" });
       return { ok: false, error, attempts: 0 };
     }
@@ -1637,7 +1666,7 @@ export class RunSession {
       !r.ok && (r.timedOut || r.kind === "timeout") && r.noExternalEffects !== true;
     let blockedAttempt: string | undefined;
     const outcome = await runWithFallback<WakeResult>({
-      mayRetry: result => !blockedAttempt && !unresolvedTimeout(result),
+      mayRetry: result => !blockedAttempt && !unresolvedTimeout(result) && !pauseRequested(runDir, state),
       candidates,
       deferred,
       legacy: !chain,
@@ -1647,6 +1676,7 @@ export class RunSession {
       signal: opts.signal,
       sleep: opts.sleep,
       beforeAttempt: (_c, ctx) => {
+        if (pauseRequested(runDir, state)) return "stop";
         // A cancel that came during the previous call: no new model is tried (without a chain the call still goes ahead, as before).
         if (chain && ctx.attempt > 0 && opts.signal?.aborted) {
           stoppedByCancel = true;
@@ -1920,6 +1950,9 @@ export class RunSession {
           log,
         });
         const timedInvoke: Invoker = async (input) => {
+          if (pauseRequested(runDir, state)) {
+            return { ok: false, cancelled: true, timedOut: false, exitCode: null, text: "", error: "paused before invocation" };
+          }
           external = mayActExternally(input, invoke === realInvoker);
           recordScope(runDir, att, external ? "unconfirmed" : "local");
           const t0 = wakeMetricsNow(attemptFailures);
@@ -1964,13 +1997,14 @@ export class RunSession {
           timedOut: false,
           error: e.message,
         }));
-        // Only successful members reach integrateMember, which checks both
-        // dirty and committed paths before applying anything, including on recovery.
-        if (!isolatedMember) inspect();
-        const result = observedExternal ? { ...response, noExternalEffects: undefined } : response;
+        // Persist the disposition before Intent can reject the workspace.
+        const unsafe = observedExternal || (external && (response.timedOut || response.kind === "timeout"));
+        const result = unsafe ? { ...response, noExternalEffects: undefined } : response;
         if (result.noExternalEffects === true) recordScope(runDir, att, "no-external-effects");
         if (external && !result.ok && result.noExternalEffects !== true) blockedAttempt = att.id;
         if (unresolvedTimeout(result)) markTimeoutPending(runDir, att);
+        // Successful isolated members are checked in integrateMember, including on recovery.
+        if (!isolatedMember) inspect();
         if (state.recovery) {
           if (evidenceFailure) throw evidenceFailure;
           const notes = importNotes(runDir, agent.memory.task!, cwd, loc);
@@ -2173,7 +2207,7 @@ export class RunSession {
         say(`  ${agent.name} failed: ${result.error ?? "unknown error"}`);
         if (blockedAttempt || unresolvedTimeout(result)) {
           const timeout = unresolvedTimeout(result);
-          const error = "Cannot safely replay " + att.id + ": reconcile the " + (timeout ? "timed-out" : "interrupted") + " operation against its external receipt first.";
+          const error = replayWarning(att.id, timeout);
           log("recovery_blocked", { agent: agent.name, attempt: att.id, reason: timeout ? "timeout_unconfirmed" : "external_unconfirmed" });
           this.note(error);
           return { ...result, error };
@@ -2205,6 +2239,10 @@ export class RunSession {
       this.unresolvedEffects.set(blockedAttempt, { claim, timeout: !!result && unresolvedTimeout(result) });
     }
     claims.delete(agent.name);
+    // Leave safe failed mail unread. In particular, do not schedule a quota resume.
+    if (!blockedAttempt && !result?.cancelled && (!result || !unresolvedTimeout(result)) && pauseRequested(runDir, state)) {
+      return { ok: false, cancelled: true };
+    }
     if (outcome.stopped === "beforeAttempt" && !stoppedByCancel) return { ok: false, cancelled: true };
     if (result?.cancelled || outcome.stopped) {
       say(`  ${agent.name} stopped (cancelled)`);
@@ -2927,6 +2965,7 @@ export class RunSession {
     if (!reply) return;
     const ids = reply.questions.filter((q) => !q.delivered).map((q) => q.id).join(",");
     for (const asker of askersWithAnswers(reply)) {
+      if (this.resume?.instance_question) continue;
       deliverOnce(project, this.journal(), `ask-answer:${ids}:${asker}`, {
         from: "user",
         to: asker,
@@ -3134,7 +3173,7 @@ export class RunSession {
         // disposition before any write, even if its claim can no longer be read.
         if (!mustReconcile(prior.status === "started" ? { ...prior, status: "failed" } : prior)) return;
         log("recovery_blocked", { agent: prior.agent, attempt: prior.id, reason: "external_unconfirmed" });
-        throw new Error("Cannot safely replay " + prior.id + ": reconcile the interrupted operation against its external receipt first.");
+        throw new Error(replayWarning(prior.id, !!prior.timeout_pending));
       },
     });
     for (const prior of listAttempts(runDir)) {
@@ -3219,7 +3258,9 @@ export class RunSession {
         this.endReason = "cancelled";
         break;
       }
+      if (!this.instanceChoice && Object.values(state.instances?.roles ?? {}).some(slots => slots.length > 1) && !this.ensureInstanceChoice()) break;
       this.assignHeld();
+      if (this.endReason) break;
       project = this.project;
       let pending = this.pendingAgents();
       if (pending.length === 0 && leadWasLast && !nudged) {
@@ -3234,6 +3275,10 @@ export class RunSession {
           body: `All mailboxes are empty and you have not sent a \`done\` message, so the run would end without a final report. If the job is finished and verified, send \`type: done\` now (with \`outcome: completed|partial|blocked|failed\` in the frontmatter and \`## Result\`, \`## Files\`, \`## Verification\`, \`## Decisions\`, \`## Not done\`${state.steps ? " and the full `## Steps` checklist" : ""}). If work remains, send the \`task\` that continues it. Writing a summary in your reply text does not count: only mail is delivered.`,
         });
         pending = this.pendingAgents();
+      }
+      if (pauseRequested(runDir, state)) {
+        this.endReason = "paused";
+        break;
       }
       if (pending.length === 0) {
         const stalled = await this.stallHeld();
@@ -3317,6 +3362,7 @@ export class RunSession {
     const endReason = must(this.endReason, "end reason");
     let { outcome, note: outcomeNote } = endOutcome(endReason, endReason === "done" ? { outcome: this.doneOutcome ?? "partial", note: this.doneNote } : undefined, this.failure, this.overLimit);
     state.end_reason = endReason;
+    delete state.pause_epoch;
     state.outcome = outcome;
     state.outcome_note = outcomeNote;
     state.verification = this.doneVerification;

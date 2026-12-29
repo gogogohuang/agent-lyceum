@@ -28,7 +28,7 @@ afterEach(() => {
 
 const OK: WakeResult = { ok: true, text: "", exitCode: 0, timedOut: false };
 const verifyYaml = (cmds: { name: string; run: string; timeout_sec?: number }[], max?: number) =>
-  `\nverify:\n${max === undefined ? "" : `  max_rejections: ${max}\n`}  commands:\n${cmds.map((c) => `    - { name: ${c.name}, run: ${JSON.stringify(c.run)}${c.timeout_sec ? `, timeout_sec: ${c.timeout_sec}` : ""} }`).join("\n")}\n`;
+  `\nverify:\n${max === undefined ? "" : `  max_rejections: ${max}\n`}  commands:\n${cmds.map((c) => `    - { name: ${c.name}, run: ${JSON.stringify(c.run)}${c.timeout_sec !== undefined ? `, timeout_sec: ${c.timeout_sec}` : ""} }`).join("\n")}\n`;
 const withVerify = (cmds: { name: string; run: string; timeout_sec?: number }[], max?: number) => env.editProjectYaml((t) => t + verifyYaml(cmds, max));
 let n = 0;
 const sendDone = (i: WakeInput, outcome = "completed", body = FULL_DONE, extra = "") =>
@@ -87,7 +87,7 @@ describe("verify schema and config", () => {
   it("accepts a valid block and fills the defaults when resolved", () => {
     env = makeEnv();
     withVerify([{ name: "t-1", run: "true" }]);
-    expect(env.project().verify).toEqual({ max_rejections: 2, bind_task: false, cross_runtime: true, commands: [{ name: "t-1", run: "true", timeout_sec: 600 }] });
+    expect(env.project().verify).toEqual({ max_rejections: 2, bind_task: false, cross_runtime: true, commands: [{ name: "t-1", run: "true", timeout_sec: 0 }] });
   });
   it("no verify, or an empty commands list, means off", () => {
     env = makeEnv();
@@ -101,7 +101,7 @@ describe("verify schema and config", () => {
     ["duplicate name", { commands: [{ name: "a", run: "x" }, { name: "a", run: "y" }] }],
     ["bad name", { commands: [{ name: "A_b", run: "x" }] }],
     ["missing run", { commands: [{ name: "a" }] }],
-    ["timeout 0", { commands: [{ name: "a", run: "x", timeout_sec: 0 }] }],
+    ["negative timeout", { commands: [{ name: "a", run: "x", timeout_sec: -1 }] }],
     ["timeout 7201", { commands: [{ name: "a", run: "x", timeout_sec: 7201 }] }],
     ["max_rejections 6", { max_rejections: 6, commands: [] }],
     ["max_rejections -1", { max_rejections: -1, commands: [] }],
@@ -120,6 +120,19 @@ describe("runCommand", () => {
     env = makeEnv();
     return env.root;
   };
+  it.each([undefined, 0])("allows verification past 600s with timeout %s", async (timeout_sec) => {
+    const cwd = tmp();
+    withVerify([{ name: "long", run: "true", timeout_sec }]);
+    const command = env.project().verify!.commands[0]!;
+    vi.useFakeTimers();
+    try {
+      const pending = runCommand(command.run, { cwd, timeoutSec: command.timeout_sec });
+      vi.advanceTimersByTime(601_000);
+      expect(await pending).toMatchObject({ cancelled: false, exit: 0, timedOut: false, ms: 601_000 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it("keeps CRLF output as written in the log body and reports the exit code", async () => {
     const r = await runCommand("printf 'a\\r\\nb\\r\\n'; exit 3", { cwd: tmp(), timeoutSec: 10, ...FAST });
     expect(r).toMatchObject({ cancelled: false, exit: 3, timedOut: false });
@@ -160,11 +173,11 @@ describe("runCommand", () => {
     const pid = Number(fs.readFileSync(pidFile, "utf8"));
     expect(await gone(pid)).toBe(true);
   });
-  it("cancel gives no result and leaves no process", async () => {
+  it.each([0, 60])("cancel gives no result and leaves no process with timeout %s", async (timeoutSec) => {
     const dir = tmp();
     const ac = new AbortController();
     const rd = readyOn("ready");
-    const p = runCommand(`sleep 60 & echo $! > ${dir}/bg.pid; echo ready; wait`, { cwd: dir, timeoutSec: 60, signal: ac.signal, onOutput: rd.onOutput, ...FAST });
+    const p = runCommand(`sleep 60 & echo $! > ${dir}/bg.pid; echo ready; wait`, { cwd: dir, timeoutSec, signal: ac.signal, onOutput: rd.onOutput, ...FAST });
     await rd.ready;
     ac.abort();
     expect(await p).toEqual({ cancelled: true });
@@ -446,14 +459,14 @@ describe("a completed done is verified by the dispatcher", () => {
     expect(fs.existsSync(marker)).toBe(false);
   });
 
-  it("a timeout is a failure the lead is told about", async () => {
+  it.each(["slow", "test"])("a timeout is a failure the lead is told about (%s)", async (name) => {
     env = makeEnv();
-    withVerify([{ name: "slow", run: "sleep 60", timeout_sec: 1 }], 0);
+    withVerify([{ name, run: "sleep 60", timeout_sec: 1 }], 0);
     const { project, runDir, task } = start();
     const s = await runTeam({ project, task, runDir, log: () => {}, invoker: leadDones({ n: 0 }), verifyTiming: FAST });
     expect(s.outcome).toBe("partial");
     expect(s.outcomeNote).toContain("timed out after 1s");
-    expect(loadRunState(runDir).verify![0]!.commands[0]).toMatchObject({ name: "slow", timed_out: true });
+    expect(loadRunState(runDir).verify![0]!.commands[0]).toMatchObject({ name, timed_out: true });
   });
 
   it("an unknown command is a readable failure", async () => {
@@ -714,10 +727,11 @@ describe("status and doctor", () => {
   it("doctor lists each command and warns that they run outside the sandbox", async () => {
     const { diagnoseProject } = await import("../src/doctor.js");
     env = makeEnv();
-    withVerify([{ name: "test", run: "npm test", timeout_sec: 900 }], 3);
+    withVerify([{ name: "test", run: "npm test", timeout_sec: 900 }, { name: "long", run: "true" }], 3);
     const r = await diagnoseProject(env.project(), { env: { PATH: "" } });
     const c = r.checks.find((x) => x.subject === "verify");
     expect(c?.level).toBe("warn");
+    expect(c?.message).toContain("long: true (no timeout)");
     expect(c?.message).toContain("test: npm test (timeout 900s)");
     expect(c?.message).toContain("OUTSIDE the agents' sandbox");
     env.editProjectYaml((t) => t.slice(0, t.indexOf("\nverify:")));

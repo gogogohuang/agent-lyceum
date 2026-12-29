@@ -4,12 +4,14 @@ vi.mock("../src/semantic-invoker.js",()=>import("./semantic-fixture.js"));
 import { idIn } from "./instances-harness.js";
 import { setFaultHook } from "../src/message-store.js";
 import fs from "node:fs";
+import { choicePath } from "../src/instance-choice.js";
 import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { runTeam } from "../src/dispatcher.js";
 import { prepareTask } from "../src/task.js";
 import { outboxDir } from "../src/policy.js";
 import { groupIntentTasks, readContextCalls } from "../src/context-calls.js";
+import { dailySkills } from "../src/skill-assessment.js";
 import { prepareMethods } from "../src/intent-runtime.js";
 import { openIntent } from "../src/intent-session.js";
 import {
@@ -260,6 +262,7 @@ it.each(["clean", "blocked", "resume"])(
       initial = 0;
     let interrupted = false;
     const { options, task } = fixture();
+    fs.writeFileSync(choicePath(options.project), JSON.stringify({ runtime: "claude-code", model: "opus", effort: "medium" }));
     const workers = new Set<string>();
     let sent = false;
     const invoker: Invoker = async (i) => {
@@ -762,6 +765,17 @@ it("B1 refuses future-only writes without a workflow", () => {
   ).toThrow(/intent/i);
 });
 
+it.each(["edit", "test"])("attributes unrelated methods after reading a mixed Solo call (%s)", async phase => {
+  script.method = "mixed";
+  script.fault = "unrelated";
+  const { options, task } = fixture(pair(phase, "write-test"));
+  await runTeam({ ...options, task, soloAgent: "fe-member" });
+  const id = loadRunState(options.runDir).run_id;
+  const score = dailySkills([{ id, ...readContextCalls(options.runDir) }], groupIntentTasks);
+  expect(score.wrong_load.errors).toBe(0);
+  expect(score.cases.flatMap(c => c.findings).filter(f => "shared" in f)).toHaveLength(2);
+});
+
 it.each(["edit", "test"])(
   "B1 selects both methods for a mixed Solo wake (%s)",
   async (phase) => {
@@ -876,6 +890,7 @@ it.each([
   const { options, task } = fixture();
   options.project.dispatcher.retry = mode === "same claim" ? 1 : 0;
   const parallel = mode.startsWith("parallel");
+  if (parallel) fs.writeFileSync(choicePath(options.project), JSON.stringify({ runtime: "claude-code", model: "opus", effort: "medium" }));
   const cancelled = mode.includes("cancel");
   const outcomes: string[] = [],
     workers: string[] = [],
@@ -1025,3 +1040,31 @@ it("B4 keeps the Solo lead scope check on failed output", async () => {
   ).rejects.toThrow(/outside verified scope/);
   expect(calls).toBe(1);
 });
+
+it.each(["receipt", "unknown", "external", "timeout"])(
+  "preserves %s evidence across Solo Intent rejection",
+  async mode => {
+    const { options, task } = fixture();
+    const agent = options.project.agents["fe-member"]!;
+    agent.runtime = "codex";
+    agent.allowMcp = ["mcp__fixture__deliver"];
+    let draft = "";
+    const invoker: Invoker = async i => {
+      draft = path.join(i.workspace!.dir, "coverage/x.tmp");
+      write(draft, "draft");
+      if (mode === "external") i.observeTool?.({ type: "item.completed", tool: "mcp_tool_call" });
+      return { ok: false, text: "", exitCode: 1, timedOut: mode === "timeout",
+        noExternalEffects: mode === "unknown" ? undefined : true };
+    };
+    await expect(runTeam({ ...options, task, invoker, soloAgent: "fe-member" }))
+      .rejects.toThrow(/outside verified scope/);
+    const { listAttempts } = await import("../src/message-store.js");
+    const safe = mode === "receipt";
+    expect(listAttempts(options.runDir)[0]?.effect_scope).toBe(safe ? "no-external-effects" : "unconfirmed");
+    fs.unlinkSync(draft);
+    const result = await runTeam({ ...options, resume: loadRunState(options.runDir) });
+    if (safe) expect(result.endReason).toBe("done");
+    else expect(result.failure?.error).toMatch(/Missing tool events/);
+    expect(listAttempts(options.runDir)).toHaveLength(safe ? 2 : 1);
+  },
+);
