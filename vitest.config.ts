@@ -10,5 +10,9 @@ export default defineConfig({
   resolve: {
     alias: { 'claude-code/testing': fileURLToPath(new URL('./test/shims/claude-code-testing.ts', import.meta.url)) },
   },
-  test: { testTimeout: 20_000, exclude: ['**/node_modules/**', '**/dist/**', '**/.worktrees/**', 'plugins/**/*.mod.test.ts', 'examples/native-context/project/**/*.test.mts'] },
+  test: {
+    maxWorkers: 3,
+    testTimeout: 20_000,
+    exclude: ['**/node_modules/**', '**/dist/**', '**/.worktrees/**', 'plugins/**/*.mod.test.ts', 'examples/native-context/project/**/*.test.mts'],
+  },
 })
