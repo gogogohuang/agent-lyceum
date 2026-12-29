@@ -273,6 +273,7 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
         return false;
       },
       agentProject: o.project,
+      timeoutSec: config.runWakeTimeoutSec,
       task: `${prompt.system}\n\n${where}\n\n${prompt.user}`,
       dir: checkout,
       isolatedReview: isolated, screenshotDir,

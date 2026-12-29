@@ -107,7 +107,7 @@ log 位於 home 的 `projects/<name>/detached/<command>-<id>.log`，包含背景
 
 只有被呼叫 agent 自己的 `AGENT.md`、`COMMON.md`，以及工作目錄的 `CLAUDE.md`／`AGENTS.md` 會被檢查：動到這些檔案會被還原並回報。
 
-agent 的最終回答印在 stdout，其餘訊息（進度、call id）走 stderr，所以可以直接接管線。每次呼叫會在 `<home>/calls/<call-id>/` 留下 `task.md`、`log/` 與 `result.md`（不會自動刪除）。exit code：`0` 成功、`1` 失敗或逾時（預設 `dispatcher.wake_timeout_sec`）、`130` Ctrl-C。同一個 agent 同時只能有一個 call，第二個會被拒絕。call 不能 resume，要再做就重新呼叫。
+agent 的最終回答印在 stdout，其餘訊息（進度、call id）走 stderr，所以可以直接接管線。每次呼叫會在 `<home>/calls/<call-id>/` 留下 `task.md`、`log/` 與 `result.md`（不會自動刪除）。exit code：`0` 成功、`1` 失敗或逾時（預設 600 秒，使用 `-p` 時採用該專案明設的 `dispatcher.wake_timeout_sec`）、`130` Ctrl-C。同一個 agent 同時只能有一個 call，第二個會被拒絕。call 不能 resume，要再做就重新呼叫。
 
 agent 設有 `fallback` 備援鏈（見[備援模型](configuration.zh-TW.md#備援模型)）時，call 也會切換，失敗種類與 run 相同，但只呼叫一次：不在同一個模型上重試、不等待，冷卻也隨這次 call 結束。call 失敗時，`result.md` 會列出試過的模型。
 
@@ -942,7 +942,7 @@ node "$LYCEUM_CLI" eval wakes --run <enabled-id> --json
 
 ## 中止 run
 
-**中止 run：** Ctrl-C（或 SIGTERM）會乾淨地取消 run：執行中的 agent 先收到 SIGTERM，5 秒後 SIGKILL（連同整個子程序樹），未讀信件保留、專案鎖釋放，exit code 為 `130`；之後可用 `node "$LYCEUM_CLI" resume` 接續。再按一次 Ctrl-C 會立刻結束。`npx`、`npm exec`／`npm run` 與 `tsx` 不會轉送 SIGHUP：這類啟動器結束時（例如關閉終端機），`run`、`resume`、`call` 會以同樣方式取消（exit code `130`），`tidy` 則還原快照並以 `1` 結束。若要讓 run 在啟動器結束後繼續，請執行內部入口 `node "$LYCEUM_CLI" run …`；在 npm script 內會繼承 `npm_execpath`，須改用 `env -u npm_execpath node "$LYCEUM_CLI" run …`。超過 `dispatcher.wake_timeout_sec`（整數秒，預設 `600`）的喚醒也以與 Ctrl-C 相同的方式停止，並算作一次失敗的嘗試。明確設為 `0` 表示不設時間上限：喚醒若卡住，會一直執行到你中止 run 為止。這不影響 `verify` 指令的逾時。每次嘗試完整的 stdout／stderr 都寫在 `runs/<run-id>/mail/attempts/<attempt>/log/`，記憶體中每個串流只保留最後 64 KiB。
+**中止 run：** Ctrl-C（或 SIGTERM）會乾淨地取消 run：執行中的 agent 先收到 SIGTERM，5 秒後 SIGKILL（連同整個子程序樹），未讀信件保留、專案鎖釋放，exit code 為 `130`；之後可用 `node "$LYCEUM_CLI" resume` 接續。再按一次 Ctrl-C 會立刻結束。`npx`、`npm exec`／`npm run` 與 `tsx` 不會轉送 SIGHUP：這類啟動器結束時（例如關閉終端機），`run`、`resume`、`call` 會以同樣方式取消（exit code `130`），`tidy` 則還原快照並以 `1` 結束。若要讓 run 在啟動器結束後繼續，請執行內部入口 `node "$LYCEUM_CLI" run …`；在 npm script 內會繼承 `npm_execpath`，須改用 `env -u npm_execpath node "$LYCEUM_CLI" run …`。Run 喚醒、獨立審查及 `review submit` 每次嘗試預設 1800 秒，`call`、分類及記憶整理預設 600 秒。明設 `dispatcher.wake_timeout_sec` 會覆蓋該專案的兩種預設值，重試及切換備援時也適用。超時的喚醒也以與 Ctrl-C 相同的方式停止，並算作一次失敗的嘗試。明確設為 `0` 表示不設時間上限：喚醒若卡住，會一直執行到你中止 run 為止。這不影響 `verify` 指令的逾時。每次嘗試完整的 stdout／stderr 都寫在 `runs/<run-id>/mail/attempts/<attempt>/log/`，記憶體中每個串流只保留最後 64 KiB。
 
 ## 退出碼
 

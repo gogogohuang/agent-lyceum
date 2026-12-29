@@ -156,7 +156,7 @@ export const DispatcherPartial = z
     max_rounds: z.number().int().min(0).optional(),
     max_parallel: z.unknown().optional(),
     max_concurrent_runs: z.unknown().optional(),
-    /** 0 = no time limit for a wake; unset = 600. */
+    /** Zero disables the timer. Omission selects the default for each purpose. */
     wake_timeout_sec: z.number().int().min(0).optional(),
     retry: z.number().int().min(0).optional(),
     strict: z.boolean().optional(),
@@ -328,7 +328,7 @@ export const ProjectConfig = z
 
 export interface DispatcherSettings {
   max_rounds: number;
-  /** Time limit of one agent wake in seconds; 0 = no limit. */
+  /** Shared override, defaulting to the call/classification/tidy limit. Zero disables the timer. */
   wake_timeout_sec: number;
   retry: number;
   strict: boolean;
@@ -357,6 +357,8 @@ export interface DispatcherSettings {
    */
   context_providers?: ContextProviderName[];
 }
+
+export const RUN_WAKE_TIMEOUT_SEC = 1800;
 
 export const DISPATCHER_DEFAULTS: DispatcherSettings = {
   max_rounds: 0,

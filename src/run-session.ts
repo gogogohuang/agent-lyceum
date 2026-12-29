@@ -1604,7 +1604,7 @@ export class RunSession {
       systemPrompt,
       // Always overridden per attempt with redo/retry assembly; keep the field for WakeInput typing.
       userPrompt: "",
-      timeoutSec: cfg.wake_timeout_sec,
+      timeoutSec: project.runWakeTimeoutSec,
       policy: coordinate ? coordinatePolicy(aproject, agent) : readOnly ? readOnlyPolicy(aproject, agent) : undefined,
     };
     // First actual attempt of this wake owns the one-time base prompt construction time.

@@ -135,6 +135,14 @@ solo:
 - persona 選取可用選用的 `agents/<name>/persona.yaml`（`scope`、`keywords`、`skills`）。關鍵字清單要短，因為分數是任務裡找到的關鍵字比例。
 - Skill 是 `projects/<name>/skills/` 或 `<Config>/skills/` 底下含 `SKILL.md` 的資料夾；任務檔（front matter 的 `skills: [a, b]`）或 persona（`persona.yaml` 的 `skills`）用名稱指定。見 [commands.zh-TW.md](commands.zh-TW.md#solo-pipeline)。
 
+## 喚醒逾時
+
+省略 `project.yaml` 的 `dispatcher.wake_timeout_sec` 或整個 `dispatcher` 時，每次 Run 喚醒、Run 獨立審查與 `review submit` 各有 1800 秒。`call`、分類與記憶整理各有 600 秒。Run 與審查中的語意 Skill 選取每次也預設為 600 秒。
+
+明設非負整數時，以上操作（含語意 Skill 選取）都會沿用該專案的設定值。例如 `dispatcher: { wake_timeout_sec: 600 }` 會讓 Run 與審查也限時 600 秒。設為 `0` 會停用計時器，卡住時可能需要手動中止。未指定專案的 `call` 一律使用 600 秒。驗證指令另用 `verify.commands[].timeout_sec`。
+
+`doctor --resolved` 在未設定時列出 `dispatcher.wake_timeout_sec = 600` 和 `effective.run_and_review_timeout_sec = 1800`，來源都是 `default`。後者只供顯示。明設時只列共用值及其來源 `project.yaml`。
+
 ## 平行實例
 
 lead 可以讓一位成員同時以多個實例執行；見[同一成員的平行實例](how-it-works.zh-TW.md#同一成員的平行實例)。唯一的設定是選填的：
@@ -382,7 +390,7 @@ verify:
 - **`max_rejections`：** 整數 0–5，預設 2。驗證失敗時把 `done` 退回 lead 的次數；用完後以 `partial` 收下。`0` 表示直接以 `partial` 收下。次數可能提早結束：若 `done` 的失敗與上一次被退回的完全相同，且 lead 的 worktree 沒有變動，就不再退回、不消耗次數，直接以 `partial` 收下（見[怎麼運作](how-it-works.zh-TW.md#驗證-completed-的-done)）。（spec 28）
 - **`commands[].name`：** 小寫字母、數字、`-`，清單內不可重複。用於 log 檔名與訊息。
 - **`commands[].run`：** 單一字串，用 `sh -c` 執行（僅 macOS／Linux）。
-- **`commands[].timeout_sec`：** 整數 1–7200，預設 600。逾時會停止該指令的 process group（先 SIGTERM，再 SIGKILL），並算作失敗。
+- **`commands[].timeout_sec`：** 整數 0–7200，預設 0（無時間上限）。逾時會停止該指令的 process group（先 SIGTERM，再 SIGKILL），並算作失敗。
 - `verify` 或指令下出現其他鍵，載入失敗並指出鍵名。只有你能寫 `project.yaml`；`preferences.yaml` 不接受 `verify`。
 - `project.yaml` 在 run 啟動時讀取；run 進行中改 `verify` 不影響該 run。
 

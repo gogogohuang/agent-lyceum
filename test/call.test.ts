@@ -334,3 +334,16 @@ describe("one call per agent at a time", () => {
     expect((await callAgent(opts(async () => reply("ok")))).ok).toBe(true);
   });
 });
+
+it.each([undefined, 0, 45, 600, 1800])("call -p uses the project timeout %s while standalone stays at 600", async value => {
+  env = makeEnv();
+  env.editProjectYaml(t => t.replace("  wake_timeout_sec: 600\n", value === undefined ? "" : `  wake_timeout_sec: ${value}\n`));
+  const seen: number[] = [];
+  const invoke: Invoker = async i => {
+    seen.push(i.timeoutSec);
+    return reply("ok");
+  };
+  await callAgent(opts(invoke, { project: "demo" }));
+  await callAgent(opts(invoke));
+  expect(seen).toEqual([value ?? 600, 600]);
+});

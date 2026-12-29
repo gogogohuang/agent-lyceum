@@ -1,3 +1,4 @@
+import { mayActExternally } from "../src/wake-effects.js";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -66,7 +67,9 @@ describe("dispatcher", () => {
   it.each([
     ["0", "  wake_timeout_sec: 0\n", 0],
     ["a positive value", "  wake_timeout_sec: 45\n", 45],
-    ["the 600 s default when unset", "", 600],
+    ["explicit 600", "  wake_timeout_sec: 600\n", 600],
+    ["explicit 1800", "  wake_timeout_sec: 1800\n", 1800],
+    ["the 1800 s default when unset", "", 1800],
   ])("hands wake_timeout_sec to the runtime unchanged: %s", async (_name, line, want) => {
     env = makeEnv();
     env.editProjectYaml((t) => t.replace("  wake_timeout_sec: 600\n", line));
@@ -643,5 +646,76 @@ describe("a new run offered the project checkout", () => {
     const s = await run(done);
     expect(s.endReason).toBe("done");
     expect(loadRunState(s.runDir).lead_workspace).toBe(true);
+  });
+});
+
+describe("wake timeout safety", () => {
+  it.each(["network", "unixSockets", "localBinding", "write"] as const)("counts a sandbox %s grant as external", grant => {
+    env = makeEnv();
+    const agent = env.project().agents.lead!;
+    agent.sandbox = { network: [], unixSockets: [], localBinding: false, write: [] };
+    expect(mayActExternally({ agent }, false)).toBe(false);
+    if (grant === "localBinding") agent.sandbox.localBinding = true;
+    else agent.sandbox[grant].push("fixture");
+    expect(mayActExternally({ agent }, false)).toBe(true);
+  });
+
+  it.each(["codex", "cursor"] as const)("treats unisolated host %s as external even without tool events", runtime => {
+    env = makeEnv();
+    const agent = { ...env.project().agents.lead!, runtime };
+    expect(mayActExternally({ agent }, true)).toBe(true);
+    expect(mayActExternally({ agent, isolated: true }, true)).toBe(false);
+  });
+
+  it.each(["missing receipt", "kind only", "MCP grant", "web search grant", "web fetch grant", "mcp_tool_call", "web_search"])(
+    "blocks retry, fallback and resume after timeout with %s", async mode => {
+      env = makeEnv();
+      env.editProjectYaml(t => t.replace("  wake_timeout_sec: 600\n", ""));
+      const project = env.project();
+      const lead = project.agents.lead!;
+      lead.fallback = [{ runtime: "codex", model: "backup" }];
+      if (mode === "MCP grant") lead.allowMcp = ["mcp__fixture__write"];
+      if (mode === "web search grant") lead.allowWeb = "search";
+      if (mode === "web fetch grant") lead.allowWeb = "fetch";
+      const runDir = path.join(project.paths.runs, "timeout");
+      const task = prepareTask({ text: "test", cwd: env.root, runDir });
+      const seen: number[] = [];
+      const invoker: Invoker = async i => {
+        seen.push(i.timeoutSec);
+        if (mode === "mcp_tool_call" || mode === "web_search") i.observeTool?.({ type: "item.completed", tool: mode });
+        return {
+          ...OK, ok: false, exitCode: null, timedOut: mode !== "kind only",
+          ...(mode === "kind only" ? { kind: "timeout" as const } : {}),
+          ...(mode === "missing receipt" || mode === "kind only" ? {} : { noExternalEffects: true as const }),
+        };
+      };
+      const opts = { runDir, invoker, log: () => {}, sleep: async () => {} };
+      const first = await runTeam({ ...opts, project, task });
+      expect(first.failure?.error).toMatch(/reconcile.*timed-out/);
+      expect(events(runDir)).toContainEqual(expect.objectContaining({ reason: "timeout_unconfirmed" }));
+      const resumed = await runTeam({ ...opts, project: env.project(), resume: loadRunState(runDir) });
+      expect(resumed.failure?.error).toMatch(/reconcile/);
+      expect(seen).toEqual([1800]);
+    },
+  );
+
+  it("retains the timeout on a confirmed local retry and fallback", async () => {
+    env = makeEnv();
+    env.editProjectYaml(t => t.replace("wake_timeout_sec: 600", "wake_timeout_sec: 45"));
+    const project = env.project();
+    project.dispatcher.retry = 1;
+    project.agents.lead!.fallback = [{ runtime: "codex", model: "backup" }];
+    const runDir = path.join(project.paths.runs, "safe");
+    const task = prepareTask({ text: "test", cwd: env.root, runDir });
+    const seen: number[] = [];
+    const result = await runTeam({ project, task, runDir, log: () => {}, sleep: async () => {}, invoker: async i => {
+      seen.push(i.timeoutSec);
+      if (seen.length < 3) return { ...OK, ok: false, timedOut: true, kind: "timeout", noExternalEffects: true };
+      expect(i.agent.model).toBe("backup");
+      mail(i, "lead", "all good", "done");
+      return OK;
+    } });
+    expect(result.endReason).toBe("done");
+    expect(seen).toEqual([45, 45, 45]);
   });
 });

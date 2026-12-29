@@ -19,6 +19,7 @@ import { availableTiers } from "./tiers.js";
 import {
   TRUSTED,
   DISPATCHER_DEFAULTS,
+  RUN_WAKE_TIMEOUT_SEC,
   GlobalConfig,
   REMOVED_AGENT_KEYS,
   REMOVED_DISPATCHER_KEYS,
@@ -98,6 +99,8 @@ export interface ResolvedProject {
   dir: string;
   lead: string;
   dispatcher: DispatcherSettings;
+  /** Run wakes and independent reviews share a longer default only when the YAML key is absent. */
+  runWakeTimeoutSec: number;
   agents: Record<string, ResolvedAgent>;
   /** Spec 24: non-empty model ladders per runtime, lowest first (project.yaml replaces team.yaml's per runtime). */
   modelTiers: Partial<Record<Runtime, string[]>>;
@@ -433,6 +436,7 @@ export function resolveProjectFrom(home: string, name: string, g: ReturnType<typ
     dir: configPath(p.dir, paths.root),
     lead,
     dispatcher,
+    runWakeTimeoutSec: liveDispatcher.wake_timeout_sec ?? RUN_WAKE_TIMEOUT_SEC,
     agents,
     modelTiers,
     modelTiersFrom,
@@ -576,6 +580,8 @@ export function resolveProjectWithSources(home: string, name: string): { project
     if (k === "fallback_cooldown_sec" && !anyFallback) continue;
     sources[`dispatcher.${k}`] = raw.dispatcher[k] !== undefined ? { file: projectFile, key: `dispatcher.${k}` } : { default: true };
   }
+  // A single explicit setting covers all purposes. Show the additional default only when they differ.
+  if (raw.dispatcher.wake_timeout_sec === undefined) sources["effective.run_and_review_timeout_sec"] = { default: true };
   if (raw.dispatcher.max_instances !== undefined) sources["dispatcher.max_instances"] = { file: projectFile, key: "dispatcher.max_instances" };
   if (raw.dispatcher.max_awake !== undefined) sources["dispatcher.max_awake"] = { file: projectFile, key: "dispatcher.max_awake" };
   if (raw.dispatcher.max_optional_bytes !== undefined) {
@@ -630,6 +636,9 @@ export function flattenResolved(project: ResolvedProject): Record<string, unknow
   v["verify.cross_runtime"] = project.verify?.cross_runtime ?? false;
   const anyFallback = Object.values(project.agents).some((a) => a.fallback.length > 0);
   for (const rt of RUNTIMES) if (project.modelTiers[rt]) v[`model_tiers.${rt}`] = project.modelTiers[rt];
+  if (project.runWakeTimeoutSec !== project.dispatcher.wake_timeout_sec) {
+    v["effective.run_and_review_timeout_sec"] = project.runWakeTimeoutSec;
+  }
   for (const [k, val] of Object.entries(project.dispatcher)) {
     if (k === "fallback_cooldown_sec" && !anyFallback) continue; // keep `doctor --resolved` unchanged without fallback
     v[`dispatcher.${k}`] = val;
