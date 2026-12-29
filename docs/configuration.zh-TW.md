@@ -137,9 +137,9 @@ solo:
 
 ## 喚醒逾時
 
-省略 `project.yaml` 的 `dispatcher.wake_timeout_sec` 或整個 `dispatcher` 時，每次 Run 喚醒、Run 獨立審查與 `review submit` 各有 1800 秒。`call`、分類與記憶整理各有 600 秒。
+省略 `project.yaml` 的 `dispatcher.wake_timeout_sec` 或整個 `dispatcher` 時，每次 Run 喚醒、Run 獨立審查與 `review submit` 各有 1800 秒。`call`、分類與記憶整理各有 600 秒。Run 與審查中的語意 Skill 選取每次也預設為 600 秒。
 
-明設非負整數會套用到以上所有使用該專案的操作。例如 `dispatcher: { wake_timeout_sec: 600 }` 會讓 Run 與審查也限時 600 秒。設為 `0` 會停用計時器，卡住時可能需要手動中止。未指定專案的 `call` 一律使用 600 秒。驗證指令另用 `verify.commands[].timeout_sec`。
+明設非負整數時，以上操作（含語意 Skill 選取）都會沿用該專案的設定值。例如 `dispatcher: { wake_timeout_sec: 600 }` 會讓 Run 與審查也限時 600 秒。設為 `0` 會停用計時器，卡住時可能需要手動中止。未指定專案的 `call` 一律使用 600 秒。驗證指令另用 `verify.commands[].timeout_sec`。
 
 `doctor --resolved` 在未設定時列出 `dispatcher.wake_timeout_sec = 600` 和 `effective.run_and_review_timeout_sec = 1800`，來源都是 `default`。後者只供顯示。明設時只列共用值及其來源 `project.yaml`。
 

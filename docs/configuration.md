@@ -135,9 +135,9 @@ Write one `PLAYBOOK.md` each for `investigate`, `fix`, `feature` and `refactor`.
 
 ## Wake timeouts
 
-Omit `dispatcher.wake_timeout_sec` or the entire `dispatcher` section in `project.yaml` to give each Run wake, independent Run review and `review submit` attempt 1800 seconds. Each `call`, classification and memory tidy attempt gets 600 seconds.
+Omit `dispatcher.wake_timeout_sec` or the entire `dispatcher` section in `project.yaml` to give each Run wake, independent Run review and `review submit` attempt 1800 seconds. Each `call`, classification and memory tidy attempt gets 600 seconds. Semantic Skill selection during Runs and reviews also defaults to 600 seconds per attempt.
 
-An explicit nonnegative integer applies to all six operations using that project. For example, `dispatcher: { wake_timeout_sec: 600 }` also limits Run wakes and reviews to 600 seconds. Setting `0` disables the timer, so a stalled attempt may need manual cancellation. A standalone `call` without a project always gets 600 seconds. Verification uses its own `verify.commands[].timeout_sec`.
+An explicit nonnegative integer applies to all these operations, including semantic Skill selection, when they use that project. For example, `dispatcher: { wake_timeout_sec: 600 }` also limits Run wakes and reviews to 600 seconds. Setting `0` disables the timer, so a stalled attempt may need manual cancellation. A standalone `call` without a project always gets 600 seconds. Verification uses its own `verify.commands[].timeout_sec`.
 
 With the key omitted, `doctor --resolved` shows `dispatcher.wake_timeout_sec = 600` and `effective.run_and_review_timeout_sec = 1800`, both from `default`. The second key is for display only. With an explicit setting it shows the single shared value and its source in `project.yaml`.
 

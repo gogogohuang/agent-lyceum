@@ -27,7 +27,11 @@ export const CALL_PROJECT = "(call)";
 export const callsDir = (home: string): string => path.join(home, "calls");
 
 export interface CallOptions {
-  /** Pinned by the caller for a review or classification in a synthetic project. */
+  /**
+   * An explicit timeout (including 0 for unlimited) takes precedence over the
+   * referenced project's dispatcher.wake_timeout_sec, then the 600-second default.
+   * Review and classification pass this override when using a synthetic project.
+   */
   timeoutSec?: number;
   isolatedReview?: boolean;
   sandboxSink?: SandboxSink;
