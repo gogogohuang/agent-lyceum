@@ -4,7 +4,7 @@ import fs, { mkdtempSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { dependencyGate, dependencyConsent, prepareDependencies } from "../src/dependency-install.js";
+import { verificationGap, dependencyGate, dependencyConsent, prepareDependencies } from "../src/dependency-install.js";
 import { listAttempts, loadClaim, setFaultHook } from "../src/message-store.js";
 import { runTeam } from "../src/dispatcher.js";
 import { loadRunState } from "../src/run-store.js";
@@ -84,7 +84,7 @@ function manager(root: string, mode = "ok") {
 const fs=require('fs');
 const args=process.argv.slice(2);
 if(args.includes('--version')){console.log('10.0.0');process.exit(0)}
-if(args[0]==='run')process.exit(require('child_process').spawnSync('./node_modules/.bin/tsc').status);
+if(args[0]==='run')process.exit(require('child_process').spawnSync('./node_modules/.bin/tsc',{stdio:'inherit'}).status);
 if(!args.includes('--ignore-scripts'))process.exit(2);
 if('${mode}'==='offline'){console.error('ENOTFOUND /private/token SECRET');process.exit(1)}
 const pkg=JSON.parse(fs.readFileSync('package.json'));
@@ -98,7 +98,8 @@ if(args[0]!=='ci')process.exit(3);
 fs.mkdirSync('node_modules/.bin',{recursive:true});
 for(const name of Object.keys(pkg.dependencies??{})){
  fs.mkdirSync('node_modules/'+name,{recursive:true});
- fs.writeFileSync('node_modules/'+name+'/package.json',JSON.stringify({name,main:'index.js',scripts:${mode === "scripts" ? "{install:'build'}" : "{}"}}));
+ if('${mode}'!=='scripts')fs.writeFileSync('node_modules/'+name+'/index.js','');
+ fs.writeFileSync('node_modules/'+name+'/package.json' ,JSON.stringify({name,main:'index.js',scripts:${mode === "scripts" ? "{install:'build'}" : "{}"}}));
 }
 const mode='${mode}';
 const artifacts={
@@ -113,6 +114,7 @@ if(mode.startsWith('addon-')||['nested','physical','unknown','native','prebuilt'
  if(mode==='physical')meta.bin={child:'./missing.js'};
  if(mode.startsWith('addon-')){
    fs.writeFileSync(root+'/binding.gyp','{"targets":[{"target_name":"child"}]}');
+   meta.gypfile=true;
    meta.main='index.js';
    fs.writeFileSync(root+'/index.js','');
    meta.scripts=mode==='addon-implicit'?{}:{install:mode.slice(6)};
@@ -151,7 +153,16 @@ if(mode.startsWith('addon-')||['nested','physical','unknown','native','prebuilt'
  }
  fs.writeFileSync(root+'/package.json',JSON.stringify(meta));
 }
-fs.writeFileSync('node_modules/.bin/tsc','#!/bin/sh\\nexit 0\\n',{mode:0o755});
+if(mode.startsWith('layers')){
+ const dir='node_modules/typescript/';
+ const entry=mode==='layers-module'?'index.cjs':'cli.js';
+ const installer=entry==='cli.js'?'install.mjs':'install.cjs';
+ fs.writeFileSync(dir+installer, "throw Error('lifecycle forbidden');downloadBinary('bin/tool')");
+ fs.writeFileSync(dir+entry, mode==='layers-module'?"require('./bin/tool.cjs')":
+   "const r=require('node:child_process').spawnSync(require('path').join(__dirname,'bin','tool')); if(r.error) throw r.error;process.exit(r.status)");
+ fs.writeFileSync(dir+'package.json',JSON.stringify({name:"typescript",version:"1.0.0",main:entry,bin:entry,scripts:{postinstall:"node "+installer}}));
+ fs.writeFileSync('node_modules/.bin/tsc','#!/bin/sh\\nexec node '+dir+entry+'\\n',{mode:0o755});
+}else fs.writeFileSync('node_modules/.bin/tsc','#!/bin/sh\\nexit 0\\n',{mode:0o755});
 `,
     { mode: 0o755 },
   );
@@ -260,7 +271,22 @@ test("changes after approval invalidate the entire transitive preview", () => {
   expect(fs.readFileSync(join(f.cwd, "package-lock.json"), "utf8")).toContain("3.0.0");
 });
 
-test.each(["normal", "before-route", "claim:marked", "claim:moved", "baseline persisted", "cli"])(
+test.each([
+  "layers",
+  "layers-module",
+  "layers-before",
+  "layers-after",
+  "layers-error",
+  "layers-drift",
+  "layers-command",
+  "layers-lock",
+  "normal",
+  "before-route",
+  "claim:marked",
+  "claim:moved",
+  "baseline persisted",
+  "cli",
+])(
   "Solo pauses before wake and before done, then finishes the same run with approved lock: %s",
   async (mode) => {
     const env = makeEnv();
@@ -285,6 +311,7 @@ test.each(["normal", "before-route", "claim:marked", "claim:moved", "baseline pe
     };
     const runDir = join(project.paths.runs, "run-install");
     const task = prepareTask({ text: "add a package", cwd: env.root, runDir });
+    let work = "";
     let wakes = 0;
     const opts: Parameters<typeof runTeam>[0] = {
       project,
@@ -293,7 +320,8 @@ test.each(["normal", "before-route", "claim:marked", "claim:moved", "baseline pe
       soloAgent: "fe-member",
       log: () => {},
       invoker: async (input) => {
-        wakes++;
+        work = input.workspace!.dir;
+        if (wakes++ > 0) return { ok: true, text: "", exitCode: 0, timedOut: false };
         const cwd = input.workspace!.dir;
         for (const d of [".", "web"]) expect(existsSync(join(cwd, d, "node_modules/.bin/tsc"))).toBe(true);
         expect(execFileSync("git", ["status", "--porcelain"], { cwd, encoding: "utf8" })).toBe("");
@@ -410,16 +438,112 @@ test.each(["normal", "before-route", "claim:marked", "claim:moved", "baseline pe
         expect(installs(runDir)).toBe(3);
       }
     }
-    const last = crash ? await runTeam({ ...opts, task: undefined, resume: loadRunState(runDir) }) : await resume();
+    const layers = mode.startsWith("layers");
+    const retry = () => runTeam({ ...opts, task: undefined, resume: loadRunState(runDir) });
+    if (layers) {
+      manager(env.root, mode);
+      const rel = mode === "layers-module" ? "bin/tool.cjs" : "bin/tool";
+      const product = join(work, "node_modules/typescript", rel);
+      const seam = mode.slice(7);
+      if (seam === "before" || seam === "after") {
+        setFaultHook((step) => {
+          if (step === "dependencies:" + seam + "-repair") throw Error("repair crash");
+        });
+        try {
+          await expect(resume()).rejects.toThrow("repair crash");
+        } finally {
+          setFaultHook(undefined);
+        }
+      }
+      const missing = await (seam === "before" || seam === "after" ? retry() : resume());
+      expect(missing.outcomeNote).toContain(rel);
+      expect(missing.outcomeNote).toContain("typescript");
+      expect(missing.outcomeNote).not.toContain(work);
+      expect(missing.outcome).toBe("blocked");
+      expect((await retry()).outcomeNote).toBe(missing.outcomeNote);
+      const paused = loadRunState(runDir);
+      expect(paused.verify_rejections ?? 0).toBe(0);
+      expect(paused.verify ?? []).toHaveLength(0);
+      expect(paused).toMatchObject({
+        pending_repair: 0,
+        dependency_checks: [
+          {
+            run: first.runId,
+            done: expect.any(String),
+            gap: { name: "typescript", version: "1.0.0", product: rel, lock: expect.any(String) },
+            record: {
+              passed: false,
+              source: expect.any(String),
+              commands_digest: expect.any(String),
+              diff_hash: expect.any(String),
+              commands: [{ exit: 1 }],
+            },
+          },
+        ],
+      });
+      expect(fs.readFileSync(join(runDir, "log.jsonl"), "utf8")).not.toMatch(/"verify-(repeat|rejected)"/);
+      for (const attempt of listAttempts(runDir)) expect(loadClaim(runDir, attempt.claim_id).status).toBe("committed");
+      if (seam === "after")
+        expect(fs.readdirSync(join(runDir, "verify")).filter((n) => n.endsWith(".log"))).toHaveLength(1);
+      expect(wakes).toBe(1);
+      expect(installs(runDir)).toBe(3);
+      if (seam === "lock") {
+        const file = join(work, "package-lock.json");
+        const data = JSON.parse(fs.readFileSync(file, "utf8"));
+        data.packages["node_modules/indirect"].version = "3.0.0";
+        write(file, JSON.stringify(data));
+        expect((await retry()).outcomeNote).toContain("change approval");
+        expect(JSON.stringify(dependencyConsent(runDir, project.paths.root, project.dir).changes)).toContain(
+          "indirect",
+        );
+        expect(installs(runDir)).toBe(3);
+        expect(wakes).toBe(1);
+        return;
+      }
+      if (mode === "layers") {
+        const verify = project.verify;
+        project.verify = undefined;
+        expect((await retry()).outcomeNote).toContain("approved checks");
+        project.verify = verify;
+        fs.symlinkSync(env.root, join(product, ".."));
+        expect((await retry()).outcomeNote).toContain("inputs changed");
+        fs.unlinkSync(join(product, ".."));
+      }
+      if (seam === "drift" || seam === "command") {
+        if (seam === "drift") write(join(work, "README.md"), "changed");
+        else project.verify!.commands[0]!.timeout_sec = 11;
+        expect((await retry()).outcomeNote).toContain("change approval");
+        const check = dependencyConsent(runDir, project.paths.root, project.dir);
+        expect(check.changes).toMatchObject([{ install: false, action: "recheck" }]);
+        dependencyConsent(runDir, project.paths.root, project.dir, check.token);
+        expect((await retry()).outcomeNote).toContain(rel);
+      }
+      write(
+        product,
+        mode === "layers-module" ? "module.exports=42" : "#!/bin/sh\nexit " + (seam === "error" ? "1" : "0") + "\n",
+      );
+      fs.chmodSync(product, 0o755);
+      if (seam === "error") {
+        expect((await retry()).outcome).not.toBe("completed");
+        expect(loadRunState(runDir).verify_rejections).toBe(1);
+        return;
+      }
+    }
+    const last = layers
+      ? await retry()
+      : crash
+        ? await runTeam({ ...opts, task: undefined, resume: loadRunState(runDir) })
+        : await resume();
     expect(last, last.outcomeNote).toMatchObject({ runId: first.runId, outcome: "completed" });
     expect(wakes).toBe(1);
     expect(installs(runDir)).toBe(mode === "cli" ? 4 : 3);
     const state = loadRunState(runDir);
     const events = fs.readFileSync(join(runDir, "log.jsonl"), "utf8").trim().split("\n");
     expect(events.filter((line) => JSON.parse(line).event === "done")).toHaveLength(1);
+    if (layers) expect(state).not.toHaveProperty("pending_repair");
     expect(state.wakes.flatMap((w) => w.sent ?? []).filter((m) => m.type === "done")).toHaveLength(1);
     for (const attempt of listAttempts(runDir)) expect(loadClaim(runDir, attempt.claim_id).status).toBe("committed");
-    expect(last.resultBranch?.files).toBe(2);
+    expect(last.resultBranch?.files).toBe(mode === "layers-drift" ? 3 : 2);
     expect(loadRunState(runDir).verify?.[0]?.commands[0]?.exit).toBe(0);
     expect(existsSync(join(env.repo, "node_modules"))).toBe(false);
   },
@@ -733,11 +857,11 @@ test.each(["nested", "physical", "unknown", "native", "prebuilt", "optional", "c
     const f = setup(mode);
     f.gate();
     f.approve();
-    if (["prebuilt", "optional", "complete"].includes(mode)) {
+    if (["prebuilt", "optional", "complete", "unknown"].includes(mode)) {
       expect(f.gate()).toBeUndefined();
       return;
     }
-    expect(f.gate()).toContain(mode === "unknown" ? "unknown build output" : "child");
+    expect(f.gate()).toContain("child");
     expect(f.gate(false)).toContain("child");
     expect(installs(f.home)).toBe(1);
     fs.rmSync(join(f.cwd, "node_modules"), { recursive: true });
@@ -1082,6 +1206,7 @@ function installedAddon(extra = {}, body = "", gyp = true, platform: Platform = 
       name: "child",
       version: "1.0.0",
       main: "index.js",
+      gypfile: gyp,
       scripts: { install: "npm run build-native" },
       ...extra,
     }),
@@ -1180,8 +1305,9 @@ test.each(["darwin", "linux"] as const)(
 );
 test("native JS fallback, disabled implicit build and pure JS lifecycle stay ready", () => {
   const f = installedAddon(
-    {},
+    { gypfile: false },
     "try {module.exports=require('./binding.node')} catch {module.exports=require('./fallback.js')}",
+    true,
   );
   write(join(f.dir, "fallback.js"), "module.exports = 42");
   expect(f.check()).toBeUndefined();
@@ -1225,7 +1351,10 @@ test.each(fsevents ? ["fixture", "installed"] : ["fixture"])(
       fs.cpSync(fs.realpathSync(fsevents!), copy, { recursive: true });
     } else {
       // Keep the universal Mach-O case on hosts without this optional dependency.
-      write(join(copy, "package.json"), JSON.stringify({ name: "fsevents", version: "2.3.3", main: "fsevents.js" }));
+      write(
+        join(copy, "package.json"),
+        JSON.stringify({ name: "fsevents", version: "2.3.3", main: "fsevents.js", files: ["fsevents.node"] }),
+      );
       write(join(copy, "fsevents.js"), "module.exports = require('./fsevents.node')");
       const fat = Buffer.alloc(128);
       fat.writeUInt32BE(0xcafebabe);
@@ -1278,9 +1407,13 @@ test("review native guarded multi-platform loader accepts only target alternativ
   const dep = "child-" + tag;
   const fixture = () =>
     installedAddon(
-      { scripts: {}, optionalDependencies: { [dep]: "1.0.0" } },
+      { scripts: {}, napi: { binaryName: "child" }, optionalDependencies: { [dep]: "1.0.0" } },
       "if (platform === 'linux') require('./child.linux-x64-gnu.node');" +
-        "else { try { require('./child." + tag + ".node') } catch { require('" + dep + "') } }",
+        "else { try { require('./child." +
+        tag +
+        ".node') } catch { require('" +
+        dep +
+        "') } }",
       false,
     );
   const f = fixture();
@@ -1302,6 +1435,12 @@ test.each([
   "https.get(url, saveTool)",
   "input.pipe(fs.createWriteStream('bin/tool'))",
   "fetch(url).then(saveTool)",
+  "require('https').get(url)",
+  "axios.get(url)",
+  "tryDownloadBinary()",
+  "fetchBinary('bin/tool')",
+  "fs.writeFile('bin/tool', data)",
+  "execSync('curl -o bin/tool ...')",
 ])("review native custom executable download %s", (script) => {
   const f = installedAddon(
     { scripts: { postinstall: "node install.js" } },
@@ -1309,11 +1448,71 @@ test.each([
     false,
   );
   write(join(f.dir, "install.js"), script);
-  expect(f.check()).toContain("child");
+  expect(f.check()).toBeUndefined();
+  expect(fs.readFileSync(join(f.home, "dependency-inventory.json"), "utf8")).toContain('"customBehavior":"unknown"');
   const tool = f.put("bin/tool");
   fs.chmodSync(tool, 0o644);
-  expect(f.check()).toContain("child");
+  expect(f.check()).toBeUndefined();
   fs.chmodSync(tool, 0o755);
   expect(f.check()).toBeUndefined();
+  expect(installs(f.home)).toBe(2);
+});
+
+test.each(["writeFileSync('config.json', '{}')", "fetch(url)", "downloadBinary('bin/tool')"])(
+  "layers wrapper %s",
+  (script) => {
+    const f = installedAddon(
+      { bin: "index.js", scripts: { postinstall: "node install.js" } },
+      "spawn(path.join(__dirname,'bin','tool'))",
+      false,
+    );
+    write(join(f.dir, "install.js"), script);
+    expect(f.check()).toBeUndefined();
+  },
+);
+
+test("layers attribution requires a locked local entry and corroborated missing product", () => {
+  const f = ready();
+  const root = fs.realpathSync(join(f.cwd, "node_modules/typescript"));
+  const entry = join(root, "index.js");
+  const metadata = (version: string) =>
+    write(join(root, "package.json"), JSON.stringify({ name: "typescript", main: "index.js", version }));
+  const error = (file: string, issuer = entry) =>
+    "Error: Cannot find module './" +
+    file +
+    "'\nRequire stack:\n- " +
+    issuer +
+    "\n    at Object.<anonymous> (" +
+    issuer +
+    ":1:1)\n  code: 'MODULE_NOT_FOUND'";
+  const gap = (file: string, issuer = entry) => verificationGap(f, error(file, issuer));
+  const product = "bin/tool.node";
+  metadata("1.0.0");
+  write(entry, "require('./" + product + "')");
+  expect(gap(product)).toMatchObject({ name: "typescript", product });
+  expect(verificationGap(f, error(product).split("\n")[0]!)).toBeUndefined();
+  expect(gap(product, join(f.cwd, "app.js"))).toBeUndefined();
+  expect(gap("bin/other.node")).toBeUndefined();
+  for (const file of ["../tool.node", "cache/data.js", "config.js", "optional.node", "bin/key?token=SECRET"]) {
+    write(entry, "require('./" + file + "')");
+    expect(gap(file)).toBeUndefined();
+  }
+  write(entry, "try { require('./bin/tool.node') } catch {}");
+  expect(gap(product)).toBeUndefined();
+  write(entry, "require('./bin/tool.node')");
+  metadata("2.0.0");
+  expect(gap(product)).toBeUndefined();
+  metadata("1.0.0");
+  fs.symlinkSync(f.home, join(root, "bin"));
+  expect(gap(product)).toBeUndefined();
+  fs.unlinkSync(join(root, "bin"));
+  write(join(root, product), "present");
+  expect(gap(product)).toBeUndefined();
+});
+
+test("layers unknown custom behaviour remains unverified without commands", () => {
+  const f = installedAddon({ scripts: { install: "node --no-warnings install.cjs" } }, "spawn('bin/tool')", false);
+  expect(dependencyGate({ ...f, commands: [] }, false)).toBeUndefined();
+  expect(fs.readFileSync(join(f.home, "dependency-inventory.json"), "utf8")).toContain('"customBehavior":"unknown"');
   expect(installs(f.home)).toBe(2);
 });

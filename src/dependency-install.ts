@@ -590,6 +590,7 @@ interface Gate extends Tree {
   repo: string;
   commands: string[];
   output?: string[];
+  repairing?: boolean;
 }
 interface Request {
   kind: "project" | "change";
@@ -659,6 +660,9 @@ function nodeTarget(): Target {
 }
 
 // Only physical files inside this package can satisfy its declarations.
+function safeRelative(file: string) {
+  return /^(?:\.\/)?[\w@+-][\w@+./-]{0,199}$/.test(file) && !file.split("/").includes("..");
+}
 function localFile(root: string, relative: string) {
   if (!relative || path.isAbsolute(relative) || relative.split(/[\\/]/).includes("..")) return;
   const file = path.resolve(root, relative);
@@ -702,12 +706,7 @@ function compatible(file: string, target: Target, tagged: boolean) {
       } else if (buf.readUInt32LE() !== 0xfeedfacf || buf.readUInt32LE(4) !== cpu) return false;
     } else if (platform === "linux") {
       const machine = arch === "arm64" ? 183 : arch === "x64" ? 62 : -1;
-      if (
-        buf.readUInt32BE() !== 0x7f454c46 ||
-        buf[4] !== 2 ||
-        buf[5] !== 1 ||
-        buf.readUInt16LE(18) !== machine
-      )
+      if (buf.readUInt32BE() !== 0x7f454c46 || buf[4] !== 2 || buf[5] !== 1 || buf.readUInt16LE(18) !== machine)
         return false;
     } else return false;
     // Keep enough overlap for a split registration symbol (including ABI digits).
@@ -739,6 +738,7 @@ function compatible(file: string, target: Target, tagged: boolean) {
 }
 
 type Addon = {
+  napi?: { binaryName?: string; packageName?: string };
   binary?: { module_path?: string; module_name?: string; napi_versions?: number[] };
   optionalDependencies?: Record<string, string>;
 };
@@ -749,8 +749,7 @@ function nativeEvidence(
   data: Addon,
   target: Target,
   builder: string,
-  entrySource: string,
-  entryDir: string,
+  loader: string | undefined,
   required: boolean,
   bins: string[],
 ) {
@@ -768,34 +767,22 @@ function nativeEvidence(
     const file = localFile(dir, relative);
     return file && fs.statSync(file).mode & 0o111 && compatible(file, target, true);
   };
-  const failure = () =>
-    uncertain || !required ? "unknown native target, architecture or ABI" : "missing native build";
-  // napi-rs tries platform-specific local files and optional packages in turn.
-  // Untagged requires remain mandatory even when a platform alternative exists.
-  const platformFile = /[.-](?:android|openharmony|darwin|linux|win32|freebsd|openbsd|netbsd|aix|sunos)-[\w-]+\.node$/;
-  const alternatives: string[] = [];
-  let local = false;
-  for (const match of entrySource.matchAll(/require\(\s*['"](\.\/[^'"]+\.node)['"]\s*\)/g)) {
-    const file = match[1]!;
-    if (platformFile.test(file)) alternatives.push(file);
-    else if (!check(root, path.join(entryDir, file))) return failure();
-    else local = true;
-  }
-  const loader = alternatives.length > 0;
-  if (local && !loader) return;
-  if (loader) {
-    const suffixes = [platform + "-" + arch];
-    if (platform === "darwin") suffixes.push("darwin-universal");
-    if (platform === "linux") suffixes.push("linux-" + arch + "-" + (libc === "glibc" ? "gnu" : libc));
-    for (const file of alternatives) {
-      if (!suffixes.some((tag) => file.endsWith("." + tag + ".node") || file.endsWith("-" + tag + ".node"))) continue;
-      if (check(root, path.join(entryDir, file))) return;
-    }
-  }
+  const failure = (file: string) =>
+    (uncertain || !required ? "unknown native target, architecture or ABI" : "missing native build") +
+    " at " +
+    (safeRelative(file) ? file : "invalid package path");
   const gyp = source(root, "binding.gyp");
   const names = [...gyp.matchAll(/["']target_name["']\s*:\s*["']([\w.-]+)["']/g)].map((m) => m[1]!);
   if (!names.length) names.push(stem);
-  if (loader) return optionalBinding() ? undefined : failure();
+
+  // Only a declared napi-rs binding establishes this layout. Never parse a loader.
+  if (loader) {
+    const tag = platform + "-" + arch;
+    const suffix = platform === "linux" ? tag + "-" + (libc === "glibc" ? "gnu" : libc) : tag;
+    const local = loader + "." + suffix + ".node";
+    if (check(root, local) || (platform === "darwin" && check(root, loader + ".darwin-universal.node"))) return;
+    return optionalBinding() ? undefined : failure(local);
+  }
   const binary = data.binary;
   if (binary?.module_path || binary?.module_name) {
     if (
@@ -824,7 +811,7 @@ function nativeEvidence(
       /\{(?:node_abi|napi_build_version)\}/.test(binary.module_path),
     )
       ? undefined
-      : failure();
+      : failure(dir + "/" + binary.module_name + ".node");
   }
   if (bins.length && bins.every((bin) => executable(root, bin))) return;
   const config = source(root, "build/config.gypi");
@@ -859,11 +846,11 @@ function nativeEvidence(
       }
     }
   }
-  return optionalBinding() ? undefined : failure();
+  return optionalBinding() ? undefined : failure(bins.length ? "bin/" + stem : "build/Release/" + names[0] + ".node");
   function optionalBinding() {
-    const imports = new Set([...entrySource.matchAll(/require\(\s*['"]([^'"]+)['"]\s*\)/g)].map((m) => m[1]));
     for (const dep of Object.keys(data.optionalDependencies ?? {})) {
-      if (loader && !imports.has(dep)) continue;
+      if (loader && !dep.startsWith((data.napi?.packageName ?? name) + "-")) continue;
+      if (bins.length && !dep.startsWith("@esbuild/")) continue;
       const tokens = dep.split(/[-/]/);
       if (
         !packageName.test(dep) ||
@@ -893,6 +880,8 @@ function nativeEvidence(
         )
           continue;
         if (typeof meta.main === "string" && meta.main.endsWith(".node") && check(dir, meta.main)) return true;
+        // A napi-rs alternative must identify its own native entry.
+        if (loader) continue;
         if (names.some((n) => check(dir, n + ".node") || check(dir, "bin/" + n + ".node"))) return true;
         if (bins.length && executable(dir, "bin/" + stem)) return true;
       }
@@ -900,7 +889,7 @@ function nativeEvidence(
     return false;
   }
 }
-type PackageIdentity = { file: string; identity: string; name: string };
+type PackageIdentity = { file: string; identity: string; name: string; customBehavior?: "unknown" };
 type Evidence = PackageIdentity & { reason: string };
 function scriptEvidence(modules: string, previous: PackageIdentity[] = []) {
   const identities = new Map(previous.map((p) => [p.file, p]));
@@ -949,56 +938,53 @@ function scriptEvidence(modules: string, previous: PackageIdentity[] = []) {
     const scripts = data.scripts ?? {};
     const native = present(path.join(root, "binding.gyp"));
     const lifecycle = scripts.preinstall || scripts.install || scripts.postinstall;
-    if (
-      !native &&
-      !lifecycle &&
-      !data.binary &&
-      !(
-        typeof data.main === "string" &&
-        (data.main.endsWith(".node") || /require\(\s*['"][^'"]+\.node['"]/.test(source(root, data.main)))
-      )
-    )
-      return;
-    if (!identities.has(file)) identities.set(file, { file, name, identity });
+    const loader = data.napi?.binaryName;
+    const esbuild = name === "esbuild" && data.bin?.esbuild === "bin/esbuild" && data.optionalDependencies;
+    const nativeEntry = typeof data.main === "string" && data.main.endsWith(".node");
+    const monitored = native || lifecycle || data.binary || loader || nativeEntry || name === "fsevents" || esbuild;
+    if (monitored && !identities.has(file))
+      identities.set(file, { file, name, identity, ...(lifecycle && { customBehavior: "unknown" as const }) });
     const bins = targets(data.bin);
     const rootExport = data.exports?.["."] ?? data.exports;
     const exports = targets(rootExport).filter(
       (e) => !e.includes("*") && !e.endsWith(".d.ts") && e !== "./package.json",
     );
     const main = data.main;
-    if (
-      (main && !entry(root, main)) ||
-      bins.some((bin) => !entry(root, bin)) ||
-      (exports.length && !exports.some((e) => entry(root, e)))
-    ) {
-      report("missing main, exports or bin");
+    const absent =
+      (typeof main === "string" && main && !entry(root, main) && main) ||
+      bins.find((bin) => !localFile(root, bin)) ||
+      (exports.length && !exports.some((e) => entry(root, e)) && exports[0]);
+    if (absent) {
+      report("missing main, exports or bin at " + (safeRelative(absent) ? absent : "invalid package path"));
       return;
     }
+    if (!monitored) return;
     const implicit = native && !scripts.preinstall && !scripts.install && data.gypfile !== false;
     const builder = [scripts.preinstall, scripts.install, scripts.postinstall].join(" ");
-    const known = /\b(?:node-gyp(?:-build)?|node-pre-gyp|prebuild-install)\b/.test(builder);
-    const js = main || exports.find((e) => entry(root, e)) || "index.js";
-    const body = source(root, js) || source(root, js + ".js");
-    const installer = [...builder.matchAll(/\bnode\s+([\w./-]+\.js)\b/g)].map((m) => source(root, m[1]!)).join("\n");
-    const reference = /\.node['"`]|node-gyp-build|node-pre-gyp|require\(['"]bindings['"]/.test(body);
-    const script = builder + " " + installer;
-    const launches = /\b(?:spawn|spawnSync|execFile|execFileSync)\s*\(/;
-    const tools = [...body.matchAll(/\b(?:spawn|spawnSync|execFile|execFileSync)\s*\(\s*['"]((?:\.\/)?bin\/[^'"]+)['"]/g)]
-      .map((m) => m[1]!);
-    const generated =
-      /\b(?:download\w*|build-native|compile|node-gyp|writeFileSync|createWriteStream)\b/i.test(script) ||
-      ((launches.test(body) || bins.length > 0) && /\b(?:https?\.(?:get|request)|fetch)\s*\(/.test(script));
-    const fallback = body.match(
-      /try\s*\{[^{}]*\}\s*catch\s*(?:\([^)]*\))?\s*\{\s*module\.exports\s*=\s*require\(['"](\.\/[^'"]+\.js)['"]\)/,
+    const known = [scripts.preinstall, scripts.install, scripts.postinstall].some(
+      (command) =>
+        typeof command === "string" &&
+        /^(?:node-gyp(?:-build)?|node-pre-gyp|prebuild-install)(?:\s|$)/.test(command.trim()),
     );
-    if (fallback && localFile(root, path.join(path.dirname(js), fallback[1]!))) return;
-    if (js.endsWith(".node")) {
-      const addon = localFile(root, js);
-      if (!addon || !compatible(addon, target, false)) report("unknown native entry ABI or architecture");
+    const declared = nativeEntry
+      ? main
+      : name === "fsevents" && data.files?.includes("fsevents.node")
+        ? "fsevents.node"
+        : undefined;
+    if (declared) {
+      const addon = localFile(root, declared);
+      if (!addon || !compatible(addon, target, false))
+        report(
+          (addon ? "unknown native entry ABI or architecture" : "missing native entry") +
+            " at " +
+            (safeRelative(declared) ? declared : "invalid package path"),
+        );
       return;
     }
-    const customBuild = native && /\b(?:node|npm|pnpm|make|cmake|build)\b/.test(builder);
-    if (implicit || known || reference || data.binary || generated || customBuild) {
+    const binding = typeof loader === "string" && /^[\w-]+$/.test(loader) ? loader : undefined;
+    const explicitTarget =
+      native && data.gypfile === true && /["']target_name["']\s*:/.test(source(root, "binding.gyp"));
+    if (implicit || known || data.binary || binding || esbuild || explicitTarget) {
       const reason = nativeEvidence(
         root,
         modules,
@@ -1006,13 +992,12 @@ function scriptEvidence(modules: string, previous: PackageIdentity[] = []) {
         data,
         target,
         builder,
-        body,
-        path.dirname(js),
-        Boolean(implicit || known || reference || data.binary),
-        generated && !native && !known && !reference ? [...bins, ...tools] : [],
+        binding,
+        Boolean(implicit || known || data.binary || binding || esbuild),
+        esbuild ? bins : [],
       );
       if (reason) report(reason);
-    } else if (!main && !bins.length && !exports.length && !entry(root, "index")) report("unknown build output");
+    }
   }
   function walk(dir: string) {
     for (const child of directories(dir)) {
@@ -1253,6 +1238,8 @@ function reconcile(g: Gate) {
   const changed = difference(old, current);
   const missing = () => preflight(g).map((f) => directory.parse(f.installDir));
   const gaps = missing();
+  if (g.repairing && !changed.length && gaps.length)
+    throw new Stop("Missing dependency during repair. Restore the locked installation before resume.");
   const legacy = z.array(directory).parse(JSON.parse(read(marker) ?? "[]"));
   const grantFile = policyPath(g.projectRoot);
   const grantRaw = read(grantFile);
@@ -1274,8 +1261,11 @@ function reconcile(g: Gate) {
       delete monitored[dir];
     } else if (!journal.plan && !progress[dir]) {
       const { modules } = inspect({ ...g, policy: prior }, dir);
-      if (fs.existsSync(modules) && scriptEvidence(modules, state.packages).issues.length)
-        progress[dir] = { phase: "checking", input: state.target, ...state };
+      if (fs.existsSync(modules)) {
+        const evidence = scriptEvidence(modules, state.packages);
+        if (evidence.issues.length) progress[dir] = { phase: "checking", input: state.target, ...state };
+        else state.packages = evidence.packages;
+      }
     }
   }
   let plan = journal.plan;
@@ -1304,7 +1294,8 @@ function reconcile(g: Gate) {
       ]),
     ].sort();
   if (!needed.length && !changed.length && !plan) {
-    clear();
+    if (!g.repairing) clear();
+    if (Object.keys(monitored).length) atomicWrite(inventory, JSON.stringify(monitored));
     fs.rmSync(marker, { force: true });
     if (journal.previous || Object.keys(progress).length) {
       if (journal.previous) atomicWrite(baseline, JSON.stringify(current));
@@ -1393,4 +1384,209 @@ export function dependencyGate(g: Gate, _initial: boolean): string | undefined {
   } catch (e) {
     return e instanceof Stop ? e.message : "Cannot safely validate dependency files or installation";
   }
+}
+
+// The failed process supplies a hint, never a command or an authority. Only
+// corroborate a concrete use in the package's own installed entry point.
+type VerificationTree = Tree & { home: string; projectRoot: string; repo: string };
+export interface MissingProduct {
+  dir: string;
+  pkg: string;
+  name: string;
+  version: string;
+  entry: string;
+  product: string;
+  identity: string;
+  lock: string;
+  grant: string;
+}
+
+function physical(root: string, relative: string) {
+  let current = root;
+  for (const part of relative.split("/")) {
+    if (!part || part === "." || part === "..") return "unsafe";
+    current = path.join(current, part);
+    const stat = fs.lstatSync(current, { throwIfNoEntry: false });
+    if (!stat) return "missing";
+    if (stat.isSymbolicLink()) return "unsafe";
+    if (stat.isFile()) return current === path.join(root, relative) ? "file" : "unsafe";
+    if (!stat.isDirectory()) return "unsafe";
+  }
+  return "unsafe";
+}
+
+function installedEntry(g: VerificationTree, file: string, product: string) {
+  const grant = read(policyPath(g.projectRoot));
+  if (!grant) return;
+  const stored = JSON.parse(grant);
+  if (stored.repo !== fs.realpathSync(g.repo)) return;
+  const policy = Policy.parse(stored.policy);
+  const cwd = fs.realpathSync(g.cwd);
+  if (!file.startsWith(cwd + "/") || path.normalize(file) !== file) return;
+  const relative = file.slice(cwd.length + 1);
+  const match = /^((?:[\w-]+\/)*?)node_modules\/(.+)$/.exec(relative);
+  if (!match || physical(cwd, relative) !== "file") return;
+  const dir = match[1]!.slice(0, -1) || ".";
+  const { root, raw } = inspect({ ...g, policy }, dir);
+  const prefix = match[2]!;
+  const start = prefix.lastIndexOf("/node_modules/") + 1;
+  const nested = start ? start + "node_modules/".length : 0;
+  const parts = prefix.slice(nested).split("/");
+  const name = parts.slice(0, parts[0]?.startsWith("@") ? 2 : 1).join("/");
+  if (!packageName.test(name)) return;
+  const pkg = "node_modules/" + prefix.slice(0, nested) + name;
+  const entry = prefix.slice(nested + name.length + 1);
+  const base = path.join(root, pkg);
+  if (!safeRelative(entry) || !localFile(base, "package.json")) return;
+  const manifest = source(base, "package.json");
+  const meta = JSON.parse(manifest);
+  const version = meta.version;
+  if (meta.name !== name || typeof version !== "string" || !/^\d+\.\d+\.\d+[\w.+-]*$/.test(version)) return;
+  const bins = typeof meta.bin === "string" ? [meta.bin] : Object.values(meta.bin ?? {});
+  if (![meta.main ?? "index.js", ...bins].some((v) => typeof v === "string" && v.replace(/^\.\//, "") === entry))
+    return;
+  const packages = lockInfo(raw, policy);
+  const locked = packages[policy.manager === "npm" ? pkg : name + "@" + version];
+  if (locked?.version !== version || (locked.name && locked.name !== name)) return;
+  if (
+    policy.manager === "pnpm" &&
+    !prefix.startsWith(".pnpm/" + name.replace("/", "+") + "@" + version + "/node_modules/")
+  )
+    return;
+  const body = source(base, entry);
+  if (
+    !body ||
+    !safeRelative(product) ||
+    product !== path.normalize(product) ||
+    /(?:cache|config|optional|probe|\.json$)/i.test(product)
+  )
+    return;
+  const info: MissingProduct = {
+    dir,
+    pkg,
+    name,
+    version,
+    entry,
+    product,
+    identity: digest([manifest, body]),
+    lock: hash(raw),
+    grant: digest([grant, nodeTarget()]),
+  };
+  return { info, body, status: physical(base, product) };
+}
+
+export function verificationGap(g: VerificationTree, tail: string): MissingProduct | undefined {
+  try {
+    const module = /^Error: Cannot find module '(\.\/[\w./-]+)'\nRequire stack:\n- (\/[^\n]+)$/m.exec(tail);
+    const spawn = /^Error: (spawnSync|spawn) (\/[^\n]+) ENOENT$/m.exec(tail);
+    if (!!module === !!spawn) return;
+    const frame = tail
+      .split("\n")
+      .map((l) => /^\s+at (?:.*?\()?(?:file:\/\/)?(\/[^\n]+?):\d+:\d+\)?/.exec(l)?.[1])
+      .find(Boolean);
+    const file = module?.[2] ?? frame;
+    if (!file || !frame || file !== frame) return;
+    let product: string;
+    if (module) {
+      const request = module[1]!;
+      if (!tail.includes("code: 'MODULE_NOT_FOUND'") || request.includes("..") || !/\.(node|cjs|mjs|js)$/.test(request))
+        return;
+      product = request.slice(2);
+    } else {
+      if (
+        !spawn ||
+        !tail.includes("code: 'ENOENT'") ||
+        !tail.includes("path: '" + spawn[2] + "'") ||
+        !spawn[2]!.startsWith(path.dirname(file) + "/")
+      )
+        return;
+      product = spawn[2]!.slice(path.dirname(file).length + 1);
+      if (!/^(bin|dist|vendor|build)\//.test(product)) return;
+    }
+    const entryDir = path.dirname(file).split("/node_modules/").at(-1);
+    if (!entryDir) return;
+    const subdir = entryDir
+      .split("/")
+      .slice(entryDir.startsWith("@") ? 2 : 1)
+      .join("/");
+    const hit = installedEntry(g, file, subdir ? subdir + "/" + product : product);
+    if (hit?.status !== "missing") return;
+    const { body, info } = hit;
+    if (/\b(?:try|catch)\b/.test(body)) return;
+    const literal = JSON.stringify(product);
+    const normalized = body.replaceAll("'", '"').replace(/\s/g, "");
+    if (module) {
+      if (!normalized.includes('require("./' + product + '")')) return;
+    } else {
+      const args = product
+        .split("/")
+        .map((p) => JSON.stringify(p))
+        .join(",");
+      const use = spawn![1]!;
+      if (
+        ![literal, args].some(
+          (a) =>
+            normalized.includes(use + "(path.join(__dirname," + a + ")") ||
+            normalized.includes(use + '(require("path").join(__dirname,' + a + ")"),
+        )
+      )
+        return;
+    }
+    const baseline: Snapshot = JSON.parse(read(path.join(g.home, "dependency-baseline.json")) ?? "{}");
+    if (baseline[info.dir]?.lock !== info.lock) return;
+    if (baseline[info.dir]?.manifest !== hash(read(path.join(g.cwd, info.dir, "package.json")) ?? "")) return;
+    return info;
+  } catch {
+    return;
+  }
+}
+
+export function repairNote(gap: MissingProduct) {
+  return (
+    "Verification needs " +
+    gap.name +
+    "@" +
+    gap.version +
+    " in " +
+    gap.dir +
+    " (missing " +
+    gap.product +
+    "). Repair the same locked package and resume to rerun approved checks. Install scripts remain disabled."
+  );
+}
+export function recheckProduct(g: VerificationTree, gap: MissingProduct) {
+  try {
+    // Only a new baseline published by the ordinary approval gate can retire
+    // the original locked package. A replaced file alone cannot do this.
+    const baseline: Snapshot = JSON.parse(read(path.join(g.home, "dependency-baseline.json")) ?? "{}");
+    if (baseline[gap.dir]?.lock !== gap.lock) return "replanned";
+    const current = installedEntry(g, path.join(fs.realpathSync(g.cwd), gap.dir, gap.pkg, gap.entry), gap.product);
+    if (!current || !isDeepStrictEqual(current.info, gap) || current.status === "unsafe") return "changed";
+    return current.status;
+  } catch {
+    return "changed";
+  }
+}
+
+// A changed candidate needs explicit review. This token can only confirm the
+// dependency change. runVerify still requires its own current approval.
+export function reviewRepairInputs(
+  g: VerificationTree,
+  gap: MissingProduct,
+  before: string,
+  after: string,
+  missing: boolean,
+) {
+  if (before === after) {
+    for (const file of [requestPath(g.home), approvalPath(g.home)]) fs.rmSync(file, { force: true });
+    return;
+  }
+  const changes = [{ dir: gap.dir, action: "recheck", install: false, name: gap.name, before, after }];
+  const inputs = digest([changes, snapshot(g), read(policyPath(g.projectRoot))]);
+  const req: Request | undefined = JSON.parse(read(requestPath(g.home)) ?? "null");
+  if (req?.kind !== "change" || req.inputs !== inputs || !isDeepStrictEqual(req.changes, changes))
+    return request({ ...g, commands: [] }, "change", null, inputs, changes);
+  if (read(approvalPath(g.home)) !== dependencyConsent(g.home, g.projectRoot, g.repo).token)
+    return "Dependency change approval required. Inspect with status --dependencies before resume.";
+  if (!missing) for (const file of [requestPath(g.home), approvalPath(g.home)]) fs.rmSync(file, { force: true });
 }
