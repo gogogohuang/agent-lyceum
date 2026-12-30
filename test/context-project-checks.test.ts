@@ -25,6 +25,20 @@ it.each(["configuration.md", "configuration.zh-TW.md"])("loads the provider name
   }
 });
 
+it("runs the quick checks before the full suite without replacing it", () => {
+  const { scripts } = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
+  expect(scripts.pretest).toBe("npm run test:quick");
+  expect(scripts.test).toBe("vitest run");
+  const [command, action, ...files] = scripts["test:quick"].split(" ");
+  expect([command, action]).toEqual(["vitest", "run"]);
+  expect(files).toEqual(expect.arrayContaining([
+    "test/review-cli.test.ts",
+    "test/web-console-coverage.test.ts",
+    "test/context-project-checks.test.ts",
+  ]));
+  for (const file of files) expect(fs.existsSync(path.join(root, file)), file).toBe(true);
+});
+
 it("runs Linux and macOS independently on pull requests and pushes to main", () => {
   const workflow = parse(fs.readFileSync(path.join(root, ".github/workflows/ci.yml"), "utf8"));
   expect(workflow.on).toHaveProperty("pull_request", null);
