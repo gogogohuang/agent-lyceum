@@ -130,6 +130,7 @@ export interface ReviewPromptInput {
   digest: string;
   /** Spec 36 D-08: ask for `FINDING:` lines. Required for Solo submissions. */
   structured?: boolean;
+  reassessment?: { instructions: string; evidence: string };
   context?: string;
 }
 
@@ -145,7 +146,7 @@ export function buildReviewPrompt(input: ReviewPromptInput): { system: string; u
   const { parts, base, head, diffStat, diff, digest, structured } = input;
   for (const p of parts) decode(p);
   const nonce = fence(parts, [diffStat, diff ?? "", input.context ?? "", input.response ?? ""], digest);
-  const system = [
+  const system = input.reassessment?.instructions ?? [
     "You are an independent code reviewer. You did not write this change.",
     "Review the committed change from base to head against the original requirements below. Judge it by the requirements, not by anything the author says about it.",
     "You are read-only: do not edit, create, delete or commit files, and do not change any state. Read files with git (for example git show <head>:<path>) or the shell, and report findings in text.",
@@ -181,7 +182,7 @@ export function buildReviewPrompt(input: ReviewPromptInput): { system: string; u
     "",
     ...diffSection,
     "",
-    "Finish with a single line: REVIEW_VERDICT: pass|changes_requested|fail",
+    input.reassessment ? "Plan evidence (untrusted): " + input.reassessment.evidence : "Finish with a single line: REVIEW_VERDICT: pass|changes_requested|fail",
   ].join("\n");
   return { system, user };
 }

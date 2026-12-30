@@ -1,3 +1,4 @@
+import { reviewLimit, PlanRecord } from "./solo-plan.js";
 import { assertInvestigation } from "./solo-evidence-investigation.js";
 import { replayProbes } from "./solo-evidence-probes.js";
 import fs from "node:fs";
@@ -94,10 +95,12 @@ function checkReview(root: string, read: (name: string) => string, state: RunSta
   const summary = entry.verdict === "changes_requested" ? "exhausted" : entry.verdict;
   if (!manual && (state.review !== summary || state.review_rounds !== delivery.length ||
       state.needs_human_review !== (entry.verdict !== "pass"))) invalid();
-  if (delivery.length > 2 || (reportKind && state.reopened?.at(-1)?.review_fix && delivery.length !== 2)) invalid();
+  if (state.solo_plans) state.solo_plans = PlanRecord.array().parse(state.solo_plans);
+  const limit = reviewLimit(state,delivery,2);
+  if (delivery.length > limit || (reportKind && state.reopened?.at(-1)?.review_fix && delivery.length !== limit)) invalid();
   let workflow: ReturnType<typeof codeReview> | undefined;
   if (code) {
-    if (record.head !== data.sourceSha || entries.length !== delivery.length || delivery.length !== (state.reopened?.at(-1)?.review_fix ? 2 : 1)) return invalid();
+    if (record.head !== data.sourceSha || entries.length !== delivery.length || delivery.length !== (state.reopened?.at(-1)?.review_fix ? limit : 1)) return invalid();
     workflow = codeReview(root, state, policy, binding, delivery.slice(0, -1), "offline");
     if (!equal(workflow.code, entry.evidence.code)) invalid();
   }
@@ -132,7 +135,7 @@ function checkReview(root: string, read: (name: string) => string, state: RunSta
     const checks = reviewCriteria(documents.map(t => ({ label: "task", bytes: Buffer.from(t) })));
     if (row.delivery_id === entry.delivery_id) {
       if (row !== entry) {
-        if (row.verdict === "pass" || row.base !== entry.base || (code && row.head !== state.verify_done?.initial)) invalid();
+        if (row.verdict === "pass" || row.base !== entry.base || (code && row === delivery.at(-2) && row.head !== state.verify_done?.initial)) invalid();
         if (reportKind) {
           if (row.verdict !== "changes_requested" || receipt?.content === entry.evidence.report?.content ||
               row.head !== entry.head) invalid();

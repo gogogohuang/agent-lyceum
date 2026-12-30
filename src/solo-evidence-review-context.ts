@@ -1,3 +1,4 @@
+import { reviewLimit } from "./solo-plan.js";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -47,10 +48,10 @@ function receipt(binding:EvidenceBinding,snapshotId:string,prompt:string) {
 export function resolvePrior(root:string,state:RunState,policy:EvidencePolicy,binding:EvidenceBinding,entries:LedgerEntry[],mode?:"offline"):FindingContext {
   const marker=state.verify_done;
   const deliveryId=state.deliveries?.at(-1);
-  const entry=entries[0];
+  const entry=entries.at(-1);
   const {data}=binding;
   requireValid(marker && marker.epoch===data.epoch && marker.nonce===data.nonce && state.run_id===data.run &&
-    state.reopened?.at(-1)?.review_fix && deliveryId && entries.length===1 && entry?.v===2 && entry.evidence?.code &&
+    state.reopened?.at(-1)?.review_fix && deliveryId && entries.length===reviewLimit(state,entries,2)-1 && entry?.v===2 && entry.evidence?.code &&
     !entry.evidence.report && independentSoloReviewer(entry, state) &&
     /^[\w-][\w.-]*$/.test(entry.review_id) && isRealDir(path.join(root,"reviews")));
   const pointer=entry.evidence.code;
@@ -59,7 +60,6 @@ export function resolvePrior(root:string,state:RunState,policy:EvidencePolicy,bi
   const index=entry.evidence.verify_index-1;
   const record=state.verify?.[index];
   requireValid(pointer.epoch===data.epoch-1 && isDeepStrictEqual(policy,frozen.policy) &&
-    isDeepStrictEqual(pointer,receipt(frozen.binding,pointer.snapshotId,instructions(frozen.binding,deliveryId))) &&
     old.run===data.run && old.repo===data.repo && old.baseSha===data.baseSha && old.sourceSha===marker.initial &&
     data.followups.length===data.epoch-1 && old.task===data.task && isDeepStrictEqual(old.followups,data.followups.slice(0,-1)) &&
     old.tree===entry.evidence.tree && old.verifyIndex===index && index===marker.verifyBase-1 &&
@@ -68,7 +68,24 @@ export function resolvePrior(root:string,state:RunState,policy:EvidencePolicy,bi
   const reply=read(path.join(root,"reviews",entry.review_id+".md"),262144);
   const context={policy,binding,deliveryId,reviewedHead:marker.initial,prior:{entry,reply}};
   findingTargets(context);
-  requireValid(!/^\s*RETESTS\b/im.test(reply) && !evidenceError(reply,entry.verdict,{
+  // Reconstruct each previous review against its own snapshot, including
+  // the prior RETESTS proof when that version was itself a correction.
+  const earlier=entries.slice(0,-1);
+  const previous=earlier.at(-1);
+  if(previous?.v===2 && previous.evidence){
+    const historical:RunState={
+      ...state, reopened:state.reopened?.slice(0,-1), verify:state.verify?.slice(0,index+1),
+      result_branch:{...state.result_branch!,head:entry.head,base:entry.base},
+      verify_done:{...marker,...pointer,phase:"accepted",initial:previous.head,verifyBase:previous.evidence.verify_index},
+      solo_plans:state.solo_plans?.map(p=>p.delivery===deliveryId?{...p,attempts:p.attempts.slice(0,-1)}:p),
+    };
+    const review=codeReview(root,historical,policy,frozen.binding,earlier,mode);
+    requireValid(isDeepStrictEqual(pointer,review.code) && !review.check(reply,entry.verdict));
+  } else {
+    requireValid(!earlier.length && !/^\s*RETESTS\b/im.test(reply) &&
+      isDeepStrictEqual(pointer,receipt(frozen.binding,pointer.snapshotId,instructions(frozen.binding,deliveryId))));
+  }
+  requireValid(!evidenceError(reply,entry.verdict,{
     head:entry.head,tree:old.tree,input_digest:entry.input_digest,verify_digest:entry.evidence.verify_digest,
     verify_index:index+1,required:criteria([old.task,...old.followups].map(text=>({label:"task",bytes:Buffer.from(text)}))),
   },entry.review_id,data.repo,record.commands.length,undefined,mode));

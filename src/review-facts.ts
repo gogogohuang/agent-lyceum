@@ -1,3 +1,4 @@
+import { reviewLimit } from "./solo-plan.js";
 import { isCommitId } from "./attribution.js";
 import { RUNTIMES } from "./schema.js";
 import { quotaReviewAction } from "./review-quota.js";
@@ -13,7 +14,7 @@ import { evaluateReviewGate, type GateFacts, type GateReason } from "./delivery-
 import type { LedgerEntry } from "./review-ledger.js";
 import { NAME_RE } from "./paths.js";
 import { responseEvidence, collectRequirements, diffOrUndefined, inputDigest, type RequirementPart, RequirementsNotText, RequirementsTooLarge } from "./review-input.js";
-import { independentSoloReviewer, ledgerPath, readLedger } from "./review-ledger.js";
+import { deliveryEntries, independentSoloReviewer, ledgerPath, readLedger } from "./review-ledger.js";
 import { loadRunState, type RunState } from "./run-store.js";
 import { readWakeMetricsForRun, roundFromWakeId } from "./wake-metrics-read.js";
 
@@ -178,7 +179,9 @@ export function collectFacts(input: { home: string; project: string; implRunId: 
     // Solo always verifies. Only an explicit cross-runtime policy restricts the chosen reviewer.
     policy.verifyRequired = true;
     none.facts.verifyRequired = true;
-    none.facts.solo = { delivery: state.deliveries?.at(-1), retryLimit: project.pipeline.enabled ? Math.min(2, project.pipeline.maxReviewRounds) : 2 };
+    const delivery = state.deliveries?.at(-1);
+    const rows = deliveryEntries(ledger.entries, state.run_id, delivery);
+    none.facts.solo = { delivery, retryLimit: project.pipeline.enabled ? reviewLimit(state, rows, project.pipeline.maxReviewRounds) : 2 };
   }
   const lead = state.solo_agent ?? project.lead;
   const implRuntimes = implRuntimesOf(state, project, runDir);

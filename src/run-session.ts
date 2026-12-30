@@ -1,3 +1,4 @@
+import { currentPlan } from "./solo-plan.js";
 import { revisionProblem, revisionQuestion } from "./revision-workflow.js";
 import { askChoice, readChoice, saveChoice, type InstanceChoice } from "./instance-choice.js";
 import { captureRunModels } from "./recovery-models.js";
@@ -3012,6 +3013,11 @@ export class RunSession {
       }
     };
     assertSaved();
+    const correction = state.solo_agent && state.reopened?.at(-1)?.review_fix ? currentPlan(state) : undefined;
+    if (correction) {
+      correction.status = "verify";
+      this.saveState();
+    }
     const out = await runVerify(verify, runDir, state.verify, { cwd, project, workspace: this.leadSpace, access: { home: project.home, isolated: !!state.isolated, root: this.leadSpace?.root }, signal: this.opts.signal, ...this.opts.verifyTiming }, {
       sandbox: (name, applied) => log("sandbox", { role: "verify", command: name, applied }),
       start: (name) => log("verify-start", { name }),
@@ -3045,7 +3051,7 @@ export class RunSession {
     const cmp = compareWithLastRejection({ source, fingerprint: must(failed.fingerprint, "failure fingerprint"), hash: diffHash, worktree: this.leadSpace !== undefined, records: state.verify, rejected: state.verify_rejected });
     const segment = state.reopened?.length ?? 0;
     const left = verify.max_rejections - used;
-    const action = saved ? "limit" : repeatAction(cmp, { counted, stoppedBefore: stoppedInSegment(state.verify, source, segment), left });
+    const action = saved || correction ? "limit" : repeatAction(cmp, { counted, stoppedBefore: stoppedInSegment(state.verify, source, segment), left });
     log("verify-repeat", { source, name: failed.name, fingerprint: failed.fingerprint, previous: cmp.previous ?? null, same_fingerprint: cmp.sameFingerprint, hash: cmp.hash, action, rejections_left: left });
     if (action === "limit") {
       const note = `Verification failed after ${used} rejection(s): \`${failed.name}\` (\`${spec.run}\`) ${describeFailure(failed, spec.timeout_sec)}; see ${failed.log}. Reported as partial; the lead's report is kept as written.`;

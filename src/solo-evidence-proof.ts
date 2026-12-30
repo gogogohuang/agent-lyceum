@@ -1,3 +1,4 @@
+import { reviewLimit } from "./solo-plan.js";
 import { codeReview } from "./solo-evidence-review-context.js";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -97,7 +98,8 @@ export function workflowReview(dir: string, state: RunState | undefined, head: s
   if (marker.phase !== "accepted" || data.run !== state.run_id ||
       data.verifyIndex !== (state.verify?.length ?? 0) - 1 || verify !== JSON.stringify(state.verify?.at(-1)))
     throw Error("Stale report verification");
-  if (prior.length > 1 || (state.reopened?.at(-1)?.review_fix && prior.length !== 1))
+  const expected = reviewLimit(state,prior,2)-1;
+  if (prior.length > expected || (state.reopened?.at(-1)?.review_fix && prior.length !== expected))
     throw Error("Missing or unexpected previous report review");
   const current = reportReview({ policy, binding, report }, marker.snapshotId!);
   for (const entry of prior) {

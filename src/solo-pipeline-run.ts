@@ -1,3 +1,5 @@
+import { currentPlan, reviewLimit } from "./solo-plan.js";
+import { prepareCorrection, finishPlan } from "./solo-plan-run.js";
 import { matchesBusyHistory, quotaReviewAction, reviewBinding, reviewRecovery, reviewerSettings } from "./review-quota.js";
 import { realpathSync } from "node:fs";
 import { readSnapshot } from "./solo-evidence-finalize.js";
@@ -25,6 +27,7 @@ export interface PipelineRunDeps {
   followup(text: string): Promise<{ ok: true } | { ok: false; detail: string }>;
   record(event: string, data: Record<string, unknown>): void;
   signal?: AbortSignal;
+  planInvoker?: SubmitOptions["invoker"];
   /** Test seam: replaces `submitReview`. */
   submit?: (o: SubmitOptions) => ReturnType<typeof submitReview>;
 }
@@ -47,6 +50,7 @@ export async function runPipelineReview(d: PipelineRunDeps): Promise<LoopResult>
   const submit = d.submit ?? submitReview;
   let skillIssue: string | undefined;
   let submitted = false;
+  let reserved = 0;
   let busy = false;
   let binding: string | undefined;
   function currentSnapshot() {
@@ -97,7 +101,9 @@ export async function runPipelineReview(d: PipelineRunDeps): Promise<LoopResult>
     ? { review: "pass", rounds: busyRetry ? initial.review_rounds! + 1 : 1, needsHumanReview: false }
     : await driveReviewLoop({
     implRunId: d.implRunId,
-    priorRounds: busyRetry ? initial.review_rounds : 0,
+    priorRounds: busyRetry ? initial.review_rounds : currentEntries().length,
+    reserved: () => reserved,
+    plan: round => prepareCorrection(d,round,readStoredReply),
     reviewOnly: !!action || !!history || !!initial.wakes.at(-1)?.timeout_result,
     maxRounds: Math.min(2, d.maxRounds),
     readHead: () => loadRunState(d.runDir).result_branch?.head,
@@ -108,13 +114,25 @@ export async function runPipelineReview(d: PipelineRunDeps): Promise<LoopResult>
     readLedger: () => {
       const state = loadRunState(d.runDir);
       const all = checkedLedger(d.runDir, state, readLedger(ledgerPath(d.home, d.project)));
-      return deliveryEntries(all, d.implRunId, state.deliveries?.at(-1)).map(row => ({
+      const rows = deliveryEntries(all, d.implRunId, state.deliveries?.at(-1));
+      reserved = Math.max(0, reviewLimit(state, rows, d.maxRounds) - 2);
+      return rows.map(row => ({
         ...row, content: row.v === 2 ? row.evidence?.report?.content : undefined,
       }));
     },
     submit: async () => {
       if (replayHistory) throw new Error("Cannot resubmit a completed history review");
-      binding = reviewBinding(loadRunState(d.runDir));
+      const state = loadRunState(d.runDir);
+      const correction = currentPlan(state);
+      if (correction) {
+        const last = correction.attempts.at(-1);
+        const target = collectFacts(d).target;
+        if (!last || !target || target.verify_index <= last.verifyBase)
+          return { ok: false, detail: "verify-stale: missing fresh correction verification" };
+        correction.status = "review";
+        saveRunState(d.runDir, state);
+      }
+      binding = reviewBinding(state);
       const r = await submit({ busyRetry, home: d.home, project: d.project, implRunId: d.implRunId, reviewer: d.reviewer, signal: d.signal, structured: true });
       if (r.ok) submitted = true;
       else { skillIssue = r.skillIssue; busy = r.busy === true; }
@@ -153,6 +171,12 @@ export async function runPipelineReview(d: PipelineRunDeps): Promise<LoopResult>
   }
   if (state.verify_done && state.result_branch) {
     result.rounds = deliveryEntries(readLedger(ledgerPath(d.home, d.project)).entries, d.implRunId, state.deliveries?.at(-1)).length;
+  }
+  if (currentPlan(state)) {
+    const rows = currentEntries();
+    result.rounds = rows.length;
+    const latest = rows.at(-1);
+    finishPlan(state, result, latest && readStoredReply(d.runDir, latest));
   }
   state.review_rounds = result.rounds;
   state.review = result.review;

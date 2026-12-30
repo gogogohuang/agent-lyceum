@@ -381,6 +381,14 @@ describe("solo pipeline", { timeout: 120_000 }, () => {
     const reject = { agent: "qa-member", result: "FINDING: blocking in-scope | add tests\nREVIEW_VERDICT: changes_requested" };
     const t = setup({ calls: [
       done({ "src/web/new.txt": "x" }), reject, done({ "src/web/fix.txt": "y" }), reject,
+      { agent: "qa-member", result: JSON.stringify({
+        originalPlan:"missing",basis:"task requests a file",decisions:"none",design:"retain file, add coverage",
+        checks:["task","followup-1"].map(id=>({id,diff:"file added",tests:"checks pass but coverage missing"})),
+        findings:["1.1","2.1"].map(id=>({id,status:"unresolved",cause:"implementation",evidence:"tests missing"})),
+        decision:"keep",authority:"confirmed",reason:"in scope",next:"add regression tests",affected:["task"],
+        regression:"read file",risks:"coverage",options:[],recommendation:"test the file",
+      }) },
+      done({ "src/web/test.txt": "first" }), reject, done({ "src/web/test.txt": "second" }), reject,
       done(changed ? { "src/web/new.txt": "z" } : {}), { agent: "qa-member", result: "REVIEW_VERDICT: pass" },
     ] });
     initGitRepo(env.repo);
@@ -392,7 +400,7 @@ describe("solo pipeline", { timeout: 120_000 }, () => {
 
     const first = t.sync(["run", "add a file", "--agent", "fe-member", "-p", "demo"]);
     expect(first.out, first.err).toContain("Skipping fallback codex");
-    expect(first.out, first.err).toContain("review: exhausted (2 rounds)");
+    expect(first.out, first.err).toContain("review: exhausted (4 rounds)");
     const previous = lastRun();
     const manual = t.sync(["review", "submit", previous.run_id, "--reviewer", "qa-member", "-p", "demo"]);
     expect(manual.code).not.toBe(0);
@@ -415,8 +423,8 @@ describe("solo pipeline", { timeout: 120_000 }, () => {
     expect(lastRun().wakes.at(-1)?.runtime).toBe("claude-code");
     const report = t.sync(["eval", "tasks", "--run", previous.run_id, "-p", "demo", "--json"]);
     expect(JSON.parse(report.out).tasks[0]).toMatchObject({
-      changesRequested: 2, verification: "pass", review: "pass",
-      pipeline: { rounds: 1, changesRequested: 0, historicalVerdicts: ["changes_requested", "changes_requested", "pass"] },
+      changesRequested: 4, verification: "pass", review: "pass",
+      pipeline: { rounds: 1, changesRequested: 0, historicalVerdicts: ["changes_requested", "changes_requested", "changes_requested", "changes_requested", "pass"] },
     });
 
     env.editProjectYaml(y => y.replace("    runtime: codex\n    can_message", "    runtime: claude-code\n    can_message"));

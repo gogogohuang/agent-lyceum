@@ -1,3 +1,4 @@
+import { runPipelineReview } from "../src/solo-pipeline-run.js";
 import fs from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -18,7 +19,7 @@ import { bindEvidence, evaluate, type EvidencePolicy } from "../src/solo-evidenc
 import { advanceJournal } from "../src/solo-evidence-journal.js";
 import { runProbes, serializeProbes } from "../src/solo-evidence-probes.js";
 
-for (const fix of [false,true]) it("authenticates code review at submit and readback, fix="+fix,async ({onTestFinished})=>{
+for (const fix of [false,true,"plan"]) it("authenticates code review at submit and readback, fix="+fix,async ({onTestFinished})=>{
   const f=makeReviewFixture();
   onTestFinished(()=>{f.env.cleanup();});
   const opts={home:f.env.home,project:"demo",implRunId:f.runId,reviewer:"fe-member"};
@@ -35,14 +36,14 @@ for (const fix of [false,true]) it("authenticates code review at submit and read
       s.schema_version=6;
       s.workflow={name:"fix",accepted:[]};
       s.deliveries=[hash];
-      if(epoch===2) s.reopened=[{at:"now",review_fix:true}];
-      s.verify_done={nonce,epoch,initial:epoch===1?f.base:f.head,verifyBase:epoch-1,digest:hash,phase:"accepted",snapshotId:digestOf(epoch)};
+      if(epoch>1) s.reopened=Array.from({length:epoch-1},()=>({at:"now",review_fix:true}));
+      s.verify_done={nonce,epoch,initial:epoch===1?f.base:s.verify![epoch-2]!.head!,verifyBase:epoch-1,digest:hash,phase:"accepted",snapshotId:digestOf(epoch)};
     });
     const state=loadRunState(root);
     const v=state.verify!.at(-1)!;
     const tree=v.diff_hash!;
     const binding=bindEvidence(policy,{run:f.runId,epoch,nonce,delivery:String(epoch),repo:fs.realpathSync(f.env.repo),
-      sourceSha:v.head!,baseSha:f.base,tree,task:fs.readFileSync(path.join(root,"task.md"),"utf8"),followups:epoch===1?[]:["fix"],
+      sourceSha:v.head!,baseSha:f.base,tree,task:fs.readFileSync(path.join(root,"task.md"),"utf8"),followups:Array.from({length:epoch-1},(_,i)=>fs.readFileSync(path.join(root,"followups",i+1+".md"),"utf8")),
       criteria:[{id:"AC1",label:"works"}],dependenciesDigest:hash,node:"22",platform:"linux",arch:"x64",
       environmentDigest:hash,fixturesDigest:digestOf([tree,[]]),commands:commands.map(c=>({id:c.name,digest:digestOf(c)})),
       verifyIndex:epoch-1,verifyDigest:digestOf(v),reportDigest:sha("review")});
@@ -103,6 +104,43 @@ for (const fix of [false,true]) it("authenticates code review at submit and read
   expect(await submit("pass")).toMatchObject({ok:false,reason:"verify-stale"});
   fs.writeFileSync(sidecar,proof.bytes);
   for(const mode of ["missing","swap"]) expect(await submit(mode)).toMatchObject({ok:false,reason:"invalid-evidence"});
+  if(fix==="plan"){
+    f.env.editProjectYaml(y=>y+"\nsolo: {pipeline: {enabled: true, reviewer: fe-member}}\n");
+    f.setState(s=>{s.outcome="completed";});
+    expect(await submit("reject")).toMatchObject({ok:true,entry:{verdict:"changes_requested"}});
+    let epoch=2;
+    const result=await runPipelineReview({...opts,runDir:f.runDir,maxRounds:2,record(){},
+      planInvoker:async ({userPrompt})=>{
+        const {required}=JSON.parse(/^Plan evidence .+?: (.+)$/m.exec(userPrompt)![1]!);
+        return reply(JSON.stringify({originalPlan:"missing",basis:"task",decisions:"none",design:"test changes",
+          checks:required.map((id:string)=>({id,diff:"incorrect file",tests:"unit passed"})),
+          findings:["1.1","2.1"].map(id=>({id,status:"recurring",cause:"implementation",evidence:"read file"})),
+          decision:"adjust",authority:"confirmed",reason:"incorrect content",next:"rewrite",affected:["task"],
+          regression:"read file",risks:"coverage",options:[],recommendation:"rewrite"}));
+      },
+      followup:async instruction=>{
+        const head=loadRunState(root).result_branch!.head;
+        fs.writeFileSync(path.join(root,"followups",epoch+".md"),instruction);
+        f.fix(file,"revision "+(++epoch)+"\n");
+        const next=stage(epoch);
+        const run={...input,binding:next,findings:[{id:"a",head,mutant:head,disputed:true}]};
+        const probe=serializeProbes(run,runProbes(run,r=>{
+          const passed=r.phase!=="mutation";
+          return {requestDigest:digestOf(r),exit:passed?0:1,assertions:r.names.map(name=>({name,passed}))};
+        }));
+        advanceJournal(root,epoch,{epoch,nonce:next.data.nonce,stageDigest:hash,mailDigest:hash},
+          {phase:"intent",tree:next.data.tree,report:"fixed",verify:null,inputsDigest:next.bindingId,probePin:probe.pin});
+        fs.writeFileSync(path.join(root,"evidence-probes-"+epoch+".json"),probe.bytes);
+        return {ok:true};
+      },
+      submit:()=>submit(epoch===3?"reject":"pass"),
+    });
+    expect(result).toMatchObject({review:"pass",rounds:4});
+    expect(collectFacts(opts).facts.solo?.error).toBeUndefined();
+    fs.appendFileSync(sidecar," ");
+    expect(collectFacts(opts).facts.solo?.error).toBeTruthy();
+    return;
+  }
   expect(await submit("pass")).toMatchObject({ok:true,entry:{verdict:"pass"}});
   expect(collectFacts(opts).facts.solo?.error).toBeUndefined();
   expect(await submit("pass")).toMatchObject({ok:false,reason:"retry-limit"});

@@ -1,3 +1,4 @@
+import { PlanRecord, type Plan } from "./solo-plan.js";
 import type { InstanceChoice } from "./instance-choice.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -178,6 +179,7 @@ export interface RunState {
   skill_delivery_issues?: Record<string, string>;
   /** Why `review` is `skipped` (spec 36 D-11). Absent otherwise and on older runs. */
   review_reason?: string;
+  solo_plans?: Plan[];
   review_rounds?: number;
   workflow?: WorkflowState;
   verify_done?: z.infer<typeof EvidenceMarker>;
@@ -369,6 +371,7 @@ const WireState = z
     selection_block: z.string().regex(/^[123]:[a-f0-9]{64}$/).optional(),
     skill_delivery_issues: z.record(z.string(), z.string()).optional(),
     review_reason: z.string().optional(),
+    solo_plans: z.array(PlanRecord).optional(),
     review_rounds: z.number().int().nonnegative().optional(),
     workflow: WorkflowState.optional(),
     verify_done: EvidenceMarker.optional(),
