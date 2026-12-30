@@ -26,11 +26,18 @@ export type Delivery = {
     gate: "passed" | "rejected" | "not_required" | "unknown";
     head?: string;
   };
+  details?: {
+    files?: number;
+    gateReason?: string;
+    reviewerRuntime?: string;
+    checks?: { name: string; passed: boolean; result: string }[];
+  };
 };
 
 export interface DeliveryFacts {
   project: string;
   run: Pick<RunReport, "run_id" | "solo_agent" | "skill_issue" | "state" | "end_reason" | "outcome_verified" | "outcome" | "quota_due_at" | "review" | "needs_human_review" | "review_recovery" | "review_failure">;
+  checks?: Details["checks"];
   branch?: string;
   files?: number;
   policy: { verify_configured: boolean; review_required: boolean; in_run_review: boolean };
@@ -78,19 +85,23 @@ const messages = {
 } as const;
 type Reason = keyof typeof messages;
 type Evidence = Delivery["evidence"];
+type Details = NonNullable<Delivery["details"]>;
 
-function review(f: DeliveryFacts, gate: GateFacts, e: Evidence): Reason | undefined {
+function review(f: DeliveryFacts, gate: GateFacts, e: Evidence, details: Details): Reason | undefined {
   const result = evaluateReviewGate(gate);
   if (result.ok) {
+    details.reviewerRuntime = result.entry.reviewer_runtime;
     e.review = e.gate = "passed";
     return;
   }
   e.gate = "rejected";
+  details.gateReason = result.reason;
   switch (result.reason) {
     case "no-entry":
       if (f.policy.in_run_review || !f.policy.review_required) {
         e.review = f.policy.in_run_review ? "passed" : "not_required";
         e.gate = "not_required";
+        delete details.gateReason;
         return;
       }
       e.review = "missing";
@@ -114,7 +125,7 @@ function review(f: DeliveryFacts, gate: GateFacts, e: Evidence): Reason | undefi
   return f.submit_refusal ? "review_unavailable" : "review_pending";
 }
 
-function assess(f: DeliveryFacts, e: Evidence): Reason {
+function assess(f: DeliveryFacts, e: Evidence, details: Details): Reason {
   const g = f.gate;
   const r = g?.run;
   if (f.problem?.reason === "not-git") return "evidence_unreadable";
@@ -133,7 +144,7 @@ function assess(f: DeliveryFacts, e: Evidence): Reason {
     e.review = e.gate = "not_required";
     return "completed_no_changes";
   }
-  const reason = review(f, g, e);
+  const reason = review(f, g, e, details);
   if (f.run.review === "exhausted") {
     e.review = "exhausted";
     e.gate = "rejected";
@@ -151,7 +162,7 @@ function assess(f: DeliveryFacts, e: Evidence): Reason {
   return "ready";
 }
 
-function decision(f: DeliveryFacts, e: Evidence): Reason {
+function decision(f: DeliveryFacts, e: Evidence, details: Details): Reason {
   const r = f.run;
   if (r.state === "running") return "in_progress";
   if (r.state === "waiting") return "waiting_answer";
@@ -173,7 +184,7 @@ function decision(f: DeliveryFacts, e: Evidence): Reason {
     case "completed": break;
     default: return "outcome_unverified";
   }
-  return r.end_reason === "done" ? assess(f, e) : "outcome_unverified";
+  return r.end_reason === "done" ? assess(f, e, details) : "outcome_unverified";
 }
 
 const states: Partial<Record<Reason, Delivery["state"]>> = {
@@ -185,6 +196,8 @@ const states: Partial<Record<Reason, Delivery["state"]>> = {
 export function deriveDelivery(f: DeliveryFacts): Delivery {
   const head = f.gate?.run?.head;
   const evidence: Evidence = { verification: "unknown", review: "unknown", gate: "unknown", ...(head ? { head } : {}) };
+  const details: Details = {};
+  if (head && f.files != null) details.files = f.files;
   // A completed negative verdict supersedes a prior reviewer launch failure.
   if (f.run.skill_issue && f.run.review !== "exhausted" && f.run.review !== "fail") {
     const next = f.run.end_reason === "done" ? "請檢查 Skill 選取與載入紀錄，排除原因後追加任務重新驗證與審查"
@@ -194,10 +207,13 @@ export function deriveDelivery(f: DeliveryFacts): Delivery {
     return { state: "blocked", reason: "skill_unavailable", detail: f.run.skill_issue,
       next: [{ text: next }], evidence };
   }
-  const reason = decision(f, evidence);
+  const reason = decision(f, evidence, details);
+  if (f.checks?.length && (evidence.verification === "passed" || evidence.verification === "failed")) {
+    details.checks = f.checks;
+  }
   const [detail, text] = messages[reason];
   const command = reason === "review_pending" ? ["agent-lyceum", "review", "gate", f.run.run_id, "-p", f.project] : undefined;
-  return { state: states[reason] ?? "blocked", reason, detail, next: [{ text, ...(command ? { command } : {}) }], evidence };
+  return { ...(Object.keys(details).length ? { details } : {}), state: states[reason] ?? "blocked", reason, detail, next: [{ text, ...(command ? { command } : {}) }], evidence };
 }
 
 function branches(project: ResolvedProject) {
@@ -285,6 +301,12 @@ export function deliveryCollector(project: ResolvedProject, sharedStamp?: string
       run: { id: run.run_id, outcome: run.outcome, base: rb?.base, head: rb?.head, verify: v && { passed: v.passed, diffHash: v.diff_hash } },
     };
     const facts: DeliveryFacts = { run, project: project.name, policy, gate, branch: rb?.branch, files: rb?.files, awaiting_review_only: awaiting };
+    if (v && (!v.head || v.head === rb?.head)) {
+      facts.checks = v.commands.map(c => ({
+        name: c.name, passed: commandPassed(c),
+        result: c.error ? "無法啟動" : c.timed_out ? "逾時" : c.exit === null ? "遭中止" : "exit " + c.exit,
+      }));
+    }
     if (!rb || run.end_reason !== "done" || !run.outcome_verified || !(run.outcome === "completed" || (run.outcome === "partial" && awaiting))) return deriveDelivery(facts);
     try {
       ledger ??= readLedger(ledgerPath(project.home, project.name));

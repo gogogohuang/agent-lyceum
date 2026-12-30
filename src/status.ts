@@ -230,6 +230,7 @@ export interface RunReport {
   review?: "pass" | "exhausted" | "fail" | "skipped";
   /** For display: a Solo run that is `partial` only because of its cross-runtime review. `outcome` keeps what was recorded. */
   review_status?: SoloReviewStatus;
+  pr_number?: string;
   verification?: string;
   started_at: string;
   ended_at?: string;
@@ -378,7 +379,9 @@ export function buildRunReport(run: { dir: string; state: RunState }, project?: 
       ask = { path: askReplyPath(run.dir), total: 0, unanswered: 0 };
     }
   }
+  const prNumber = typeof s.pr_url === "string" && /^https:\/\/github\.com\/[a-zA-Z0-9_-]+\/[a-zA-Z0-9_.-]+\/pull\/([1-9]\d*)$/.exec(s.pr_url)?.[1];
   const report: RunReport = {
+    ...(prNumber ? { pr_number: prNumber } : {}),
     run_id: s.run_id,
     ...(s.solo_agent ? { solo_agent: s.solo_agent } : {}),
     name: s.name,
