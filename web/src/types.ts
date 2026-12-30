@@ -43,6 +43,12 @@ export type Delivery = {
     gate: "passed" | "rejected" | "not_required" | "unknown";
     head?: string;
   };
+  details?: {
+    files?: number;
+    gateReason?: string;
+    reviewerRuntime?: string;
+    checks?: { name: string; passed: boolean; result: string }[];
+  };
 };
 
 export type Run = {
@@ -80,7 +86,7 @@ export type Run = {
   active: Record<string, { since: string; round?: number; handling?: Mail[] }>;
   queue: (Mail & { agent: string })[];
   session_history?: {incomplete:boolean; measured:number; attempts:number; coverage?:number|null; peak?:number|null; timeline:Array<{
-    agent:string; runtime:string; attempt:string; decision:string; reason:string; round:number|null;
+    completed?:boolean|null; agent:string; runtime:string; attempt:string; decision:string; reason:string; round:number|null;
     before:number|null; after:number|null; window:number|null; checkpointBytes:number|null; recovery:string;
     usage?: { inputTokens?:number; cacheReadTokens?:number; cacheWriteTokens?:number; outputTokens?:number };
     accounting?:string;
@@ -91,6 +97,8 @@ export type Run = {
   wakes: Wake[];
   notes?: string[];
   blocked_integrations?: { agent: string; branch: string; reason: string; report: string }[];
+  pr_number?: string;
+  verification?: string;
   result_head?: string[];
   failure?: { agent: string; error?: string; attempts: number };
   ask?: { path: string; total: number; unanswered: number };

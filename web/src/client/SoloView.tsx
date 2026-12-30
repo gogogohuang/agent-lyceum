@@ -1,5 +1,5 @@
 import type { Run } from "../types";
-import { awaitsReview, clock, progress, runElapsed, runLabel, tokenText } from "./view";
+import { awaitsReview, progress, runElapsed, runLabel, tokenText } from "./view";
 import { cn } from "./cn";
 
 const reviewLabels = { pass: "通過", fail: "未通過", exhausted: "已用完審查輪次", skipped: "已略過" };
@@ -45,27 +45,5 @@ export function SoloView({ run, now, historical }: { historical?: boolean; run: 
       {pending && <p className="mt-3 rounded-lg bg-warn-soft p-3 text-sm text-warn">待人工審查。合併前請查看報告並確認交付內容。</p>}
       {run.current_step && <p className="mt-3 text-sm">目前步驟　{run.current_step}</p>}
     </>
-  );
-}
-
-export function SoloActivity({ run }: { run: Run }) {
-  return (
-    <section className="panel p-4">
-      <h2 className="font-semibold">執行紀錄 <span className="ml-2 text-sm font-normal text-ink/60">{run.wakes.length} 次喚醒</span></h2>
-      {Object.entries(run.active).map(([name, active]) => (
-        <p key={name} className="mt-3 text-sm text-signal">{name} · {clock(Date.parse(active.since))} 開始執行</p>
-      ))}
-      <ol className="mt-2 max-h-72 divide-y divide-line overflow-auto">
-        {[...run.wakes].reverse().map((wake, i) => (
-          <li key={i} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 py-3 text-sm">
-            <span className="font-mono text-xs text-ink/70">{clock(Date.parse(wake.at))}</span>
-            <strong>{wake.agent}</strong>
-            <span className="text-ink/70">{[wake.runtime, wake.model].filter(Boolean).join(" / ")}</span>
-            <span className={cn("ml-auto tabular-nums", !wake.ok && "text-failed")}>{(wake.duration_ms / 1000).toFixed(1)}s · {wake.ok ? "成功" : "失敗"}</span>
-            {wake.error && <p className="basis-full text-failed">{wake.error}</p>}
-          </li>
-        ))}
-      </ol>
-    </section>
   );
 }

@@ -19,7 +19,7 @@ export function TaskProgress({ project, run, now, live }: { project: string; run
       </h1>
       <div className="mt-3 flex flex-wrap items-center gap-3 text-sm tabular-nums">
         <strong className={statusColor(run)}>
-          {live === "down" && "最後紀錄 · "}
+          {live === "down" && "已斷線 · 最後紀錄 · "}
           {status(run)}
         </strong>
         <span>{steps.length ? progress(run) : "未列步驟"}</span>
@@ -28,43 +28,9 @@ export function TaskProgress({ project, run, now, live }: { project: string; run
         )}
       </div>
       <OriginalTask key={JSON.stringify([project, run.run_id])} project={project} runId={run.run_id} />
-      <h2 className="mt-3 text-lg font-semibold">任務進度</h2>
-      <dl className="mt-2 divide-y divide-line text-sm">
-        {[true, null, false].map((done) => {
-          const items = steps.filter((step) => step.done === done);
-          const current =
-            live === "down"
-              ? "已斷線，狀態未知"
-              : run.state === "running" && run.live !== false
-                ? run.current_step || "沒有目前步驟紀錄"
-                : status(run);
-          return (
-            <div
-              key={String(done)}
-              className={"grid grid-cols-[5rem_minmax(0,1fr)] px-2 py-3 " + (done === null ? "bg-signal-soft" : "")}
-            >
-              <dt className="font-semibold">{done === null ? "目前" : done ? "已完成" : "剩餘"}</dt>
-              <dd>
-                {done === null ? (
-                  current
-                ) : !steps.length ? (
-                  "無步驟紀錄"
-                ) : items.length ? (
-                  <ul className="max-h-40 space-y-1 overflow-auto">
-                    {items.map((step, i) => (
-                      <li key={i}>{step.text}</li>
-                    ))}
-                  </ul>
-                ) : done ? (
-                  "尚無完成紀錄"
-                ) : (
-                  "已列步驟均完成"
-                )}
-              </dd>
-            </div>
-          );
-        })}
-      </dl>
+      {live === "up" && run.live && run.state === "running" && run.current_step && (
+        <p className="mt-3 font-medium text-signal">目前步驟　{run.current_step}</p>
+      )}
       {reason && <p className="mt-3 text-sm font-medium">{reason}</p>}
       {run.delivery?.next?.map((item, i) => (
         <p key={i} className="mt-1 text-sm">
@@ -76,20 +42,13 @@ export function TaskProgress({ project, run, now, live }: { project: string; run
 }
 
 const labels: Record<string, string> = {
-  passed: "通過",
-  failed: "失敗",
-  missing: "缺少紀錄",
-  stale: "過期",
-  not_configured: "未設定",
-  changes_requested: "要求修改",
-  exhausted: "次數已用完",
-  not_required: "無需執行",
-  rejected: "拒絕",
-  PASS: "通過",
-  FAIL: "失敗",
-  BLOCKED: "受阻",
-  "NOT RUN": "未執行",
+  passed: "✅ 通過", PASS: "✅ 通過", failed: "❌ 未通過", FAIL: "❌ 未通過",
+  rejected: "❌ 未通過", changes_requested: "要求修改", exhausted: "審查次數已用完",
+  missing: "缺少紀錄", stale: "已過期", not_configured: "未設定", not_required: "無需執行",
+  BLOCKED: "受阻", "NOT RUN": "⏸ 尚未執行",
 };
+
+const label = (value?: string) => labels[value ?? ""] ?? "未知";
 
 export function Acceptance({
   project,
@@ -102,59 +61,74 @@ export function Acceptance({
   run: Run;
   state: EvidenceState | null;
 }) {
-  const view = state?.project === project && state.run === run.run_id && !state.error && !state.loading ? state.current : null;
+  const view = live === "up" && state?.project === project && state.run === run.run_id && !state.error && !state.loading ? state.current : null;
+  const stale = view?.kind === "matrix" || (state?.project === project && state.run === run.run_id && state.history?.kind === "matrix" && state.history.freshness === "stale");
   const matrix = view?.kind === "matrix" && view.freshness === "current" ? view : null;
-  const evidence = !run.solo_agent || view?.kind === "legacy" ? run.delivery?.evidence : undefined;
-  const checks = matrix?.rows.filter((row) => row.kind === "check") ?? [];
-  const unknown = "未知";
-  const facts: [string, React.ReactNode][] = [
-    [
-      "測試／驗證",
-      matrix
-        ? checks.length
-          ? `${checks.filter((r) => r.status === "PASS").length} / ${checks.length} 項通過`
-          : "無檢查項目"
-        : (labels[evidence?.verification ?? ""] ?? unknown),
-    ],
-    [
-      "獨立審查",
-      matrix
-        ? matrix.review.approved
-          ? "通過"
-          : !matrix.review.required
-            ? "免審"
-            : "未核准"
-        : (labels[evidence?.review ?? ""] ?? unknown),
-    ],
-    ["交付條件", matrix ? (matrix.delivery.eligible ? "符合" : "未符合") : (labels[evidence?.gate ?? ""] ?? unknown)],
-    [
-      "PR",
-      <PullRequest
-        key={JSON.stringify([project, run.run_id, run.ended_at, live])}
-        project={project}
-        runId={run.run_id}
-        live={live}
-      />,
-    ],
-  ];
+  const delivery = live === "up" && (!run.solo_agent || view?.kind === "legacy") ? run.delivery : undefined;
+  const evidence = delivery?.evidence;
+  const head = matrix?.sourceSha ?? evidence?.head;
+  const version = head?.slice(0, 8);
+  const rows: [string, string, React.ReactNode][] = [];
+  if (version) {
+    const files = run.delivery?.evidence.head === head ? run.delivery?.details?.files : undefined;
+    rows.push(["程式變更", files === 0 ? "無變更" : files ? "✅ 已提交" : "已記錄版本",
+      files == null ? version : version + "，" + files + " 個檔案"]);
+  }
+  const steps = run.steps ?? [];
+  const current = steps.findIndex(step => !step.done && step.text === run.current_step);
+  steps.forEach((step, i) => {
+    const active = i === current && live === "up" && run.state === "running" && run.live === true;
+    rows.push([step.text, step.done ? "✅ 已完成" : active ? "執行中" : "未完成",
+      active ? "目前步驟" : step.done ? "Agent 回報" : "尚無完成紀錄"]);
+  });
+  if (run.verification?.trim()) {
+    rows.push(["驗證說明", "Agent 回報", <span className="whitespace-pre-wrap">{run.verification}</span>]);
+  }
+  if (matrix) {
+    for (const item of matrix.rows) {
+      rows.push([item.label, label(item.status), [item.actual, item.reason].filter(Boolean).join(" · ") || item.ref || "無實測紀錄"]);
+    }
+    rows.push(["必要驗收", label(matrix.mandatory), "驗收矩陣 · " + version]);
+    const review = matrix.review;
+    rows.push(["獨立審查", review.approved ? label("passed") : review.verdict === "fail" ? label("failed")
+      : review.verdict === "changes_requested" ? label(review.verdict) : !review.required ? "免審" : "⏸ 待審查",
+      review.completed ? "審查判定 · " + (review.verdict ?? "未知") : "無完成紀錄"]);
+    rows.push(["交付 Gate", label(matrix.delivery.eligible ? "passed" : "rejected"),
+      matrix.blockers.join("、") || matrix.delivery.ref || version]);
+  } else {
+    for (const check of delivery?.details?.checks ?? []) {
+      rows.push([check.name, label(check.passed ? "passed" : "failed"), "Dispatcher · " + check.result]);
+    }
+    rows.push(["測試／驗證", label(evidence?.verification), delivery?.reason.startsWith("verification_") ? delivery.detail : version ?? "缺少可核實的驗證紀錄"]);
+    const runtime = delivery?.details?.reviewerRuntime;
+    rows.push([runtime ? runtime + " 獨立審查" : "獨立審查", evidence?.review === "missing" ? "⏸ 待審查" : label(evidence?.review),
+      delivery?.details?.gateReason === "no-entry" ? "無審查紀錄" : delivery?.reason.startsWith("review_") ? delivery.detail : version ?? "無可核實紀錄"]);
+    rows.push(["交付 Gate", label(evidence?.gate), delivery?.details?.gateReason ?? delivery?.detail ?? (view && "blockers" in view ? view.blockers.join("、") : undefined) ?? "無可核實紀錄"]);
+  }
   return (
     <>
-      <h2 className="text-lg font-semibold">成果與驗收</h2>
+      <h2 className="text-lg font-semibold">任務進度與驗收</h2>
       {live === "down" && <p className="text-sm text-warn">已斷線，以下為最後紀錄，無法確認目前驗收狀態。</p>}
       {run.solo_agent && !matrix && !evidence && (
         <p className="mt-2 text-sm text-warn">
-          {view?.kind === "matrix" ? "驗收證據已過期" : "尚無可確認的驗收證據"}，詳見進階紀錄。
+          {stale ? "驗收證據已過期" : "尚無可確認的驗收證據"}，詳見進階紀錄。
         </p>
       )}
-      <dl className="mt-3 grid grid-cols-2 gap-3 text-sm lg:grid-cols-4">
-        {facts.map(([label, value]) => (
-          <div key={label}>
-            <dt className="text-ink/70">{label}</dt>
-            <dd className="mt-1 font-semibold">{value}</dd>
-          </div>
-        ))}
-      </dl>
-      {matrix && <p className="mt-3 text-sm">必要驗收　{labels[matrix.mandatory]}</p>}
+      <table aria-label="任務進度與驗收" className="mt-3 w-full table-fixed text-left text-sm leading-relaxed [&_th]:px-2 [&_th]:py-2 [&_td]:p-2 [&_tr]:align-top">
+        <thead className="bg-wall text-ink/70"><tr>
+          <th scope="col" className="w-[30%]">項目</th><th scope="col" className="w-24 sm:w-36">狀態</th><th scope="col">最新證據</th>
+        </tr></thead>
+        <tbody className="divide-y divide-line">
+          {rows.map(([item, value, proof], i) => (
+            <tr key={i} className={value.startsWith("❌") ? "bg-failed-soft" : value === "執行中" ? "bg-signal-soft" : ""}>
+              <th scope="row" className="font-medium">{item}</th>
+              <td className={value.startsWith("❌") ? "text-failed" : value.startsWith("✅") ? "text-signal" : ""}>{value}</td>
+              <td className="text-ink/80">{proof}</td>
+            </tr>
+          ))}
+          <PullRequest key={JSON.stringify([project, run.run_id, run.ended_at, run.pr_number, live])} number={run.pr_number} project={project} runId={run.run_id} live={live} />
+        </tbody>
+      </table>
     </>
   );
 }
@@ -173,7 +147,7 @@ async function source(project: string, runId: string, mode: "pr" | "task", signa
   return data.text as string;
 }
 
-function PullRequest({ project, runId, live }: { project: string; runId: string; live: "up" | "down" }) {
+function PullRequest({ project, runId, live, number }: { project: string; runId: string; live: "up" | "down"; number?: string }) {
   const [record, setRecord] = useState<string>();
   const read = async () => {
     setRecord("讀取中…");
@@ -183,19 +157,24 @@ function PullRequest({ project, runId, live }: { project: string; runId: string;
       setRecord("無法讀取");
     }
   };
+  const found = record?.startsWith("https://github.com/");
   return (
-    <>
-      {record?.startsWith("https://github.com/") ? (
+    <tr>
+      <th scope="row" className="font-medium">PR</th>
+      <td>{number || found ? "已建立" : "未知"}</td>
+      <td>{found && record ? (
         <a className="text-signal underline" href={record} rel="noreferrer" target="_blank">
           #{record.split("/").at(-1)}（本機紀錄）
         </a>
       ) : (
-        record
-      )}
-      <button className="block min-h-10 text-signal underline" disabled={live === "down" || record === "讀取中…"} onClick={read}>
-        查閱 PR 紀錄
-      </button>
-    </>
+        <>
+          {record ?? (number ? "#" + number + "（本機紀錄）" : "本機無可核實紀錄")}
+          {live === "up" && <button className="ml-2 text-signal underline" disabled={record === "讀取中…"} onClick={read}>
+            {number ? "取得連結" : "查閱 PR 紀錄"}
+          </button>}
+        </>
+      )}</td>
+    </tr>
   );
 }
 

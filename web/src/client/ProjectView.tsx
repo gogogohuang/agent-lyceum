@@ -1,8 +1,8 @@
 import { TaskProgress, Acceptance } from "./TaskProgress";
 import { RunOverview } from "./RunOverview";
-import { sessionMetrics, sessionSummary } from "./run-overview";
+import { SessionHistory } from "./SessionHistory";
 import type { Mode } from "./modes";
-import { SoloView, SoloActivity } from "./SoloView";
+import { SoloView } from "./SoloView";
 import { Button } from "@base-ui/react/button";
 import { Collapsible } from "@base-ui/react/collapsible";
 import type { Run, StatusReport, WatchFrame } from "../types";
@@ -161,27 +161,13 @@ export function ProjectView({
           )}
           {!solo && <TeamFlow agents={agents} run={run} live={live} />}
           {run && <Facts report={current} />}
-          {solo ? run && <SoloActivity run={run}/> : <>
+          {!solo && <>
             {working.length > 0 && <AgentTree agents={agents} run={run} now={now} />}
             <Timeline run={run} agents={agents} now={now} />
             {working.length === 0 && <AgentTree agents={agents} run={run} now={now} />}
           </>}
           <TokenChart run={run} />
-          {run?.session_history?.timeline.length ? <section className="overflow-x-auto">
-            <h3 className="font-semibold">Session 歷程</h3>
-            <p className="text-sm">{sessionSummary(run.session_history)}{run.session_history.incomplete && "部分紀錄不完整。"}用量變化無法直接換算費用。</p>
-            <table className="w-full text-left text-sm">
-              <thead><tr>{["輪次","執行者","Session","決策與原因","視窗用量 (tokens)","本次嘗試用量 (tokens)","Prompt (bytes)","交接檢查"].map(h=><th key={h}>{h}</th>)}</tr></thead>
-              <tbody>{run.session_history.timeline.map(r=>{
-                const metrics = sessionMetrics(r);
-                return <tr key={r.agent+"/"+r.attempt}>
-                <td>{r.round??"未知"}</td><td>{r.agent} · {r.runtime}</td>
-                <td>{r.previous?.slice(0,8)??"—"} → {r.session?.slice(0,8)??"未知"}</td>
-                <td>{r.decision} · {r.reason}</td><td>{metrics.context}</td><td>{metrics.usage}</td><td>{metrics.prompt}</td>
-                <td>{r.recovery}<br />{metrics.recovery}</td>
-              </tr>})}</tbody>
-            </table>
-          </section> : null}
+          {run?.session_history?.timeline.length ? <SessionHistory key={run.run_id} history={run.session_history} /> : null}
           </div>
         </details>
       </div>

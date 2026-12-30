@@ -33,6 +33,16 @@ function writeRun(env: TestEnv, state: Record<string, unknown>): void {
 const active = { lead: { round: 1, since: "2026-01-01T00:00:18Z", handling: [{ from: "user", type: "task", subject: "Build it" }] } };
 
 describe("status: active now", () => {
+  it("reports only a validated local GitHub PR number", () => {
+    env = makeEnv();
+    const report = (pr_url: string) => {
+      writeRun(env, { pr_url });
+      return buildStatusReport(env.project(), "20260101-000000").run!;
+    };
+    expect(report("https://github.com/org/repo/pull/123").pr_number).toBe("123");
+    expect(report("https://example.org/org/repo/pull/123").pr_number).toBeUndefined();
+  });
+
   it("says idle when there is no run", () => {
     env = makeEnv();
     expect(formatStatus(env.project(), NOW)).toContain("現在：    閒置");

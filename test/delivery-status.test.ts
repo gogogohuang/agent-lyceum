@@ -152,7 +152,7 @@ describe("the collector on a real repo", () => {
   it("a Solo run waits for its review, then is deliverable, then not when the branch moves", async () => {
     f = makeReviewFixture({ crossRuntime: true });
     f.setState((s) => { s.outcome_note = SOLO_REVIEW_PENDING; });
-    expect(shown()).toMatchObject({ state: "in_review", reason: "review_pending", evidence: { verification: "passed", review: "missing", gate: "rejected", head: f.head } });
+    expect(shown()).toMatchObject({ state: "in_review", reason: "review_pending", evidence: { verification: "passed", review: "missing", gate: "rejected", head: f.head }, details: { gateReason: "no-entry", files: 1, checks: [{ name: "test", passed: true, result: "exit 0" }] } });
     expect(await review("pass")).toMatchObject({ ok: true });
     expect(shown()).toMatchObject({ state: "deliverable", reason: "ready", evidence: { verification: "passed", review: "passed", gate: "passed" } });
     f.commitOnBranch("later.txt", "later\n");
