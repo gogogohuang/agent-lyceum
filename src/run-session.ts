@@ -24,7 +24,7 @@ import path from "node:path";
 import { withScreenshots } from "./screenshots.js";
 import { invokeWithSandboxChecks } from "./sandbox-invocation.js";
 import { realInvoker, type Invoker, type WakeResult } from "./adapters/index.js";
-import { resolveMemoryRetrievalSettings, type ResolvedAgent, type ResolvedProject } from "./config.js";
+import { projectForRun, resolveMemoryRetrievalSettings, type ResolvedAgent, type ResolvedProject } from "./config.js";
 import { agentForCandidate, candidatesFor, Cooldowns, defaultSleep, deferredAttempts, planAttempts, runWithFallback, type Candidate, type Tried } from "./fallback.js";
 import type { DispatcherSettings, VerifySettings } from "./schema.js";
 import { compareWithLastRejection, repeatAction, repeatStopNote, stoppedInSegment, withRepeatLabel } from "./repeat-detect.js";
@@ -427,7 +427,10 @@ export class RunSession {
         refuseEvidence(original.buf.toString("utf8"));
       }
     }
-    if (resume) assertResumeRoster(opts.project, resume);
+    if (resume) {
+      assertResumeRoster(opts.project, resume);
+      opts = { ...opts, project: projectForRun(opts.project, resume) };
+    }
     const approval = opts.project.verify?.approval;
     if (approval || resume?.local_approval) {
       const expected = planWorkspace(opts.project, resume);
@@ -520,8 +523,8 @@ export class RunSession {
     if (concurrent && resume) {
       leadSpace = existingAgentWorkspace(project, runId, project.lead);
       if (!leadSpace) throw new Error(`Run ${runId} has no worktree for ${project.lead} (was it cleared?), so it cannot be resumed.`);
-      if (opts.followup) {
-        // A reopened run whose branch you already merged starts on a fresh branch from HEAD (never when work would be lost).
+      // Recutting a merged branch replaces base-0 and the worktree pinned by local approval.
+      if (opts.followup && !approval) {
         const r = recutLeadWorkspace(project, runId, project.lead, leadSpace, resume.result_branch?.head);
         leadSpace = r.ws;
         recut = r.recut;

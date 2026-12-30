@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { resolveProject } from "../src/config.js";
+import { projectForRun, resolveProject } from "../src/config.js";
 import { acquireProjectLock, listRunLocks } from "../src/project-lock.js";
 import { applySimplePreset, detectEnvironment, planSimplePreset } from "../src/simple-preset.js";
 import { newRunState } from "../src/run-store.js";
@@ -45,6 +45,7 @@ case "$*" in
   'rev-parse --show-toplevel') echo "$HOME/repo" ;;
   'rev-parse --is-inside-work-tree') echo true ;;
   'rev-parse --verify HEAD'|'rev-parse --verify HEAD^{commit}'|'rev-parse --verify -q HEAD') cat "$HOME/head" ;;
+  'rev-parse --verify 2222222222222222222222222222222222222222^{commit}') echo 2222222222222222222222222222222222222222 ;;
   'rev-parse --verify 1111111111111111111111111111111111111111^{commit}') echo 1111111111111111111111111111111111111111 ;;
   'rev-parse --verify '*'^{tree}') echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ;;
   'rev-parse --path-format=absolute --git-common-dir') echo "$HOME" ;;
@@ -93,7 +94,7 @@ it("uses Skill detect and explicit managed apply to replace only C1 approval, ke
   expect(planWorkspace(project, undefined, { fetch })).toMatchObject({ baseSha: c2, leadWorktree: true });
   expect(fetch).not.toHaveBeenCalled();
   const old = newRunState({ project: "demo", run_id: "old", workspace_mode: "worktree", lead_workspace: true, base_sha: c1, base_ref: c1 });
-  expect(() => planWorkspace(project, { ...old, local_approval: first.approval.digest })).toThrow(/approval/);
+  expect(planWorkspace(project, { ...old, local_approval: first.approval.digest })).toMatchObject({ baseSha: c1 });
 }, 45000);
 
 async function pending() {
@@ -249,7 +250,10 @@ it("renews a receipt from an older release at the same commit, keeping its runs 
   expect(JSON.parse(read(config)).commands.map((c: { run: string }) => c.run)).toEqual(["npm run type-check", "npm test"]);
   const project = resolveProject(home, "demo");
   const run = newRunState({ project: "demo", run_id: "old", workspace_mode: "worktree", lead_workspace: true, base_sha: c1, base_ref: c1 });
-  expect(() => planWorkspace(project, { ...run, local_approval: old.approval.digest })).toThrow(/approval/);
+  const historical = { ...run, local_approval: old.approval.digest };
+  expect(planWorkspace(project, historical).baseSha).toBe(c1);
+  expect(projectForRun(project, historical).verify?.commands.map(c => c.run)).toEqual(["npm test"]);
+  expect(project.verify?.commands.map(c => c.run)).toEqual(["npm run type-check", "npm test"]);
   const retry = planSimplePreset(await detect(), { ...options, approveLocalCommit: c1 });
   expect(applySimplePreset(retry)).toMatchObject({ reused: true });
 });

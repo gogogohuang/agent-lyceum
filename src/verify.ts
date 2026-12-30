@@ -179,6 +179,7 @@ export async function runVerify(verify: VerifySettings, runDir: string, records:
             throw new Error("Missing approved verification context");
           }
           assertApprovedWorkspace(opts.project, runDir, opts.workspace);
+          requireRuntimeAccess(opts.project.home, opts.access?.isolated);
         }
         r = await runCommand(c.run, { launch, cwd: opts.cwd, timeoutSec: c.timeout_sec, signal: opts.signal, killGraceMs: opts.killGraceMs, settleWaitMs: opts.settleWaitMs });
       } catch (error) {

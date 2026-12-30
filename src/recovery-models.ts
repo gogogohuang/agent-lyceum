@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { resolveCallAgent } from "./call.js";
-import { loadGlobal, resolveProject, withRunModels, type ResolvedProject } from "./config.js";
+import { loadGlobal, projectForRun, resolveProject, withRunModels, type ResolvedProject } from "./config.js";
 import { packageRootFrom } from "./package-layout.js";
 import { configRoot } from "./paths.js";
 import { checkRecovery } from "./recovery.js";
@@ -39,14 +39,18 @@ export function captureRunModels(p: ResolvedProject, name: string) {
   } catch { return; } // No complete selection. Keep the ordinary fail-closed policy comparison.
 }
 
-export function withRecoveredModels<T>(p: ResolvedProject, dir: string, state: RunState | undefined, run: (project: ResolvedProject) => T): T {
-  if (!state?.recovery || state.solo_agent !== "developer" || fs.lstatSync(configRoot(), { throwIfNoEntry: false })) return run(p);
+export function withRecoveredModels<T>(project: ResolvedProject, dir: string, state: RunState | undefined, run: (project: ResolvedProject) => T): T {
+  if (!state?.recovery) return run(project);
+  // CLI preflight and dispatch both compare policy before opening the session.
+  // Bind verification even when there are no saved models to restore.
+  const p = projectForRun(project, state);
+  if (state.solo_agent !== "developer" || fs.lstatSync(configRoot(), { throwIfNoEntry: false })) return run(p);
   if (dir !== path.join(p.paths.runs, state.run_id)) throw new Error("Recovery policy conflict: wrong run directory");
   const task = checkRecovery(dir, state)[0]!;
   if (task.data.models === undefined) return run(p); // Legacy runs still require the original policy digest.
   const saved = models.parse(task.data.models);
   return withRunModels(p.home, p.name, saved, () => {
-    const restored = resolveProject(p.home, p.name);
+    const restored = projectForRun(resolveProject(p.home, p.name), state);
     const developer = restored.agents.developer;
     const pin = state.solo_pin;
     if (!developer || !pin || pin.model !== developer.model || pin.runtime !== developer.runtime || pin.effort !== developer.effort ||

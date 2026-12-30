@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import type { ResolvedProject } from "./config.js";
+import { projectForRun, type ResolvedProject } from "./config.js";
 import { evaluateReviewGate, type GateFacts } from "./delivery-gate.js";
 import { collectRequirements, inputDigest } from "./review-input.js";
 import { criteria, digestOf } from "./review-evidence.js";
@@ -270,7 +270,7 @@ function reviewed(project: ResolvedProject, facts: DeliveryFacts, stamp?: string
 
 /** A lazy, frame-local snapshot. No git for active/failed runs; one ref listing for ordinary completed runs. */
 export function deliveryCollector(project: ResolvedProject, sharedStamp?: string) {
-  const commands = project.verify?.commands ?? [];
+  const configured = !!project.verify?.commands.length;
   let refs: ReturnType<typeof branches> | undefined;
   let ledger: ReturnType<typeof readLedger> | undefined;
   let stamp = sharedStamp;
@@ -278,7 +278,7 @@ export function deliveryCollector(project: ResolvedProject, sharedStamp?: string
     const rb = state.result_branch;
     const v = state.verify?.at(-1);
     const awaiting = isSoloReviewPending(state.outcome_note);
-    const policy = { verify_configured: commands.length > 0, review_required: !!(awaiting || state.review || (state.solo_agent && (project.pipeline.enabled || project.verify?.require_solo_review))), in_run_review: false };
+    const policy = { verify_configured: configured, review_required: !!(awaiting || state.review || (state.solo_agent && (project.pipeline.enabled || project.verify?.require_solo_review))), in_run_review: false };
     const gate: GateFacts = {
       verifyRequired: policy.verify_configured, crossRuntimeRequired: policy.review_required,
       ledger: { entries: [], corrupt: false },
@@ -296,6 +296,7 @@ export function deliveryCollector(project: ResolvedProject, sharedStamp?: string
         policy.in_run_review = required && !crossRuntimeBlock(team, state, "worktree") && (!state.review_target || state.review_target.head === rb.head);
       }
       if (v) {
+        const commands = projectForRun(project, state).verify?.commands ?? [];
         facts.verify_unbound = !v.commands_digest || v.commands.some(c => !c.command_digest) ||
           (!!state.solo_agent && (!v.head || !v.input_digest));
         facts.verify_changed = v.commands_digest !== digestOf(commands) || v.commands.length !== commands.length ||

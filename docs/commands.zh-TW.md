@@ -26,7 +26,9 @@
 
 **何時不啟用驗證。** preset 會用已提交的 `package.json` 裡的 `typecheck`（或 `type-check`）、`lint`、`test` script 啟用[驗證](configuration.zh-TW.md#驗證verify)。兩種寫法並存時只跑 `typecheck`。這些 script 與它們的 `pre`／`post` hook 在沙箱外執行，請先在 dry run 裡看過內容。以下情況不啟用驗證：沒有這些 script、`npm` 無法執行，或 repo 有 `origin` remote 或快取的 `origin` ref（此時 run 可能從不同於檢查時的 commit 開始）。[Solo pipeline](#solo-pipeline)（自動獨立審查）同時需要驗證指令與可用的審查 runtime，所以只要驗證未啟用，或使用 `--reviewer none`，它就不啟用。原因列在計畫的 `limits`。
 
-**已核准的指令改變時。** 使用 `--approve-local-commit <完整 SHA>` 時，註冊會固定一個 commit 和它的指令。換了 commit，或新版 CLI 在同一個 commit 偵測到其他 script（例如 `type-check`），都要重新核准，在那之前專案不會啟動 run。先用 `init --preset managed --dry-run --json` 預覽：`previousApproval` 和 `previousCommands` 是原本核准的內容，`committedCommands`（或 `commands`）是目前 commit 會執行的指令。原本的核准仍能用它自己的 commit 驗證、且設定相符時，才會有前兩個欄位。沒有固定 commit 且 repo 沒有 `origin` 的專案，如果只是 CLI 的偵測結果改變，會保留原本的指令：重跑設定只會列出 `previousCommands`，不做任何變更；核准完整 SHA 後才加入新指令，並把專案固定在該 commit。看過兩份清單後，再帶完整 SHA 取代核准與指令。SHA 代表核准該 commit 偵測到的所有指令，所以更新 CLI 後，即使 SHA 沒變也要重新預覽。以舊核准啟動的 run 無法接續。
+**已核准的指令改變時。** 使用 `--approve-local-commit <完整 SHA>` 時，註冊會固定一個 commit 和它的指令。換了 commit，或新版 CLI 在同一個 commit 偵測到其他 script（例如 `type-check`），都要重新核准，在那之前專案不會啟動新 run。先用 `init --preset managed --dry-run --json` 預覽：`previousApproval` 和 `previousCommands` 是原本核准的內容，`committedCommands`（或 `commands`）是目前 commit 會執行的指令。原本的核准仍能用它自己的 commit 驗證、且設定相符時，才會有前兩個欄位。沒有固定 commit 且 repo 沒有 `origin` 的專案，如果只是 CLI 的偵測結果改變，會保留原本的指令：重跑設定只會列出 `previousCommands`，不做任何變更；核准完整 SHA 後才加入新指令，並把專案固定在該 commit。看過兩份清單後，再帶完整 SHA 取代核准與指令。SHA 代表核准該 commit 偵測到的所有指令，所以更新 CLI 後，即使 SHA 沒變也要重新預覽。
+
+**接續已核准的 run。** 主工作區移動或另行核准其他 commit 都不會讓既有 run 失效。驗證、狀態查詢與獨立審查會從 `base_sha` 重建原指令和 hook，並核對 `local_approval`。只改版號、描述或依賴仍可驗證。每條指令執行前都會檢查註冊、Runtime 權限、worktree 身分、已核准的 script 及其前後置 hook 和 `.npmrc`。若檢查失敗，或無法核對原 commit 或摘要，請停止並檢查原儲存庫與權限。重新核准無法補回缺失的證據。若交付內容或需求改變後狀態顯示 `verification_stale`，請接續原 run 重新驗證。
 
 ## project add
 
