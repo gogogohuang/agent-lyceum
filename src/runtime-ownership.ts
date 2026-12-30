@@ -1,6 +1,11 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import type { RunnerOptions } from "./process-runner.js";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { parseProcStat } from "./project-lock.js";
+
+// The isolated adapter builds a wrapped invocation and supplies its own options.
+export const isolatedLifecycle = new AsyncLocalStorage<Pick<RunnerOptions, "onStarted" | "onStopped">>();
 
 type Leader = { start: string; group: number } | "absent" | "unknown";
 export type RuntimeStatus = "running" | "stopped" | "unknown";

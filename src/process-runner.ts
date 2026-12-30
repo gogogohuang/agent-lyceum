@@ -1,6 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { AsyncLocalStorage } from "node:async_hooks";
-import { groupStatus } from "./runtime-ownership.js";
+import { groupStatus, isolatedLifecycle } from "./runtime-ownership.js";
 import fs from "node:fs";
 import type { Invocation, StreamParser, WakeResult } from "./adapters/types.js";
 
@@ -156,9 +155,6 @@ export function killAllRunning(): void {
     unregister(pid);
   }
 }
-
-// The isolated adapter builds a wrapped invocation and supplies its own options.
-export const isolatedLifecycle = new AsyncLocalStorage<Pick<RunnerOptions, "onStarted" | "onStopped">>();
 
 /**
  * Run an invocation as a child process in its own process group, with an optional timeout, cancellation, bounded memory

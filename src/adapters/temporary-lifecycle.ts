@@ -28,7 +28,8 @@ function scope(project: ResolvedProject, agent: string, store: Store) {
   const key = createHash("sha256").update(JSON.stringify([run.dir, agent])).digest("hex");
   const root = path.join(paths.root, store, key);
   assertRealChain(home, root);
-  return root;
+  // Resolve aliases above Data (e.g. macOS /tmp) only after validating the chain.
+  return path.join(fs.realpathSync(home), path.relative(home, root));
 }
 
 function matches(marker: string, bytes: string) {
@@ -42,7 +43,7 @@ function record(input: WakeInput, dir: string, id: string, group?: number, start
   const root = scope(input.project, input.agent.name, store);
   if (!root || input.workDir !== path.join(input.project.run!.dir, "agents", input.agent.name)) return;
   fs.mkdirSync(root, { recursive: true, mode: 0o700 });
-  assertRealChain(input.project.home, root);
+  assertRealChain(fs.realpathSync(input.project.home), root);
   const suffix = group === undefined ? ".pending" : ".owner";
   const marker = path.join(fs.realpathSync(root), path.basename(dir) + suffix);
   const fd = fs.openSync(marker, "wx", 0o600);
@@ -85,12 +86,17 @@ export function privateDirectory(input: WakeInput, parent: string, prefix: Prefi
     if (identity(dir, true) === id) fs.rmdirSync(dir);
     throw error;
   }
+  let inProcess = false;
   let stopped = false;
   let exposed = false;
   let owned: ReturnType<typeof record>;
   return {
     dir,
-    started(group: number, observed = leader(group)) {
+    started(group: number, observed?: ReturnType<typeof leader>) {
+      // An in-process invoker can own scratch without launching a child.
+      // A detached child can never have its own parent’s PID.
+      inProcess = prefix === ".lyceum-tmp-" && group === process.pid && observed === undefined;
+      observed ??= inProcess ? { group, start: `self:${performance.timeOrigin}` } : leader(group);
       exposed = true;
       try {
         const start = typeof observed === "object" && observed.group === group ? observed.start : undefined;
@@ -102,8 +108,8 @@ export function privateDirectory(input: WakeInput, parent: string, prefix: Prefi
       if (!allocation) return;
       if (!owned) throw Error("Missing runtime owner receipt");
       if (!matches(owned.marker, owned.bytes) || !matches(allocation.marker, allocation.bytes)) throw Error("Runtime receipt changed");
-      const marker = owned.marker + ".stopped";
-      assertRealChain(input.project.home, path.dirname(marker));
+      const marker = owned.marker + (inProcess ? ".released" : ".stopped");
+      assertRealChain(fs.realpathSync(input.project.home), path.dirname(marker));
       const fd = fs.openSync(marker, "wx", 0o600);
       try {
         const st = fs.fstatSync(fd, { bigint: true });
@@ -113,7 +119,12 @@ export function privateDirectory(input: WakeInput, parent: string, prefix: Prefi
       } finally { fs.closeSync(fd); }
     },
     close(interrupted = false) {
-      if (interrupted && exposed) return "pending";
+      if (interrupted && exposed) {
+        // Only the in-process scratch user can release its own lease here.
+        // External children require the runner's group-exit callback.
+        if (inProcess && owned && !stopped && matches(owned.marker, owned.bytes)) this.stopped(false);
+        return "pending";
+      }
 
       if (fs.existsSync(dir)) {
         if (identity(dir, true) !== id) throw Error("Temporary directory changed during invocation");
@@ -192,7 +203,11 @@ function inspect(project: ResolvedProject, agent: string, name: string, probe = 
       owner.bytes !== sealed({ dir, id, receipt, parent, group, start, allocation, scope: path.basename(receipts) }))
     throw Error("legacy, damaged or mismatched owner receipt");
   if (typeof start !== "string" || !start) throw Error("missing runtime start time");
-  const stop = file + ".stopped";
+  const self = start.startsWith("self:");
+  if (self && (parent !== group || !name.startsWith(".lyceum-tmp-"))) throw Error("invalid scratch owner");
+  const stop = file + (self ? ".released" : ".stopped");
+  if (fs.lstatSync(file + (self ? ".stopped" : ".released"), { throwIfNoEntry: false }))
+    throw Error("mismatched release receipt");
   if (fs.lstatSync(stop, { throwIfNoEntry: false })) {
     const record = readMarker(stop);
     const normal = record.data.normal;
@@ -201,6 +216,7 @@ function inspect(project: ResolvedProject, agent: string, name: string, probe = 
       throw Error("invalid stop receipt");
     return { normal, group, status: "stopped" };
   }
+  if (self) throw Error("in-process scratch has not been released");
   return { normal: false, group, status: probe ? runtimeStatus(group, start) : "unknown" };
 }
 
@@ -214,7 +230,7 @@ export function assertRuntimeStopped(project: ResolvedProject) {
         if (!root) throw Error("invalid runtime receipt scope");
         if (!fs.lstatSync(root, { throwIfNoEntry: false })) continue;
         for (const file of fs.readdirSync(root)) {
-          const name = file.replace(store === "invocation-allocations" ? /\.pending$/ : /\.owner(?:\.stopped)?$/, "");
+          const name = file.replace(store === "invocation-allocations" ? /\.pending$/ : /\.owner(?:\.(?:stopped|released))?$/, "");
           if (name === file || !attemptName.test(name)) throw Error("unexpected receipt entry");
           names.add(name);
         }
