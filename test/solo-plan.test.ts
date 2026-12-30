@@ -1,3 +1,4 @@
+import { resetReviewOnResume } from "../src/run-session.js";
 import { afterEach, expect, it } from "vitest";
 import { nextReviewStep } from "../src/solo-pipeline.js";
 
@@ -261,5 +262,70 @@ it("#543 refuses another write when interrupted with a reservation and no new ve
   expect((await runPipelineReview(d)).reason).toBe("plan-reservation-conflict");
   expect(state().solo_plans?.[0]?.attempts).toHaveLength(1);
   expect(actions).toHaveLength(1);
+  expect(gate()).toBe(false);
+});
+
+it.each([
+  { stop: "cancelled", verdict: "pass", pass: true },
+  { stop: "agent_failed", verdict: change, pass: false },
+] as const)("#543 resumes interrupted correction 2 after $stop for independent review", async ({ stop, verdict, pass }) => {
+  const { d, state, gate, events } = scenario([change, verdict]);
+  let pending = "";
+  await runPipelineReview({
+    ...d,
+    followup: async (text) => {
+      if (!text.includes("Correction 2/2")) return d.followup(text);
+      pending = text;
+      f.setState((s) => {
+        s.end_reason = stop;
+        s.outcome = "partial";
+        if (stop === "agent_failed")
+          s.quota_resume = { runId: s.run_id, status: "pending", dueAt: new Date().toISOString(), limit: 1 };
+      });
+      return { ok: false, detail: `the follow-up ended ${stop} with outcome partial` };
+    },
+  });
+  const attempts = state().solo_plans?.[0]?.attempts;
+  expect(attempts).toHaveLength(2);
+  expect(gate()).toBe(false);
+  expect(state()).toMatchObject({ review: "skipped", review_reason: "fix-failed" });
+  expect(state().solo_plans?.[0]?.status).toBe("blocked");
+  expect(pending).toContain(design);
+  expect(pending).toContain("missing compiler");
+
+  // Complete the same pending work, without dispatching another correction.
+  f.setState((s) => resetReviewOnResume(s, false));
+  expect(state().review).toBeUndefined();
+  await d.followup(pending);
+  f.setState((s) => {
+    s.end_reason = "done";
+    s.outcome = "completed";
+  });
+  expect(gate()).toBe(false);
+  expect((await runPipelineReview(d)).review).toBe(pass ? "pass" : "exhausted");
+  expect(state().solo_plans?.[0]?.attempts).toEqual(attempts);
+  expect(state().solo_plans?.[0]?.status).toBe(pass ? "passed" : "human");
+  expect(events).toEqual(["review", "fix", "verify", "review", "plan", "fix", "verify", "review", "fix", "verify", "review"]);
+  expect(gate()).toBe(pass);
+});
+
+it("#543 keeps a completed second correction with failed verification in human review", async () => {
+  const { d, state, gate, events } = scenario([change]);
+  await runPipelineReview({
+    ...d,
+    followup: async (text) => {
+      await d.followup(text);
+      if (!text.includes("Correction 2/2")) return { ok: true };
+      f.setState((s) => {
+        s.outcome = "partial";
+        s.verify!.at(-1)!.passed = false;
+      });
+      return { ok: false, detail: "the follow-up ended done with outcome partial" };
+    },
+  });
+  f.setState((s) => resetReviewOnResume(s, false));
+  expect(state()).toMatchObject({ review: "skipped", review_reason: "human-review" });
+  expect(state().solo_plans?.[0]?.attempts).toHaveLength(2);
+  expect(events.at(-1)).toBe("verify");
   expect(gate()).toBe(false);
 });

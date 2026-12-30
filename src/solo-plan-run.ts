@@ -8,7 +8,7 @@ import { reassessPlan } from "./review-submit.js";
 import { saveRunState, type RunState } from "./run-store.js";
 import { currentPlan, parseAssessment, reviewLimit, type Plan } from "./solo-plan.js";
 import type { PipelineRunDeps } from "./solo-pipeline-run.js";
-import type { LedgerView, LoopResult } from "./solo-pipeline.js";
+import { reasonCode, type LedgerView, type LoopResult } from "./solo-pipeline.js";
 import { stageLogger } from "./stage-log.js";
 
 export async function prepareCorrection(
@@ -139,7 +139,11 @@ export function finishPlan(state: RunState, result: LoopResult, reply: string | 
     p.status = "passed";
     return;
   }
-  p.status = result.review === "exhausted" || result.review === "fail" || p.attempts.length === 2 ? "human" : "blocked";
+  // A reservation consumes budget, but an unfinished follow-up still needs its review on resume.
+  const interrupted = state.end_reason !== "done" && result.review === "skipped" && reasonCode(result.reason ?? "") === "fix-failed";
+  p.status = result.review === "exhausted" || result.review === "fail" || (p.attempts.length === 2 && !interrupted)
+    ? "human"
+    : "blocked";
   const unresolved =
     reply &&
     parseFindings(reply)

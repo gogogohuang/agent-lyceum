@@ -166,6 +166,19 @@ const ownsSessionKey = (agent: string, key: string): boolean => key === agent ||
 /** Stable identity of the mail this wake is handling, so a saved session can be matched to that mail only. */
 const mailTag = (ids: string[]): string => [...ids].sort().join("\n");
 
+export function resetReviewOnResume(state: RunState, followup: boolean): void {
+  // A follow-up or a resumed fix can produce a new head. The earlier review cannot cover it.
+  if (followup || (state.review === "skipped" && state.review_reason === "fix-failed")) {
+    state.review = undefined;
+    delete state.skill_issue;
+    delete state.selection_block;
+    delete state.skill_delivery_issues;
+    delete state.review_reason;
+    delete state.review_rounds;
+    state.needs_human_review = undefined;
+  }
+}
+
 /** Drop this agent's stored sessions. A new mail must not resume another mail's transcript. */
 function dropAgentSessions(state: RunState, agent: string): void {
   for (const key of Object.keys(state.sessions)) {
@@ -582,16 +595,7 @@ export class RunSession {
         });
       }
       if (state.usage_baselines) state.usage_wakes = state.wakes.length; // only a run holding a baseline carries it
-      // A follow-up or a resumed fix can produce a new head. The earlier review cannot cover it.
-      if (opts.followup || (resume.review === "skipped" && resume.review_reason === "fix-failed")) {
-        state.review = undefined;
-        delete state.skill_issue;
-        delete state.selection_block;
-        delete state.skill_delivery_issues;
-        delete state.review_reason;
-        delete state.review_rounds;
-        state.needs_human_review = undefined;
-      }
+      resetReviewOnResume(state, !!opts.followup);
       if (opts.followup) {
         if (workflow) {
           state.schema_version = 5;
