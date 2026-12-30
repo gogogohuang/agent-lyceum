@@ -523,8 +523,8 @@ export class RunSession {
     if (concurrent && resume) {
       leadSpace = existingAgentWorkspace(project, runId, project.lead);
       if (!leadSpace) throw new Error(`Run ${runId} has no worktree for ${project.lead} (was it cleared?), so it cannot be resumed.`);
-      if (opts.followup) {
-        // A reopened run whose branch you already merged starts on a fresh branch from HEAD (never when work would be lost).
+      // Recutting a merged branch replaces base-0 and the worktree pinned by local approval.
+      if (opts.followup && !approval) {
         const r = recutLeadWorkspace(project, runId, project.lead, leadSpace, resume.result_branch?.head);
         leadSpace = r.ws;
         recut = r.recut;

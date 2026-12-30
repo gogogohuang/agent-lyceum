@@ -1,3 +1,5 @@
+import { spawnSync } from "node:child_process";
+import { readRecovery } from "../src/recovery.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -159,4 +161,88 @@ it("fails closed on missing base objects or an incorrect run digest", () => {
     const state = newRunState({ project: "demo", run_id: "old", workspace_mode: "worktree", lead_workspace: true, base_sha: base, base_ref: base });
     expect(() => planWorkspace(project(), { ...state, local_approval: digest })).toThrow();
   }
+});
+
+function pipeline(saved: boolean) {
+  const file = path.join(root, "script.json");
+  const calls = ["first", "second"].flatMap(change => [
+    { writes: { change }, mail: [{ type: "done", outcome: "completed", body: FULL_DONE }] },
+    { agent: "reviewer", evidence: true, result: "Looks right.\nREVIEW_VERDICT: pass" },
+  ]);
+  write(file, JSON.stringify({ calls }));
+  for (const bin of ["codex", "claude"]) {
+    const fake = path.resolve("test/fixtures/runtime/fake-" + bin + ".mjs");
+    fs.writeFileSync(path.join(root, bin), `#!/bin/sh\nexec "${process.execPath}" "${fake}" "$@"\n`, { mode: 0o700 });
+  }
+  const prefs = path.join(root, "config/preferences.yaml");
+  if (saved) write(prefs, JSON.stringify({ agents: {
+    developer: { model: "gpt-6.3-astra" }, reviewer: { model: "claude-opus-5-6" },
+  } }));
+  const cli = (...args: string[]) => {
+    const r = spawnSync(process.execPath, ["--import", path.resolve("node_modules/tsx/dist/loader.mjs"),
+      path.resolve("src/cli.ts"), "--home", home, ...args, "-p", "demo"], {
+      cwd: repo, encoding: "utf8", timeout: 30000,
+      env: { HOME: root, PATH: root + path.delimiter + process.env.PATH, FAKE_SCRIPT: file,
+        AGENT_LYCEUM_CONFIG_HOME: path.dirname(prefs), npm_config_offline: "true" },
+    });
+    return { code: r.status, output: r.stdout + r.stderr };
+  };
+  const start = cli("run", "Add a file");
+  expect(start.code, start.output).toBe(0);
+  const runs = project().paths.runs;
+  const [id] = fs.readdirSync(runs);
+  const dir = path.join(runs, id!);
+  const state = () => loadRunState(dir);
+  const initial = state();
+  expect(initial.recovery).toBeDefined();
+  expect(Boolean(readRecovery(dir)[0]!.data.models)).toBe(saved);
+  expect(initial.verify?.at(-1)?.passed).toBe(true);
+  if (saved) fs.renameSync(path.dirname(prefs), path.join(root, "old-config"));
+  const resume = () => cli("resume", id!, "Update the file");
+  const rejectDrift = () => {
+    write(prefs, JSON.stringify({ agents: { reviewer: { model: "different" } } }));
+    const blocked = resume();
+    expect(blocked.code, blocked.output).toBe(1);
+    expect(blocked.output).toContain("Recovery policy conflict");
+    expect(fs.readFileSync(path.join(root, "tests"), "utf8")).toBe("A\n");
+    fs.renameSync(path.dirname(prefs), path.join(root, "changed-config"));
+  };
+  return { initial, state, resume, rejectDrift };
+}
+
+it.each([false, true])("CLI pipeline resumes A after B approval with saved models=%s", saved => {
+  const { initial, state, resume, rejectDrift } = pipeline(saved);
+  const b = { test: 'echo B >> "$HOME/tests"' };
+  write(path.join(repo, "package.json"), JSON.stringify({ scripts: b }));
+  git(repo, "commit", "-qam", "B");
+  register(b);
+  rejectDrift();
+  const result = resume();
+  expect(result.code, result.output).toBe(0);
+  expect(state().local_approval).toBe(initial.local_approval);
+  expect(state().verify?.at(-1)).toMatchObject({ passed: true, commands: [{ name: "lint" }, { name: "test" }] });
+  expect(fs.readFileSync(path.join(root, "tests"), "utf8")).toBe("A\nA\n");
+});
+
+it("CLI pipeline preserves the approved workspace on merged follow-up", () => {
+  const { initial, state, resume, rejectDrift } = pipeline(false);
+  const { branch, head: first } = initial.result_branch!;
+  git(repo, "merge", "--ff-only", branch);
+  const ws = path.join(home, "worktrees", "demo", initial.run_id, "developer");
+  const identity = () => ({
+    inode: fs.statSync(ws).ino, branch: git(ws, "branch", "--show-current"),
+    snapshot: git(repo, "rev-parse", "refs/agent-lyceum/" + initial.run_id + "/base-0"),
+    base: state().base_sha, approval: state().local_approval,
+  });
+  const before = identity();
+  expect(before).toMatchObject({ branch, snapshot: initial.base_sha });
+  rejectDrift();
+  expect(identity()).toEqual(before);
+  expect(git(repo, "rev-parse", branch)).toBe(first);
+  const result = resume();
+  expect.soft(identity(), result.output).toEqual(before);
+  expect(result.code, result.output).toBe(0);
+  expect(git(repo, "rev-parse", branch + "^")).toBe(first);
+  expect(fs.readFileSync(path.join(ws, "change"), "utf8")).toBe("second");
+  expect(fs.readFileSync(path.join(root, "tests"), "utf8")).toBe("A\nA\n");
 });
