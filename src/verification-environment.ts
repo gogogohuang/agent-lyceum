@@ -2,7 +2,7 @@ import type { SandboxCaps } from "./policy.js";
 import type { VerifyRecord } from "./run-store.js";
 import type { VerifySettings } from "./schema.js";
 
-export { describeVerificationEnvironment } from "../packages/lyceum-ctx-tool/src/core/verification-environment.js";
+export { describeVerificationEnvironment, scanVerificationEnvironment, type DependencyFinding } from "../packages/lyceum-ctx-tool/src/core/verification-environment.js";
 
 export interface VerificationContext {
   primaryRuntime: string;

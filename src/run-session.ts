@@ -27,6 +27,7 @@ import { realInvoker, type Invoker, type WakeResult } from "./adapters/index.js"
 import { resolveMemoryRetrievalSettings, type ResolvedAgent, type ResolvedProject } from "./config.js";
 import { agentForCandidate, candidatesFor, Cooldowns, defaultSleep, deferredAttempts, planAttempts, runWithFallback, type Candidate, type Tried } from "./fallback.js";
 import type { DispatcherSettings, VerifySettings } from "./schema.js";
+import { dependencyPreflight } from "./dependency-preflight.js";
 import { compareWithLastRejection, repeatAction, repeatStopNote, stoppedInSegment, withRepeatLabel } from "./repeat-detect.js";
 import { collectRequirements, inputDigest } from "./review-input.js";
 import { digestOf as evidenceDigest } from "./review-evidence.js";
@@ -3389,6 +3390,18 @@ export class RunSession {
 
     const { say, runId, runDir, wsMode, log, state, opts } = this;
     let project = this.project;
+    let dependencyBlock: string | undefined;
+    if (project.solo === "run" && state.rounds === 0 && project.verify?.commands.length &&
+        !this.intent?.root.intent.contract.readOnly && !state.review_target && state.workflow?.name !== "investigate" &&
+        !opts.signal?.aborted && !this.endReason) {
+      const check = dependencyPreflight(this.leadSpace?.dir ?? project.dir, project.verify.commands.map(c => c.run));
+      if (check.warning) this.note(check.warning);
+      if (check.block) {
+        dependencyBlock = check.block;
+        say(check.block);
+        this.endReason = "paused"; // Keep the initial task unread for an ordinary resume.
+      }
+    }
     // When the lead was the last one woken and left every mailbox empty without a `done`, remind it once instead of ending silently.
     let leadWasLast = false;
     let nudged = false;
@@ -3501,6 +3514,10 @@ export class RunSession {
     const endReason = must(this.endReason, "end reason");
     let { outcome, note: outcomeNote } = endOutcome(endReason, endReason === "done" ? { outcome: this.doneOutcome ?? "partial", note: this.doneNote } : undefined, this.failure, this.overLimit);
     if (endReason === "paused" && state.skill_issue) outcomeNote = state.skill_issue + "，請排除原因後續跑。";
+    if (dependencyBlock) {
+      outcome = "blocked";
+      outcomeNote = dependencyBlock;
+    }
     state.end_reason = endReason;
     delete state.pause_epoch;
     state.outcome = outcome;
@@ -3513,7 +3530,7 @@ export class RunSession {
       log("quota_wait_start", state.quota_resume);
     }
     // Evidence runs already finalized their tested tree under the lease.
-    const resultBranch = this.evidence ? undefined : this.finishLead(endReason);
+    const resultBranch = this.evidence || dependencyBlock ? undefined : this.finishLead(endReason);
     outcome = state.outcome;
     outcomeNote = state.outcome_note;
     if (state.recovery) record(runDir, "end", String(state.rounds) + ":" + state.ended_at, { round: state.rounds, head: state.result_branch?.head }, {

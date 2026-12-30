@@ -4,6 +4,18 @@
 
 v1 的 Config 為選配（`~/.config/agent-lyceum/` 或 `AGENT_LYCEUM_CONFIG_HOME`）。Run 紀錄存放在獨立的 Data（`~/.local/share/agent-lyceum` 或 `AGENT_LYCEUM_DATA_HOME`）。兩個根目錄不可相同或互相包含。歷史、搜尋與接續只涵蓋 v1 建立的紀錄。
 
+**Solo 第一次喚醒前**，dispatcher 會檢查實際執行 `verify.commands` 的目錄。整個 run 唯讀或沒有驗證指令時會略過。掃描器讀取 package 資訊，從 package 目錄逐層往上，在 `node_modules/.bin` 尋找 `tsc` 等執行檔。對於 `dependencies` 和 `devDependencies` 宣告的每個直接依賴，掃描器會在本地和上層的 `node_modules` 尋找套件的 `package.json`。即使本地只安裝部分依賴，上層或共用安裝也能補足。列在 `optionalDependencies` 的同名依賴會略過。掃描器會比對 `pnpm-lock.yaml` 和 `node_modules/.pnpm/lock.yaml`，掃描範圍不受 context 摘要最多顯示六個 package 的限制。找不到 `tsc` 或 `eslint` 時，只有套件或上層宣告對應的必要依賴（`typescript` 或 `eslint`），或已安裝該依賴，才會因缺少執行檔而阻擋。其他同名必要依賴須在 `bin` 欄位宣告該指令。其他指令可能來自 `PATH`，只會警告。若套件或上層目錄有 `.pnp.cjs`，掃描器會將 Yarn Plug'n'Play 的解析結果列為無法確認，不會載入該檔案。複雜的 shell 語法、掃描截斷或無法確認鎖檔時只會警告。檢查不會執行專案程式碼、寫檔或連網。
+
+掃描器依指令順序判斷。分兩步先執行 `npm ci` 再執行 `npm test`，與 `npm ci && npm test` 相同。安裝或建立連結（例如 `ln -sfn ../shared node_modules`）後，受影響目錄及其子目錄的依賴、執行檔與鎖檔狀態都無法預知。安裝前的清理、shell 設定或版本查詢都不足以證明需要本地依賴。掃描器可辨識帶簡單環境變數的 `CI=1 npm ci`、單獨的 `yarn` 和 `yarn --frozen-lockfile`。若先執行套件腳本或已知的本地工具，仍會檢查缺件，因此 `npm test && npm ci` 可能受阻。`npm --prefix web ci` 不會準備根目錄的依賴。單獨執行 `cargo test` 不需要 Node 依賴。掃描器有證據顯示上層提供共用依賴時，才會建議到上層安裝。
+
+條件式安裝可能改變下一步看到的依賴狀態。掃描器會辨認命令出現的位置，包含透過 `env` 或 `corepack` 執行的命令，也會在有限範圍內追蹤套件腳本間的呼叫。`if [ ! -d node_modules ]; then npm --silent ci; fi` 可能準備依賴。`echo npm ci` 或當作資料傳入的引號內文字不會安裝依賴。若是 `bash -c 'npm ci'`，shell 可能執行引號內的命令，因此掃描器會考慮這次安裝。目錄選項可放在安裝動詞前後，也可寫成 `--prefix=web`，影響範圍限於指定目錄及其子目錄。
+
+掃描器會先看 npm、Yarn、pnpm 或 Bun 的 `pretest`、`precheck` 是否可能在主腳本前安裝依賴。它不執行腳本，也不假定特定版本會執行前置腳本。透過其他命令啟動安裝（如 `timeout 60 npm ci`、`npx -y pnpm@9 install`）、更新依賴（如 `npm update`）或重新導向 `yarn > install.log` 的輸出，都可能改變後續檢查的結果。若連結目的地是目錄或省略，連結可沿用來源名稱。`ln -s -t web ../shared/node_modules` 可能準備 `web` 的依賴，根目錄仍會接受檢查。
+
+無法判斷某步驟是否會改變依賴時，掃描器會將受影響目錄及其子目錄的後續檢查列為 `unknown`。例如 `pretest` 呼叫 `./setup.sh`、套件管理器使用無法辨識的子命令，或執行 `npm exec -- pnpm install`。複製或移動 `node_modules` 也可能為目的地準備依賴。`make deps && npm test` 的測試可能用到新依賴。若順序是 `npm test && make deps`，後面的步驟就來不及補足測試所需的依賴。
+
+確認缺件或鎖檔不符時，run 在喚醒前就會受阻，並保留 worktree 與未讀任務。請在 `status` 列出的目錄補齊依賴，再[續跑同一個 run](commands.zh-TW.md#resume) 重新檢查。
+
 1. 任務（文字，或任務檔的唯讀副本 `runs/<id>/task.md`）會成為寄給 lead 的第一封信。≤ 16 KB 的任務直接內嵌，更大的改以引用方式傳遞。超過 1 MB 的檔案會被拒絕。
 2. dispatcher 用 `claude -p` 或 `codex exec`（headless）喚醒有未讀信件的 agent。每次喚醒都是新的 process。lead 與做實作的成員預設會接回自己先前信件的 session（`resume_across_mail`），直到用量達 context window 的 60%；審查一律開新 session。`resume: true` 是另一個開關，讓同一封信的 retry 或 redo 載回 session。見[跨信件接回與喚醒上限](configuration.zh-TW.md#跨信件接回與喚醒上限)。
 3. 每次喚醒的 prompt 都包含：該 agent 的 `AGENT.md`、團隊協定、`COMMON.md`（由 lead 維護，並應保持簡短，≤ 8 KB；其他 agent 唯讀）、專案紀錄（見下）、除 lead 以外的每個 agent 還會拿到使用者的原始任務（該 run 的 `task.md`，最多 4 KiB，放在 `<user_task>` 區塊；信件已帶同樣標籤時不重複）、每個記憶資料夾的 `MEMORY.md` 索引、**最舊**一封未讀信件（內文在下述預算內；每次喚醒只處理一封；lead 例外，會一次拿到所有已在等待、內文還放得進 64 KiB 預算的 `reply`/`failure`（最多 20 封），下一封若一點內文都放不進就留著未讀；其他 agent 則會一次拿到同一討論串連續最多 5 封 `reply`/`failure`，並一併決策），以及排隊中信件的標題；排隊的信維持未讀，等各自的喚醒再處理。放進 prompt 的信件內文每封最多 16 KiB，同一次喚醒的信合計最多 64 KiB（header 與截斷標記不計入）；內文超過時會在 UTF-8 字元邊界截斷，並附上原檔路徑。信件檔本身不變。
