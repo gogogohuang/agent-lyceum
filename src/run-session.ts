@@ -28,6 +28,7 @@ import { realInvoker, type Invoker, type WakeResult } from "./adapters/index.js"
 import { projectForRun, resolveMemoryRetrievalSettings, type ResolvedAgent, type ResolvedProject } from "./config.js";
 import { agentForCandidate, candidatesFor, Cooldowns, defaultSleep, deferredAttempts, planAttempts, runWithFallback, type Candidate, type Tried } from "./fallback.js";
 import type { DispatcherSettings, VerifySettings } from "./schema.js";
+import { dependencyGate } from "./dependency-install.js";
 import { dependencyPreflight } from "./dependency-preflight.js";
 import { compareWithLastRejection, repeatAction, repeatStopNote, stoppedInSegment, withRepeatLabel } from "./repeat-detect.js";
 import { collectRequirements, inputDigest } from "./review-input.js";
@@ -2571,8 +2572,26 @@ export class RunSession {
   }
 
 
+  private dependencyBlock?: string;
+  private dependenciesChecked = false;
+
+  private checkDependencies(initial: boolean) {
+    const { project, state, leadSpace, runDir } = this;
+    if (!leadSpace || this.wsMode !== "worktree" || project.solo !== "run" || state.review_target ||
+        this.intent?.root.intent.contract.readOnly || state.workflow?.name === "investigate" || this.evidence) return;
+    this.dependenciesChecked = true;
+    return dependencyGate({ cwd: leadSpace.dir, workspace: leadSpace, home: runDir, repo: project.dir, projectRoot: project.paths.root,
+      output: listAttempts(runDir).filter(a => a.status === "output_ready")
+        .flatMap(a => {
+          // Recovery can commit the claim while its attempt still says output_ready.
+          const claim = loadClaim(runDir, a.claim_id);
+          return claim.status === "output_ready" ? [a.id, ...claim.message_ids] : [];
+        }),
+      commands: project.verify?.commands.map(c => c.run) ?? [] }, initial);
+  }
+
   /** After a batch (or, on resume, before the first one): revert guarded edits, route mail, detect done / lead failure. */
-  private async settle(batch: ResolvedAgent[], results: WakeOutcome[]): Promise<void> {
+  private async settle(batch: ResolvedAgent[], results: WakeOutcome[], commitRecovered?: () => void): Promise<void> {
     const { say, runDir, project, log, state, guard, claims, attempts } = this;
     const violations = guard.check(batch);
     for (const v of violations) {
@@ -2608,6 +2627,17 @@ export class RunSession {
       }
       if (ws && results[i]?.ok) this.integrateMember(a, ws, id ?? `${a.name}-${state.rounds}`);
     });
+    // Keep output_ready intact. Recovery routes this exact batch only after
+    // the approved lock is installed and the retained worktree passes preflight.
+    if (state.rounds > 0 && !this.opts.signal?.aborted) {
+      this.dependencyBlock = this.checkDependencies(false);
+      if (this.dependencyBlock) {
+        say(this.dependencyBlock);
+        this.endReason = "paused";
+        return;
+      }
+    }
+    if (project.solo === "run" && state.rounds > 0) fault("dependencies:before-route");
     // Verdict-only correction is only for a never-reopened isolated run layout (stale-review-credit).
     const verdictRevisions = (state.reopened?.length ?? 0) === 0 && project.run?.layout === "run";
     this.intent?.assertCurrent();
@@ -2780,6 +2810,10 @@ export class RunSession {
     const handedOff = (from: string, t: SentTopic) => {
       const w = [...state.wakes].reverse().find((x) => x.agent === from);
       if (w) {
+        // A recovered Solo wake may already have saved its done topic before
+        // claim archival was interrupted. Keep verification live on replay.
+        if (!batch.length && this.dependenciesChecked && t.type === "done" &&
+            w.sent?.some(sent => sent.type === t.type && sent.to === t.to && sent.subject === t.subject)) return;
         w.sent ??= [];
         w.sent.push(t);
       }
@@ -2818,6 +2852,9 @@ export class RunSession {
       log("rejected", r);
     }
     if (route.done) {
+      // Like a live batch, consume the checked input before publishing the
+      // final report. A stop while archiving it leaves the done file intact.
+      if (this.dependenciesChecked) commitRecovered?.();
       const handoffIdx = sharedIndex(project);
       const nowShared = handoffIdx && this.sharedAtStart !== undefined ? readIndex(handoffIdx) : undefined;
       if (nowShared !== undefined && nowShared === this.sharedAtStart) {
@@ -3378,10 +3415,21 @@ export class RunSession {
       if ([...this.unresolvedEffects.values()].some(p => p.claim.id === c.id)) continue;
       say(`  ${c.agent}'s unfinished wake-up is redone: its ${c.message_ids.length} message(s) stay unread`);
     }
-    await this.settle([], []);
+    let consumed = false;
+    const consume = () => {
+      if (consumed) return;
+      this.consumeRecovered(rec.ready);
+      consumed = true;
+    };
+    await this.settle([], [], consume);
+    if (!this.dependencyBlock) consume();
+  }
+
+  private consumeRecovered(ready: ClaimRecord[]) {
+    const { runDir, project, runId, log } = this;
     // Wake-ups that had finished before the crash: their output is routed now, so their input is consumed.
     // Skip append is after commitClaim completes (spec 33 T6): a kill between committed and append leaves a gap.
-    commitReadyBatch(runDir, rec.ready, project.paths.inboxRoot, c => {
+    commitReadyBatch(runDir, ready, project.paths.inboxRoot, c => {
       emitWakeSkipBestEffort({
         runDir,
         build: () =>
@@ -3407,11 +3455,14 @@ export class RunSession {
 
     const { say, runId, runDir, wsMode, log, state, opts } = this;
     let project = this.project;
-    let dependencyBlock: string | undefined;
-    if (project.solo === "run" && state.rounds === 0 && project.verify?.commands.length &&
+    let dependencyBlock = this.dependencyBlock;
+    if (project.solo === "run" && state.rounds === 0 &&
         !this.intent?.root.intent.contract.readOnly && !state.review_target && state.workflow?.name !== "investigate" &&
         !opts.signal?.aborted && !this.endReason) {
-      const check = dependencyPreflight(this.leadSpace?.dir ?? project.dir, project.verify.commands.map(c => c.run));
+      const problem = this.checkDependencies(!!project.verify?.commands.length);
+      const check = project.verify?.commands.length
+        ? dependencyPreflight(this.leadSpace?.dir ?? project.dir, project.verify.commands.map(c => c.run)) : { block: undefined, warning: undefined };
+      if (problem) check.block = [check.block, problem].filter(Boolean).join(" ");
       if (check.warning) this.note(check.warning);
       if (check.block) {
         dependencyBlock = check.block;
@@ -3483,6 +3534,14 @@ export class RunSession {
         this.endReason = "wake_limit";
         break;
       }
+      if (state.rounds > 0) {
+        dependencyBlock = this.checkDependencies(false);
+        if (dependencyBlock) {
+          say(dependencyBlock);
+          this.endReason = "paused";
+          break;
+        }
+      }
       this.batchSpaces = {};
       const members = batch.filter((a) => a.name !== project.lead);
       if (wsMode === "worktree" && members.length) {
@@ -3525,6 +3584,7 @@ export class RunSession {
       leadWasLast = awake.some((a) => a.name === project.lead);
       if (awake.some((a) => a.name !== project.lead)) nudged = false;
       await this.settle(awake, results);
+      dependencyBlock = this.dependencyBlock;
       if (!this.endReason && opts.signal?.aborted) this.endReason = "cancelled";
     }
 

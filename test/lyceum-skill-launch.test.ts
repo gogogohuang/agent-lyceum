@@ -647,3 +647,29 @@ it("#575 forwards a private selection source only on confirmed paused Solo recov
   expect(call!.slice(call!.indexOf("--selection-evidence"), call!.indexOf("--selection-evidence")+2)).toEqual(["--selection-evidence", file]);
   expect(result.stdout).not.toContain("PRIVATE");
 });
+
+it("rejects a dependency token for a run alias before starting recovery", () => {
+  box.addRun({run_id: RUN_A, name:"deps", state:"ended", end_reason:"paused", outcome:"partial", solo_agent:"dev"});
+  expect(resume(["--run","deps","--confirm-recover","--approve-dependencies","a".repeat(64)]).json.error?.code).toBe("usage");
+  expect(box.starts()).toHaveLength(0);
+});
+
+it("forwards the exact approval only on confirmed paused Solo resume", () => {
+  box.configure(DETACH);
+  const [, fake] = JSON.parse(box.env.LYCEUM_CLI_JSON!);
+  const wrapper = box.file("preview.mjs", `
+    if (process.argv.includes("--dependencies")) {
+      console.log(JSON.stringify({schema:"dependency-consent/1",project:"demo",run_id:"${RUN_A}",approved:false,token:"a".repeat(64)}));
+    } else await import(${JSON.stringify(fake)});
+  `);
+  box.env.LYCEUM_CLI_JSON = JSON.stringify([process.execPath, wrapper]);
+  box.addRun({run_id: RUN_A, name:"deps", state:"ended", end_reason:"paused", outcome:"partial", solo_agent:"dev"});
+  const args = ["--run", RUN_A, "--approve-dependencies", "a".repeat(64)];
+  expect(resume(args).json.error?.code).toBe("needs_resume_confirmation");
+  expect(resume([...args.slice(0,3), "b".repeat(64), "--confirm-recover"]).json.error?.code).toBe("usage");
+  expect(box.starts()).toHaveLength(0);
+  const result = resume([...args, "--confirm-recover"]);
+  expect(result.json.ok, result.stdout).toBe(true);
+  const [call] = box.starts();
+  expect(call![call!.indexOf("--approve-dependencies") + 1]).toBe(args[3]);
+});

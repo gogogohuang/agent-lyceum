@@ -169,3 +169,29 @@ it("keeps local commit approval separate from runtime consent and forwards only 
   const commands = calls().map(row => row.args).filter(argv => argv.includes("--preset"));
   expect(commands.map(argv => argv.slice(-3))).toEqual([[...pin, "--dry-run"], [...pin, "--accept-runtime-access"]]);
 });
+
+it("inspects dependency consent separately from verification", () => {
+  fs.writeFileSync(fake, fs.readFileSync(fake,"utf8").replace("  --preset", "  --project\\n  --task-id\\n  --preset"));
+  expect(call("dependencies",["--run","paused"]).ok).toBe(false);
+  const preview = {schema:"dependency-consent/1",project:"demo",run_id:"paused",approved:false,token:"a".repeat(64),kind:"project",policy:{manager:"npm",version:"10.0.0",registry:"https://registry.npmjs.org/",directories:[".","web"]},changes:[]};
+  fs.writeFileSync(fake, fs.readFileSync(fake,"utf8").replace("else if(args[2]==='project')",
+    `else if(args.includes('--dependencies')) console.log(JSON.stringify(${JSON.stringify(preview)})); else if(args[2]==='project')`));
+  expect(call("dependencies",["--run","paused"]).data).toEqual(preview);
+  expect(calls().at(-1).args.slice(2)).toEqual(["status","--dependencies","--task-id","paused","--project","demo","--json"]);
+  expect(call("dependencies",["--run","paused","--approve-local-commit","a".repeat(40)]).ok).toBe(false);
+});
+
+it("shows the complete manager pin and distinguishes changes without a grant", () => {
+  const original=fs.readFileSync(fake,"utf8").replace("  --preset", "  --project\\n  --task-id\\n  --preset");
+  const inspect=(policy:unknown,install:boolean)=>{
+    const preview={schema:"dependency-consent/1",project:"demo",run_id:"paused",approved:false,token:"a".repeat(64),kind:"change",policy,changes:[{dir:"fixture",install}]};
+    fs.writeFileSync(fake,original.replace("else if(args[2]==='project')",
+      `else if(args.includes('--dependencies')) console.log(JSON.stringify(${JSON.stringify(preview)})); else if(args[2]==='project')`));
+    return call("dependencies",["--run","paused"]);
+  };
+  const policy={manager:"pnpm",version:"10.7.1",pin:"pnpm@10.7.1+sha512."+"a".repeat(128),registry:"https://registry.npmjs.org/",directories:["fixture"]};
+  expect(inspect(policy,true).data.policy).toEqual(policy);
+  expect(inspect({...policy,pin:policy.pin.slice(0,-1)},true).ok).toBe(false);
+  expect(inspect(null,false).data.policy).toBeNull();
+  expect(inspect(null,true).ok).toBe(false);
+});

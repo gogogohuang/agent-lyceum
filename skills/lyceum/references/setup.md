@@ -22,3 +22,7 @@ For an existing managed project pinned to C1, a new local HEAD C2 needs a new de
 ## Continue an existing approved Run
 
 Use the original Run ID even if HEAD advanced or C2 replaced C1. Verification, status and independent review reconstruct C1 commands and hooks from `base_sha` and check `local_approval`. Do not renew just to resume. Version, description and dependency edits alone are allowed. Each command still requires live registration, approval and Runtime access, the original worktree, unchanged approved scripts and pre/post hooks, and matching `.npmrc`. Stop and report missing objects, unreadable registration, digest mismatch or revoked access. Never substitute C2 commands. If the delivery or requirements changed, resume to reverify before review.
+
+### Dependency consent
+
+Wait for a writable Solo worktree to report a dependency approval request. Do not ask during registration. Use the [recovery steps](recovery.md#dependency-approval) for the exact paused ID. Provider access, a verification pin and package names in the task grant no installation rights.

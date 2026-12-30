@@ -484,3 +484,15 @@ Codex：reviewer 放在另一個 runtime（`codex`），搜尋與實作用 Claud
 
 - `claude --advisor`：本機 claude 2.1.310 的 `claude --help` 沒有這個旗標。
 - 「JEV」：repo 與 CLI 裡都找不到，無法查證。
+
+## Worktree 安裝授權
+
+可寫的 Solo Run 可以單獨要求安裝授權，保存在專案 Data 目錄的 `dependency-install.json`。授權綁定已登錄的工作區、套件管理器（npm 或 pnpm）、完整版本、registry（`https://registry.npmjs.org/`）及相對目錄（例如 `.`、`web`）。核准前用 `status --dependencies` 查看完整要求。驗證核准和 Runtime 存取同意都不授予安裝權。更換管理器、版本或擴大目錄範圍需重新核准。
+
+各目錄須有獨立的 npm v2/v3 或 pnpm v9 鎖檔。`node_modules` 必須由 Git 忽略、未追蹤且不是連結。目前不支援自訂 registry 設定、共用鎖檔的 workspace、非 registry 來源、Yarn 或 Bun。安裝時在私有暫存目錄複製輸入並停用生命週期腳本，只將模組和明確核准的鎖檔更新放進 Run worktree。Run 的 `install.jsonl` 記錄固定參數陣列、結束碼和耗時（毫秒）。中斷後續跑會重試。若需執行腳本，請查看列出的套件並保持暫停。
+
+授權包含明訂的 `packageManager`，須保留完整 Corepack 雜湊。含雜湊的安裝要求主機已快取相符版本，Corepack 下載功能保持關閉。政策、pin、registry 或目錄範圍變動會使待執行計畫失效。共用鎖檔的子目錄可單獨確認變更，自動安裝仍要求實際安裝根目錄有受支援的獨立鎖檔。
+
+Run 在 `dependency-progress.json` 保存提案與各目錄進度。續跑會重試中斷的寫入，先重檢已安裝目錄。若列出缺少或無法判定的建置產物，請補齊相同版本、相同鎖檔的產物，再以原 ID 續跑，無須重送 token。檢查只讀套件資訊與檔案，不執行套件程式碼。若仍無法確認，請保持暫停或還原原始依賴輸入。移除整個模組目錄會觸發依鎖檔重裝。
+
+原生套件會依目前的 Node 目標靜態檢查宣告路徑、建置目標、平台、架構、可辨識的 ABI 或 N-API 資訊，以及 Linux libc 標籤。可辨識本機建置、多架構預建檔及相符的選用套件。若 JavaScript 入口需要原生檔，僅有入口仍不足以通過。確認缺件或證據不足（含無法辨識的目標或檔案格式）時會列出套件名稱並暫停。補件後繼續會重檢套件身分及產物，安裝腳本仍停用。靜態檢查通過不代表已實際載入成功。

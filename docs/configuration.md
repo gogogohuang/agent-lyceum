@@ -476,3 +476,15 @@ It is not a token or money budget and guarantees no spending cap: the cost of a 
 
 - `claude --advisor`: `claude --help` of the local claude 2.1.310 lists no such flag.
 - "JEV": not found in the repo or the CLI, so it cannot be verified.
+
+## Worktree installation approval
+
+A writable Solo run can request a separate grant in the project's Data directory, `dependency-install.json`. It binds the registered checkout, manager (npm or pnpm), exact version, registry (`https://registry.npmjs.org/`) and relative directories such as `.` and `web`. Inspect the request with `status --dependencies` before approving. A verification pin or runtime consent grants no installation rights. A changed manager, version or expanded scope requires a new grant.
+
+Use independent npm v2/v3 or pnpm v9 lockfiles and Git-ignored, untracked, unlinked `node_modules`. Custom registry configuration, workspaces with shared lockfiles, non-registry sources, Yarn and Bun are unsupported. Installation stages a private copy of the inputs with lifecycle scripts disabled. Only the resulting modules and explicitly approved lock updates go into the run worktree. The run's `install.jsonl` records fixed argument arrays, exit codes and elapsed milliseconds. An incomplete installation is retried on resume. If a package needs scripts, inspect the reported names and leave the run paused.
+
+An explicit `packageManager` pin is part of the grant. Keep the full Corepack hash suffix. A hashed install needs the matching Corepack cache entry on the host. Corepack downloads are disabled. Changing the policy, pin, registry or directory scope invalidates a pending plan. A shared-lock child can be reviewed without installing there. Automatic installation requires an independent supported lock at the actual install root.
+
+The run stores the proposal and per-directory progress in `dependency-progress.json`. Resume retries interrupted publications and checks installed directories before proceeding. For a missing or unknown build output, supply the matching artifact for the same package and lock, then resume without a token. The check inspects package metadata and files without running package code. If it still cannot establish readiness, keep the run paused or restore the original dependency inputs. Removing the entire module tree triggers a fresh frozen install.
+
+Native readiness is a static check for the current Node target. The check compares declared binary paths, build targets, platform and architecture, identifiable ABI or N-API data, and Linux libc tags. It recognizes local builds, multi-architecture prebuilds and matching optional packages. A JavaScript wrapper alone cannot establish that its required binary exists. A missing required file or insufficient evidence (including an unrecognized target or binary format) pauses the run with package names. Resume rechecks repaired packages and their identities without enabling scripts. A successful check does not prove that the module loads.

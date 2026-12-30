@@ -1,0 +1,1341 @@
+import { fault } from "./message-store.js";
+import { agentGit, type AgentWorkspace } from "./worktree.js";
+import fs from "node:fs";
+import path from "node:path";
+import os from "node:os";
+import { createHash, randomUUID } from "node:crypto";
+import { spawnSync, execFileSync } from "node:child_process";
+import { isDeepStrictEqual } from "node:util";
+import { parse } from "yaml";
+import { z } from "zod";
+import { atomicWrite, readRegularFileNoFollow } from "./fs-util.js";
+import { scanVerificationEnvironment } from "./verification-environment.js";
+
+const registry = "https://registry.npmjs.org/";
+const directory = z.string().regex(/^(?:\.|[\w-]+(?:\/[\w-]+)*)$/);
+const Policy = z.strictObject({
+  manager: z.enum(["npm", "pnpm"]),
+  version: z.string().regex(/^\d+\.\d+\.\d+$/),
+  pin: z.string().optional(),
+  registry: z.literal(registry),
+  directories: z.array(directory).nonempty(),
+});
+type Policy = z.infer<typeof Policy>;
+type Tree = { cwd: string; workspace?: AgentWorkspace };
+type Context = Tree & { home: string; policy: Policy };
+const locks = { npm: "package-lock.json", pnpm: "pnpm-lock.yaml" };
+const hash = (s: string) => createHash("sha256").update(s).digest("hex");
+const digest = (v: unknown) => hash(JSON.stringify(v));
+class Stop extends Error {}
+function requireSafe(ok: unknown, reason: string): asserts ok {
+  if (!ok) throw new Stop(reason);
+}
+function read(file: string) {
+  return readRegularFileNoFollow(file)?.toString("utf8");
+}
+function git({ cwd, workspace }: Tree, ...args: string[]) {
+  if (workspace) {
+    const sub = path.relative(workspace.root, cwd);
+    requireSafe(
+      !sub.startsWith("..") && fs.realpathSync(cwd) === path.join(fs.realpathSync(workspace.root), sub),
+      "Invalid worktree",
+    );
+    return agentGit(workspace, sub ? ["-C", sub, ...args] : args);
+  }
+  return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 16 << 20 });
+}
+function temporary<T>(fn: (tmp: string) => T) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lyceum-deps-"));
+  try {
+    return fn(tmp);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+function environment(tmp: string) {
+  return {
+    PATH: process.env.PATH?.split(path.delimiter)
+      .filter((p) => path.isAbsolute(p))
+      .join(path.delimiter),
+    HOME: tmp,
+    CI: "true",
+    npm_config_registry: registry,
+    npm_config_userconfig: "/dev/null",
+    npm_config_globalconfig: path.join(tmp, "empty-config"),
+    npm_config_ignore_scripts: "true",
+    npm_config_fetch_retries: "0",
+    npm_config_audit: "false",
+    npm_config_fund: "false",
+    npm_config_manage_package_manager_versions: "false",
+    COREPACK_ENABLE_NETWORK: "0",
+    COREPACK_DEFAULT_TO_LATEST: "0",
+    COREPACK_ENABLE_AUTO_PIN: "0",
+    COREPACK_HOME:
+      process.env.COREPACK_HOME ??
+      path.join(process.env.XDG_CACHE_HOME ?? path.join(os.homedir(), ".cache"), "node/corepack"),
+  };
+}
+function parsePin(manager: Policy["manager"], pin: string) {
+  const match =
+    /^(npm|pnpm)@((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))(?:\+sha(224|256|384|512)\.([a-f0-9]+))?$/.exec(pin);
+  requireSafe(
+    match && match[1] === manager && (!match[3] || match[4]?.length === Number(match[3]) / 4),
+    "Invalid package manager pin",
+  );
+  return match[2]!;
+}
+function invocation(manager: Policy["manager"], pin: string | undefined, args: string[]) {
+  return pin?.includes("+") ? ["corepack", manager, ...args] : [manager, ...args];
+}
+function version(manager: Policy["manager"], pin?: string, installing = false) {
+  const expected = pin === undefined ? undefined : parsePin(manager, pin);
+  let commandPin = pin;
+  if (pin?.includes("+")) {
+    // Corepack can reuse a cached version without comparing its hash. Check
+    // the host cache record before even invoking that version for a probe.
+    const metadata = read(path.join(environment("").COREPACK_HOME, "v1", manager, expected!, ".corepack"));
+    if (!metadata && manager === "npm" && !installing) commandPin = undefined;
+    else
+      requireSafe(
+        metadata && JSON.parse(metadata).hash === pin.split("+")[1],
+        "Corepack cache hash mismatch or missing",
+      );
+  }
+  const result = temporary((tmp) => {
+    if (commandPin) fs.writeFileSync(path.join(tmp, "package.json"), JSON.stringify({ packageManager: commandPin }));
+    const [cmd, ...args] = invocation(manager, commandPin, ["--version"]);
+    return spawnSync(cmd!, args, { cwd: tmp, env: environment(tmp), encoding: "utf8", timeout: 5000 });
+  });
+  requireSafe(
+    result.status === 0 && /^\d+\.\d+\.\d+$/.test(result.stdout.trim()),
+    "Package manager version unavailable",
+  );
+  const actual = result.stdout.trim();
+  requireSafe(!expected || expected === actual, "Package manager version mismatch");
+  return actual;
+}
+function execute(ctx: Context, tmp: string, preview: boolean, pin?: string) {
+  const { manager } = ctx.policy;
+  const args = preview
+    ? ["install", manager === "npm" ? "--package-lock-only" : "--lockfile-only", "--ignore-scripts"]
+    : manager === "npm"
+      ? ["ci", "--ignore-scripts"]
+      : ["install", "--frozen-lockfile", "--ignore-scripts"];
+  const start = Date.now();
+  const command = invocation(manager, pin, args);
+  const result = spawnSync(command[0]!, command.slice(1), {
+    cwd: tmp,
+    env: environment(tmp),
+    shell: false,
+    encoding: "utf8",
+    timeout: 120000,
+    killSignal: "SIGKILL",
+    maxBuffer: 4 << 20,
+  });
+  fs.appendFileSync(
+    path.join(ctx.home, "install.jsonl"),
+    JSON.stringify({ command, exit: result.status, elapsedMs: Date.now() - start }) + "\n",
+    { mode: 0o600 },
+  );
+  const output = result.stderr + " " + result.stdout;
+  requireSafe(
+    result.status === 0,
+    /ENOTFOUND|EAI_AGAIN|ECONN|ETIMEDOUT|OFFLINE|ENETUNREACH/i.test(output)
+      ? "Offline or registry unavailable"
+      : result.signal
+        ? "Installation interrupted"
+        : "Install failed: check lockfile mismatch or registry availability",
+  );
+}
+
+const sections = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"];
+const packageName = /^(?:@[\w-][\w.-]*\/)?[\w-][\w.-]*$/;
+function registrySpec(spec: string) {
+  const range = /^[\w.*~^<>=+ |*-]+$/;
+  if (!spec.startsWith("npm:")) return range.test(spec);
+  const target = spec.slice(4);
+  const at = target.lastIndexOf("@");
+  return at <= 0 ? packageName.test(target) : packageName.test(target.slice(0, at)) && range.test(target.slice(at + 1));
+}
+function validateSpecs(data: Record<string, unknown>) {
+  for (const section of sections) {
+    const specs = data[section];
+    if (specs === undefined) continue;
+    for (const [name, spec] of Object.entries(z.record(z.string(), z.string()).parse(specs)))
+      requireSafe(packageName.test(name) && registrySpec(spec), "Unsupported package or non-registry dependency");
+  }
+}
+type LockedPackage = { version: string; name?: string; resolved?: string; integrity?: string };
+const sourceError = "Registry or package source outside installation approval";
+
+// pnpm 9 stores importer ranges and resolved versions separately. Snapshot
+// references can include scoped aliases and nested peer suffixes.
+function validatePnpmReferences(lock: Record<string, unknown>) {
+  const record = z.record(z.string(), z.unknown());
+  const reference = (v: unknown) =>
+    requireSafe(
+      typeof v === "string" &&
+        /^[\w.@+()/-]+$/.test(v) &&
+        !v.includes("..") &&
+        !v.replace(/@[\w.-]+\//g, "").includes("/"),
+      sourceError,
+    );
+  for (const group of ["importers", "packages", "snapshots"]) {
+    for (const [key, entry] of Object.entries(record.parse(lock[group] ?? {}))) {
+      if (group === "snapshots") reference(key);
+      const item = record.parse(entry);
+      if (item.version !== undefined) reference(item.version);
+      for (const section of sections) {
+        for (const [name, value] of Object.entries(record.parse(item[section] ?? {}))) {
+          requireSafe(packageName.test(name), sourceError);
+          if (typeof value === "string") {
+            if (section === "peerDependencies") requireSafe(registrySpec(value), sourceError);
+            else reference(value);
+          } else {
+            const dep = record.parse(value);
+            requireSafe(typeof dep.specifier === "string" && registrySpec(dep.specifier), sourceError);
+            reference(dep.version);
+          }
+        }
+      }
+    }
+  }
+}
+function lockInfo(raw: string, policy: Policy) {
+  const npm = policy.manager === "npm";
+  const lock = npm ? JSON.parse(raw) : parse(raw, { maxAliasCount: 0 });
+  requireSafe(
+    npm
+      ? [2, 3].includes(lock.lockfileVersion) && lock.packages?.[""]
+      : String(lock.lockfileVersion) === "9.0" && lock.importers?.["."],
+    "Missing or unsupported lockfile",
+  );
+  const packages: Record<string, LockedPackage> = Object.create(null);
+  if (npm) validateSpecs(lock.packages[""]);
+  else validatePnpmReferences(lock);
+  for (const [key, value] of Object.entries(lock.packages ?? {})) {
+    if (key === "") continue;
+    const item = z.record(z.string(), z.unknown()).parse(value);
+    const resolution = npm ? item : z.record(z.string(), z.unknown()).parse(item.resolution);
+    const url = npm ? item.resolved : resolution.tarball;
+    const integrity = resolution.integrity;
+    const bundled = npm && item.inBundle === true && url === undefined && integrity === undefined;
+    if (bundled) {
+      // Only accept an embedded child under an actual locked parent.
+      const parent = key.slice(0, key.lastIndexOf("/node_modules/"));
+      requireSafe(key.includes("/node_modules/") && Object.hasOwn(lock.packages, parent), sourceError);
+    }
+    requireSafe(
+      (bundled ||
+        (((!npm && url === undefined) ||
+          (typeof url === "string" && url.startsWith(policy.registry) && !/[?#\\\s]/.test(url))) &&
+          typeof integrity === "string" &&
+          /^sha(?:1|256|384|512)-[A-Za-z0-9+/=]+$/.test(integrity))) &&
+        !resolution.directory &&
+        !resolution.repo &&
+        !resolution.type &&
+        !item.link &&
+        (npm || Object.keys(resolution).every((k) => k === "tarball" || k === "integrity")),
+      sourceError,
+    );
+    const name = item.name;
+    requireSafe(name === undefined || (typeof name === "string" && packageName.test(name)), "Invalid package name");
+    const id = npm ? key : key.slice(0, key.lastIndexOf("@"));
+    const v = npm ? String(item.version) : key.slice(key.lastIndexOf("@") + 1);
+    requireSafe(
+      npm
+        ? id.startsWith("node_modules/") &&
+            id
+              .slice(13)
+              .split("/node_modules/")
+              .every((name) => packageName.test(name))
+        : packageName.test(id),
+      "Invalid lock package",
+    );
+    requireSafe(/^[\w.+-]+$/.test(v), "Invalid lock version");
+    packages[key] = {
+      version: v,
+      ...(name !== undefined && { name }),
+      ...(typeof url === "string" && { resolved: url }),
+      ...(typeof integrity === "string" && { integrity }),
+    };
+    if (npm) validateSpecs(item);
+  }
+  if (!npm)
+    requireSafe(
+      !lock.patchedDependencies && !lock.overrides && Object.keys(lock.importers).length === 1,
+      "Unsupported workspace lockfile",
+    );
+  return packages;
+}
+function ignored(ctx: Context, rel: string) {
+  try {
+    return !!git(ctx, "check-ignore", "--", rel + "/");
+  } catch {
+    return false;
+  }
+}
+function inspect(ctx: Context, dir: string) {
+  const { cwd, policy } = ctx;
+  requireSafe(policy.directories.includes(directory.parse(dir)), "Directory outside installation approval");
+  const root = path.join(cwd, dir);
+  requireSafe(fs.realpathSync(root) === path.join(fs.realpathSync(cwd), dir), "Linked install directory");
+  const modules = path.join(root, "node_modules");
+  requireSafe(!dir.split("/").includes("node_modules"), "Invalid install directory");
+  const stat = fs.lstatSync(modules, { throwIfNoEntry: false });
+  requireSafe(!stat || stat.isDirectory(), "Linked or unsafe node_modules");
+  const rel = path.relative(cwd, modules);
+  requireSafe(!git(ctx, "ls-files", "--", rel) && ignored(ctx, rel), "node_modules must be ignored and untracked");
+  for (const name of [
+    ".npmrc",
+    ".pnpmfile.cjs",
+    "pnpm-workspace.yaml",
+    "npm-shrinkwrap.json",
+    "yarn.lock",
+    "bun.lock",
+    "bun.lockb",
+  ]) {
+    requireSafe(
+      !fs.lstatSync(path.join(root, name), { throwIfNoEntry: false }),
+      "Unsupported registry configuration or lockfile",
+    );
+  }
+  const manifest = read(path.join(root, "package.json"));
+  requireSafe(manifest, "Missing package.json");
+  const data = JSON.parse(manifest);
+  requireSafe(
+    data.packageManager === undefined ||
+      (typeof data.packageManager === "string" &&
+        parsePin(policy.manager, data.packageManager) === policy.version &&
+        data.packageManager === (policy.pin ?? policy.manager + "@" + policy.version)),
+    "Package manager version mismatch",
+  );
+  requireSafe(
+    !data.workspaces &&
+      !data.overrides &&
+      (!data.pnpm || Object.keys(data.pnpm).every((k) => k === "onlyBuiltDependencies")),
+    "Unsupported dependency configuration",
+  );
+  validateSpecs(data);
+  const lock = locks[policy.manager];
+  const raw = read(path.join(root, lock));
+  requireSafe(raw, "Missing " + lock);
+  lockInfo(raw, policy);
+  return { root, modules, lock, manifest, raw };
+}
+
+function stage<T>(
+  ctx: Context,
+  dir: string,
+  candidate: string | undefined,
+  preview: boolean,
+  finish: (tmp: string, raw: string) => T,
+) {
+  const info = inspect(ctx, dir);
+  requireSafe(
+    version(ctx.policy.manager, ctx.policy.pin ?? ctx.policy.manager + "@" + ctx.policy.version, true) ===
+      ctx.policy.version,
+    "Package manager version changed",
+  );
+  const { manager, pin } = ctx.policy;
+  return temporary((tmp) => {
+    const raw = candidate ?? info.raw;
+    lockInfo(raw, ctx.policy);
+    if (!preview && ctx.policy.manager === "npm") {
+      const data = JSON.parse(info.manifest);
+      const locked = JSON.parse(raw).packages[""];
+      for (const section of sections)
+        requireSafe(isDeepStrictEqual(data[section] ?? {}, locked[section] ?? {}), "Manifest and lockfile mismatch");
+    }
+    fs.writeFileSync(
+      path.join(tmp, "package.json"),
+      manager === "pnpm" || pin
+        ? JSON.stringify({ ...JSON.parse(info.manifest), packageManager: pin ?? "pnpm@" + ctx.policy.version })
+        : info.manifest,
+    );
+    fs.writeFileSync(path.join(tmp, info.lock), raw);
+    execute(ctx, tmp, preview, pin);
+    const result = read(path.join(tmp, info.lock));
+    requireSafe(
+      result &&
+        (preview ||
+          result === raw ||
+          (ctx.policy.manager === "pnpm" &&
+            isDeepStrictEqual(parse(raw, { maxAliasCount: 0 }), parse(result, { maxAliasCount: 0 })))),
+      "Lockfile mismatch",
+    );
+    lockInfo(result, ctx.policy);
+    requireSafe(isDeepStrictEqual(info, inspect(ctx, dir)), "Dependency inputs changed during install");
+    return finish(tmp, preview ? result : raw);
+  });
+}
+
+// The private install and backup may be on a different device from the
+// worktree. Keep relative bin and pnpm links intact across the copy.
+function moveModules(from: string, to: string) {
+  try {
+    fs.renameSync(from, to);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error;
+    fs.mkdirSync(to);
+    try {
+      fs.cpSync(from, to, { recursive: true, verbatimSymlinks: true, force: false, errorOnExist: true });
+    } catch {
+      fs.rmSync(to, { recursive: true, force: true });
+      throw new Stop("Cross-device dependency copy failed");
+    }
+    fs.rmSync(from, { recursive: true, force: true });
+  }
+}
+
+export function prepareDependencies(
+  ctx: Context,
+  dirs: string[],
+  candidates: Record<string, string> = {},
+  recheck?: () => void,
+  guard?: () => void,
+) {
+  Policy.parse(ctx.policy);
+  const marker = path.join(ctx.home, "install-incomplete.json");
+  const pending = guard ? dirs : [...new Set([...z.array(directory).parse(JSON.parse(read(marker) ?? "[]")), ...dirs])];
+  for (const dir of pending) inspect(ctx, dir);
+  const authorizedLocks = new Set(
+    Object.keys(candidates).map((dir) =>
+      path.relative(ctx.workspace?.root ?? ctx.cwd, path.join(ctx.cwd, dir, locks[ctx.policy.manager])),
+    ),
+  );
+  const status = () =>
+    git(ctx, "status", "--porcelain", "-z", "--untracked-files=all")
+      .split("\0")
+      .filter((entry) => !authorizedLocks.has(entry.slice(3)))
+      .join("\0");
+  const before = status();
+  for (const dir of pending) {
+    if (!guard) atomicWrite(marker, JSON.stringify(pending));
+    const { modules, root, lock } = inspect(ctx, dir);
+    stage(ctx, dir, Object.hasOwn(candidates, dir) ? candidates[dir] : undefined, false, (tmp, raw) => {
+      fault("dependencies:before-modules");
+      guard?.();
+      const installed = path.join(tmp, "node_modules");
+      fs.mkdirSync(installed, { recursive: true });
+      const backup = path.join(tmp, "previous-modules");
+      const prior = fs.existsSync(modules);
+      if (prior) moveModules(modules, backup);
+      try {
+        moveModules(installed, modules);
+      } catch (e) {
+        if (prior) moveModules(backup, modules);
+        throw e;
+      }
+      if (prior) fs.rmSync(backup, { recursive: true, force: true });
+      fault("dependencies:after-modules");
+      if (Object.hasOwn(candidates, dir)) {
+        fault("dependencies:before-lock");
+        guard?.();
+        // A killed write must not leave a deliverable temp file.
+        const next = path.join(modules, ".lyceum-lock-" + randomUUID());
+        fs.writeFileSync(next, raw, { flag: "wx" });
+        try {
+          fs.renameSync(next, path.join(root, lock));
+          fault("dependencies:after-lock");
+        } finally {
+          fs.rmSync(next, { force: true });
+        }
+      }
+    });
+  }
+  requireSafe(before === status(), "Installation changed git status");
+  recheck?.();
+  if (!guard) fs.rmSync(marker, { force: true });
+}
+
+// The snapshot and proposed lock live outside worker-writable paths. An approval
+// covers the exact inputs and candidate bytes, including transitive resolutions.
+interface SnapshotEntry {
+  manifest?: string;
+  pin?: string;
+  direct: Record<string, string>;
+  lock?: string;
+  packages: Record<string, LockedPackage>;
+  listingWarning?: string;
+  ambiguous?: boolean;
+  manager?: Policy["manager"];
+}
+type Snapshot = Record<string, SnapshotEntry>;
+// Display only. Never pass these entries to the installer as validated sources.
+// A workspace link or unsupported source must not hide other locked packages.
+function reviewInventory(raw: string, manager: Policy["manager"]) {
+  const packages: Record<string, LockedPackage> = Object.create(null);
+  const listingWarning = "Full transitive listing unavailable. Inspect the lock diff manually before approval.";
+  try {
+    const npm = manager === "npm";
+    const lock = npm ? JSON.parse(raw) : parse(raw, { maxAliasCount: 0 });
+    const entries = z.record(z.string(), z.unknown()).parse(lock.packages);
+    for (const [key, value] of Object.entries(entries)) {
+      if (!key || !value || typeof value !== "object") continue;
+      const item = value as Record<string, unknown>;
+      const split = key.lastIndexOf("@");
+      const version = npm ? item.version : key.slice(split + 1);
+      const validKey = npm
+        ? key.startsWith("node_modules/") &&
+          key
+            .slice(13)
+            .split("/node_modules/")
+            .every((n) => packageName.test(n))
+        : split > 0 && packageName.test(key.slice(0, split));
+      if (!validKey || typeof version !== "string" || !/^[\w.+-]+$/.test(version)) continue;
+      const resolution = npm ? item : z.record(z.string(), z.unknown()).safeParse(item.resolution).data;
+      const url = npm ? item.resolved : resolution?.tarball;
+      const integrity = resolution?.integrity;
+      packages[key] = {
+        version,
+        ...(typeof item.name === "string" && packageName.test(item.name) && { name: item.name }),
+        ...(typeof url === "string" && { resolved: "sha256:" + hash(url) }),
+        ...(typeof integrity === "string" && { integrity: "sha256:" + hash(integrity) }),
+      };
+    }
+  } catch {
+    // Unreadable inputs are explicitly marked on the corresponding side of the diff.
+  }
+  return { packages, listingWarning };
+}
+function snapshot(tree: Tree) {
+  const { cwd } = tree;
+  const result: Snapshot = Object.create(null);
+  const files = git(
+    tree,
+    "ls-files",
+    "-z",
+    "--cached",
+    "--others",
+    "--exclude-standard",
+    "--",
+    "package.json",
+    "*/package.json",
+    "*lock.yaml",
+    "*package-lock.json",
+  );
+  for (const dir of new Set(
+    files
+      .split("\0")
+      .filter(Boolean)
+      .map((f) => path.dirname(f)),
+  )) {
+    const root = path.join(cwd, dir);
+    if (dir.split("/").includes("node_modules") || !fs.existsSync(root)) continue;
+    requireSafe(fs.realpathSync(root) === path.join(fs.realpathSync(cwd), dir), "Linked dependency directory");
+    const manifest = read(path.join(root, "package.json"));
+    const direct: Record<string, string> = {};
+    let pin: string | undefined;
+    if (manifest) {
+      let data: Record<string, unknown>;
+      try {
+        data = JSON.parse(manifest);
+      } catch {
+        data = {};
+      }
+      if (data?.packageManager !== undefined)
+        pin =
+          typeof data.packageManager === "string" && /^[a-z]+@[\w.+-]+$/.test(data.packageManager)
+            ? data.packageManager
+            : "invalid";
+      for (const section of sections)
+        for (const [name, value] of Object.entries(data?.[section] ?? {})) {
+          const safe =
+            typeof value === "string" && (registrySpec(value) || /^workspace:[\d.*~^<>=+ |_-]+$/.test(value));
+          direct[section + "." + (packageName.test(name) ? name : hash(name))] = safe
+            ? value
+            : "unsupported:" + digest(value);
+        }
+    }
+    for (const manager of ["npm", "pnpm"] as const) {
+      const raw = read(path.join(root, locks[manager]));
+      if (raw === undefined) continue;
+      const first = result[dir];
+      if (first) {
+        result[dir] = {
+          direct,
+          ambiguous: true,
+          listingWarning: "Transitive listing unavailable for multiple lockfiles. Inspect both manually.",
+          lock: digest([first.lock, hash(raw)]),
+          packages: {},
+        };
+        continue;
+      }
+      try {
+        const packages = lockInfo(raw, { manager, registry, version: "0.0.0", directories: [dir] });
+        result[dir] = { direct, manager, packages, lock: hash(raw) };
+      } catch {
+        result[dir] = { direct, manager, ...reviewInventory(raw, manager), lock: hash(raw) };
+      }
+    }
+    if (!result[dir] && manifest) result[dir] = { direct, packages: {} };
+    if (result[dir] && manifest) {
+      result[dir].manifest = hash(manifest);
+      if (pin) result[dir].pin = pin;
+    }
+  }
+  return result;
+}
+function diff<T>(a: Record<string, T> = {}, b: Record<string, T> = {}) {
+  return [...new Set([...Object.keys(a), ...Object.keys(b)])]
+    .sort()
+    .filter((k) => !isDeepStrictEqual(a[k], b[k]))
+    .map((name) => ({ name, from: a[name] ?? null, to: b[name] ?? null }));
+}
+interface Gate extends Tree {
+  cwd: string;
+  home: string;
+  projectRoot: string;
+  repo: string;
+  commands: string[];
+  output?: string[];
+}
+interface Request {
+  kind: "project" | "change";
+  policy: Policy | null;
+  inputs: string;
+  changes: unknown[];
+  nonce: string;
+}
+const requestPath = (home: string) => path.join(home, "dependency-request.json");
+const approvalPath = (home: string) => path.join(home, "dependency-consent");
+const policyPath = (root: string) => path.join(root, "dependency-install.json");
+export function dependencyConsent(home: string, projectRoot: string, repo: string, approve?: string) {
+  const raw = read(requestPath(home));
+  requireSafe(raw, "No pending dependency approval");
+  const request: Request = JSON.parse(raw);
+  const policy = request.kind === "change" && request.policy === null ? null : Policy.parse(request.policy);
+  const token = digest([fs.realpathSync(repo), home, request]);
+  if (approve !== undefined) {
+    requireSafe(approve === token, "Dependency approval changed");
+    if (request.kind === "project") {
+      atomicWrite(policyPath(projectRoot), JSON.stringify({ repo: fs.realpathSync(repo), policy }));
+      fs.rmSync(requestPath(home));
+    } else atomicWrite(approvalPath(home), token);
+  }
+  return { kind: request.kind, policy, changes: request.changes, token, approved: approve !== undefined };
+}
+function request(g: Gate, kind: Request["kind"], policy: Policy | null, inputs: string, changes: unknown[]) {
+  const req: Request = { kind, policy, inputs, changes, nonce: randomUUID() };
+  atomicWrite(requestPath(g.home), JSON.stringify(req));
+  return (
+    "Dependency " +
+    kind +
+    " approval required: " +
+    JSON.stringify({ policy, changes }) +
+    ". Inspect with status --dependencies before resume."
+  );
+}
+// Inspect physical packages only. Never import an entry point or follow a
+// workspace link to look for a build product.
+function sameVerificationNode() {
+  for (const dir of process.env.PATH?.split(path.delimiter) ?? []) {
+    if (!path.isAbsolute(dir)) return false;
+    const file = path.join(dir, "node");
+    try {
+      fs.accessSync(file, fs.constants.X_OK);
+      return fs.realpathSync(file) === fs.realpathSync(process.execPath);
+    } catch {
+      // Keep looking as the shell does for non-executable PATH entries.
+    }
+  }
+  return false;
+}
+type Target = { verified: boolean; platform: string; arch: string; abi: string; napi: number; libc: string };
+function nodeTarget(): Target {
+  const header =
+    process.platform === "linux"
+      ? (process.report.getReport() as { header: { glibcVersionRuntime?: string } }).header
+      : null;
+  return {
+    verified: sameVerificationNode(),
+    platform: process.platform,
+    arch: process.arch,
+    abi: process.versions.modules,
+    napi: Number(process.versions.napi),
+    libc: header ? (header.glibcVersionRuntime ? "glibc" : "musl") : "",
+  };
+}
+
+// Only physical files inside this package can satisfy its declarations.
+function localFile(root: string, relative: string) {
+  if (!relative || path.isAbsolute(relative) || relative.split(/[\\/]/).includes("..")) return;
+  const file = path.resolve(root, relative);
+  try {
+    if (
+      file.startsWith(root + path.sep) &&
+      fs.realpathSync(file) === path.join(fs.realpathSync(root), relative) &&
+      fs.statSync(file).isFile()
+    )
+      return file;
+  } catch {
+    return;
+  }
+}
+function source(root: string, relative: string) {
+  const file = localFile(root, relative);
+  return file && fs.statSync(file).size <= 1024 * 1024 ? (read(file) ?? "") : "";
+}
+
+// Bounded static evidence, never dlopen. Unknown formats remain unverified.
+function compatible(file: string, target: Target, tagged: boolean) {
+  if (!target.verified) return false;
+  const { arch, platform, abi, libc } = target;
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+  try {
+    const buf = Buffer.alloc(Math.min(fs.fstatSync(fd).size, 4 << 20));
+    if (fs.readSync(fd, buf) < 32) return false;
+    if (platform === "darwin") {
+      const cpu = arch === "arm64" ? 0x100000c : arch === "x64" ? 0x1000007 : -1;
+      if (buf.readUInt32BE() === 0xcafebabe) {
+        const count = buf.readUInt32BE(4);
+        if (
+          count > 32 ||
+          8 + count * 20 > buf.length ||
+          !Array.from({ length: count }, (_, i) => buf.readUInt32BE(8 + 20 * i)).includes(cpu)
+        )
+          return false;
+      } else if (buf.readUInt32LE() !== 0xfeedfacf || buf.readUInt32LE(4) !== cpu) return false;
+    } else if (platform === "linux") {
+      const machine = arch === "arm64" ? 183 : arch === "x64" ? 62 : -1;
+      if (
+        buf.readUInt32BE() !== 0x7f454c46 ||
+        buf[4] !== 2 ||
+        buf[5] !== 1 ||
+        buf.readUInt16LE(18) !== machine ||
+        buf.includes(libc === "glibc" ? "ld-musl-" : "GLIBC_")
+      )
+        return false;
+    } else return false;
+    const register = buf.toString("latin1").match(/node_register_module_v(\d+)/);
+    return register ? register[1] === abi : tagged || buf.includes("napi_register_module_v1");
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+type Addon = {
+  binary?: { module_path?: string; module_name?: string; napi_versions?: number[] };
+  optionalDependencies?: Record<string, string>;
+};
+function nativeEvidence(
+  root: string,
+  modules: string,
+  name: string,
+  data: Addon,
+  target: Target,
+  builder: string,
+  entrySource: string,
+  entryDir: string,
+  required: boolean,
+  bins: string[],
+) {
+  const { platform, arch, abi, napi, libc } = target;
+  const stem = path.basename(name);
+  if (!target.verified) return "unknown verification Node target";
+  let uncertain = false;
+  function check(dir: string, relative: string, tagged = false) {
+    const file = localFile(dir, relative);
+    if (file && compatible(file, target, tagged)) return true;
+    if (file || path.isAbsolute(relative) || relative.split("/").includes("..")) uncertain = true;
+    return false;
+  }
+  const executable = (dir: string, relative: string) => {
+    const file = localFile(dir, relative);
+    return file && fs.statSync(file).mode & 0o111 && compatible(file, target, true);
+  };
+  const failure = () =>
+    uncertain || !required ? "unknown native target, architecture or ABI" : "missing native build";
+  const literal = [...entrySource.matchAll(/require\(\s*['"](\.\/[^'"]+\.node)['"]\s*\)/g)];
+  if (literal.length) return literal.every((m) => check(root, path.join(entryDir, m[1]!))) ? undefined : failure();
+  const binary = data.binary;
+  if (binary?.module_path || binary?.module_name) {
+    if (
+      typeof binary.module_path !== "string" ||
+      typeof binary.module_name !== "string" ||
+      !/^[\w.-]+$/.test(binary.module_name)
+    )
+      return "unknown binary declaration";
+    const version = Array.isArray(binary.napi_versions)
+      ? Math.max(...binary.napi_versions.filter((n) => Number.isInteger(n) && n > 0 && n <= napi))
+      : 0;
+    if (version < 0) return "unknown compatible N-API version";
+    const tags: Record<string, string> = {
+      platform,
+      arch,
+      libc,
+      node_abi: "node-v" + abi,
+      ...(version && { napi_build_version: String(version) }),
+      napi_version: String(napi),
+    };
+    const dir = binary.module_path.replace(/\{(\w+)\}/g, (key, tag) => (Object.hasOwn(tags, tag) ? tags[tag]! : key));
+    if (/[{}]/.test(dir)) return "unknown binary path template";
+    return check(
+      root,
+      dir + "/" + binary.module_name + ".node",
+      /\{(?:node_abi|napi_build_version)\}/.test(binary.module_path),
+    )
+      ? undefined
+      : failure();
+  }
+  if (bins.length && bins.every((bin) => executable(root, bin))) return;
+  const gyp = source(root, "binding.gyp");
+  const names = [...gyp.matchAll(/["']target_name["']\s*:\s*["']([\w.-]+)["']/g)].map((m) => m[1]!);
+  if (!names.length) names.push(stem);
+  const config = source(root, "build/config.gypi");
+  const builtAbi = config.match(/["']node_module_version["']\s*:\s*["']?(\d+)/)?.[1];
+  const builtArch = config.match(/["']target_arch["']\s*:\s*["'](\w+)/)?.[1];
+  if (
+    (!builtArch || builtArch === arch) &&
+    (!builtAbi || builtAbi === abi) &&
+    names.every((n) => check(root, "build/Release/" + n + ".node", builtAbi === abi))
+  )
+    return;
+  const base = path.join(root, "prebuilds");
+  if (fs.lstatSync(base, { throwIfNoEntry: false })?.isDirectory()) {
+    for (const dir of fs.readdirSync(base, { withFileTypes: true })) {
+      if (
+        !dir.isDirectory() ||
+        !dir.name.startsWith(platform + "-") ||
+        !dir.name
+          .slice(platform.length + 1)
+          .split("+")
+          .includes(arch)
+      )
+        continue;
+      for (const file of fs.readdirSync(path.join(base, dir.name))) {
+        const tags = file.split(".");
+        if (tags.pop() !== "node") continue;
+        const first = tags.shift();
+        if (!first || !(names.includes(first) || (first === "node" && /node-gyp-build/.test(builder)))) continue;
+        if (!tags.every((t) => t === "napi" || t === "abi" + abi || (libc && t === libc))) continue;
+        if (check(root, "prebuilds/" + dir.name + "/" + file, tags.includes("napi") || tags.includes("abi" + abi)))
+          return;
+      }
+    }
+  }
+  for (const dep of Object.keys(data.optionalDependencies ?? {})) {
+    const tokens = dep.split(/[-/]/);
+    if (
+      !packageName.test(dep) ||
+      !tokens.includes(platform) ||
+      !tokens.includes(arch) ||
+      tokens.some((t) => (t === "musl" && libc !== "musl") || (["gnu", "glibc"].includes(t) && libc !== "glibc"))
+    )
+      continue;
+    for (
+      let parent = root;
+      parent === modules || parent.startsWith(modules + path.sep);
+      parent = path.dirname(parent)
+    ) {
+      const candidate = path.join(parent === modules ? modules : path.join(parent, "node_modules"), dep);
+      if (!fs.existsSync(candidate)) continue;
+      const dir = fs.realpathSync(candidate);
+      if (!dir.startsWith(fs.realpathSync(modules) + path.sep)) continue;
+      const raw = source(dir, "package.json");
+      const meta = raw ? JSON.parse(raw) : {};
+      const version = data.optionalDependencies?.[dep] ?? "";
+      if (
+        (meta.name && meta.name !== dep) ||
+        (meta.version && /^\d+\.\d+\.\d+$/.test(version) && version !== meta.version) ||
+        (meta.os && !meta.os.includes(platform)) ||
+        (meta.cpu && !meta.cpu.includes(arch)) ||
+        (meta.libc && !meta.libc.includes(libc))
+      )
+        continue;
+      if (typeof meta.main === "string" && meta.main.endsWith(".node") && check(dir, meta.main)) return;
+      if (names.some((n) => check(dir, n + ".node") || check(dir, "bin/" + n + ".node"))) return;
+      if (bins.length && executable(dir, "bin/" + stem)) return;
+    }
+  }
+  return failure();
+}
+type PackageIdentity = { file: string; identity: string; name: string };
+type Evidence = PackageIdentity & { reason: string };
+function scriptEvidence(modules: string, previous: PackageIdentity[] = []) {
+  const identities = new Map(previous.map((p) => [p.file, p]));
+  const target = nodeTarget();
+  if (fs.existsSync(path.join(modules, ".bin/node"))) target.verified = false;
+  const issues: Evidence[] = [];
+  const seen = new Map<string, string>();
+  const real = fs.realpathSync(modules) + path.sep;
+  function present(file: string) {
+    try {
+      return fs.realpathSync(file).startsWith(real) && fs.statSync(file).isFile();
+    } catch {
+      return false;
+    }
+  }
+  function directories(root: string) {
+    if (!fs.lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) return [];
+    return fs
+      .readdirSync(root, { withFileTypes: true })
+      .filter((e) => e.isDirectory())
+      .map((e) => path.join(root, e.name));
+  }
+  function entry(root: string, value: unknown): boolean {
+    if (typeof value !== "string" || !value || value.includes("*")) return false;
+    const file = path.resolve(root, value);
+    return (
+      file.startsWith(root + path.sep) &&
+      ["", ".js", ".json", ".node", "/index.js"].some((ext) => localFile(root, value + ext))
+    );
+  }
+  function targets(value: unknown): string[] {
+    if (typeof value === "string") return [value];
+    return value && typeof value === "object" ? Object.values(value).flatMap(targets) : [];
+  }
+  function inspectPackage(root: string) {
+    const pkg = path.join(root, "package.json");
+    if (!present(pkg)) return;
+    const raw = read(pkg);
+    if (!raw) return;
+    const data = JSON.parse(raw);
+    const file = path.relative(modules, pkg);
+    const name = typeof data.name === "string" && packageName.test(data.name) ? data.name : "unknown";
+    const identity = hash(raw);
+    seen.set(file, identity);
+    const report = (reason: string) => issues.push({ file, name, identity, reason });
+    const scripts = data.scripts ?? {};
+    const native = present(path.join(root, "binding.gyp"));
+    const lifecycle = scripts.preinstall || scripts.install || scripts.postinstall;
+    if (
+      !native &&
+      !lifecycle &&
+      !data.binary &&
+      !(
+        typeof data.main === "string" &&
+        (data.main.endsWith(".node") || /require\(\s*['"][^'"]+\.node['"]/.test(source(root, data.main)))
+      )
+    )
+      return;
+    if (!identities.has(file)) identities.set(file, { file, name, identity });
+    const bins = targets(data.bin);
+    const rootExport = data.exports?.["."] ?? data.exports;
+    const exports = targets(rootExport).filter(
+      (e) => !e.includes("*") && !e.endsWith(".d.ts") && e !== "./package.json",
+    );
+    const main = data.main;
+    if (
+      (main && !entry(root, main)) ||
+      bins.some((bin) => !entry(root, bin)) ||
+      (exports.length && !exports.some((e) => entry(root, e)))
+    ) {
+      report("missing main, exports or bin");
+      return;
+    }
+    const implicit = native && !scripts.preinstall && !scripts.install && data.gypfile !== false;
+    const builder = [scripts.preinstall, scripts.install, scripts.postinstall].join(" ");
+    const known = /\b(?:node-gyp(?:-build)?|node-pre-gyp|prebuild-install)\b/.test(builder);
+    const js = main || exports.find((e) => entry(root, e)) || "index.js";
+    const body = source(root, js) || source(root, js + ".js");
+    const installer = [...builder.matchAll(/\bnode\s+([\w./-]+\.js)\b/g)].map((m) => source(root, m[1]!)).join("\n");
+    const reference = /\.node['"`]|node-gyp-build|node-pre-gyp|require\(['"]bindings['"]/.test(body);
+    const generated = /\b(?:download|build-native|compile|node-gyp|writeFileSync)\b/.test(builder + " " + installer);
+    const fallback = body.match(
+      /try\s*\{[^{}]*\}\s*catch\s*(?:\([^)]*\))?\s*\{\s*module\.exports\s*=\s*require\(['"](\.\/[^'"]+\.js)['"]\)/,
+    );
+    if (fallback && localFile(root, path.join(path.dirname(js), fallback[1]!))) return;
+    if (js.endsWith(".node")) {
+      const addon = localFile(root, js);
+      if (!addon || !compatible(addon, target, false)) report("unknown native entry ABI or architecture");
+      return;
+    }
+    const customBuild = native && /\b(?:node|npm|pnpm|make|cmake|build)\b/.test(builder);
+    if (implicit || known || reference || data.binary || generated || customBuild) {
+      const reason = nativeEvidence(
+        root,
+        modules,
+        name,
+        data,
+        target,
+        builder,
+        body,
+        path.dirname(js),
+        Boolean(implicit || known || reference || data.binary),
+        generated && !native && !known && !reference ? bins : [],
+      );
+      if (reason) report(reason);
+    } else if (!main && !bins.length && !exports.length && !entry(root, "index")) report("unknown build output");
+  }
+  function walk(dir: string) {
+    for (const child of directories(dir)) {
+      if (path.basename(child).startsWith(".")) continue;
+      for (const root of path.basename(child).startsWith("@") ? directories(child) : [child]) {
+        inspectPackage(root);
+        walk(path.join(root, "node_modules"));
+      }
+    }
+  }
+  walk(modules);
+  for (const store of directories(path.join(modules, ".pnpm"))) walk(path.join(store, "node_modules"));
+  for (const prior of previous) {
+    if (seen.get(prior.file) !== prior.identity) {
+      const index = issues.findIndex((i) => i.file === prior.file);
+      if (index !== -1) issues.splice(index, 1);
+      issues.push({ ...prior, reason: "unknown package identity after repair" });
+    }
+  }
+  return { issues, packages: [...identities.values()] };
+}
+
+type Phase = "pending" | "installing" | "checking" | "manual" | "ready";
+interface Progress {
+  phase: Phase;
+  input: string;
+  target: string;
+  packages?: PackageIdentity[];
+}
+interface Plan {
+  base: string;
+  grant: string;
+  original: Snapshot;
+  candidates: Record<string, string>;
+  dirs: string[];
+  changes: unknown[];
+}
+type Journal = {
+  plan?: Plan;
+  progress: Record<string, Progress>;
+  previous?: Snapshot;
+  checked?: { snapshot: string; output: string[]; plan: string };
+};
+function difference(old: Snapshot, current: Snapshot) {
+  return [...new Set([...Object.keys(old), ...Object.keys(current)])].sort().filter((d) => {
+    const a = old[d],
+      b = current[d];
+    return (
+      a?.lock !== b?.lock ||
+      a?.manager !== b?.manager ||
+      a?.pin !== b?.pin ||
+      !isDeepStrictEqual(a?.direct ?? {}, b?.direct ?? {})
+    );
+  });
+}
+function describeChange(dir: string, a: SnapshotEntry | undefined, b: SnapshotEntry | undefined, install: boolean) {
+  const locked = diff(a?.packages, b?.packages);
+  const incomplete = a?.listingWarning || b?.listingWarning;
+  return {
+    dir,
+    action: !b ? "remove" : !a ? "add" : "change",
+    install,
+    direct: diff(a?.direct, b?.direct),
+    locked: incomplete && !locked.length ? null : locked,
+    ...(incomplete && { listingWarning: { before: a?.listingWarning, after: b?.listingWarning } }),
+    before: a?.lock,
+    after: b?.lock,
+    previousPin: a?.pin,
+    pin: b?.pin,
+  };
+}
+function outputEntry(plan: Plan, dir: string, policy: Policy | null) {
+  const entry = plan.original[dir];
+  if (!Object.hasOwn(plan.candidates, dir)) return entry;
+  requireSafe(entry && policy, "Missing approved installation inputs");
+  const raw = plan.candidates[dir]!;
+  return { ...entry, lock: hash(raw), packages: lockInfo(raw, policy) };
+}
+// Only an interrupted publication can leave either approved lock on disk.
+// Reading the journal changes object prototypes, so compare serialized bytes.
+function matches(plan: Plan, progress: Journal["progress"], current: Snapshot) {
+  if (Object.keys(plan.original).length !== Object.keys(current).length) return false;
+  return Object.keys(plan.original).every((dir) => {
+    if (!current[dir]) return false;
+    const actual = digest(current[dir]);
+    const state = progress[dir];
+    if (!state) return actual === digest(plan.original[dir]);
+    switch (state.phase) {
+      case "pending":
+        return actual === state.input;
+      case "installing":
+        return actual === state.input || actual === state.target;
+      default:
+        return actual === state.target;
+    }
+  });
+}
+function preflight(g: Gate) {
+  return scanVerificationEnvironment(g.cwd, g.commands).filter((f) => f.status === "missing");
+}
+function proposedPolicy(g: Gate, current: Snapshot, needed: string[], prior: Policy | null) {
+  if (!needed.length) return prior;
+  for (const dir of needed) {
+    requireSafe(!current[dir]?.ambiguous, "Ambiguous package manager: " + dir);
+    requireSafe(current[dir]?.manager, "Missing package lockfile: " + dir);
+  }
+  const manager = current[needed[0]!]!.manager!;
+  requireSafe(
+    needed.every((d) => current[d]?.manager === manager),
+    "Mixed package managers need separate approval",
+  );
+  const directories = [...new Set([...(prior?.manager === manager ? prior.directories : []), ...needed])].sort();
+  const pins = new Set([".", ...directories].map((d) => current[d]?.pin).filter((p): p is string => p !== undefined));
+  requireSafe(pins.size <= 1, "Conflicting package manager pins");
+  const pin = [...pins][0];
+  const installed = version(manager, pin);
+  const proposed = Policy.parse({ manager, version: installed, registry, directories, ...(pin && { pin }) });
+  for (const dir of needed) inspect({ ...g, policy: proposed }, dir);
+  return proposed;
+}
+
+function buildPlan(
+  g: Gate,
+  policy: Policy | null,
+  old: Snapshot,
+  current: Snapshot,
+  changed: string[],
+  needed: string[],
+  grant: string,
+  progress: Journal["progress"],
+) {
+  const plan: Plan = {
+    base: digest(old),
+    grant,
+    original: current,
+    dirs: needed,
+    candidates: Object.create(null),
+    changes: [],
+  };
+  for (const dir of changed) {
+    const install = needed.includes(dir);
+    if (
+      install &&
+      current[dir]!.lock === old[dir]?.lock &&
+      !isDeepStrictEqual(current[dir]!.direct, old[dir]?.direct)
+    ) {
+      requireSafe(policy, "Missing installation authorization");
+      plan.candidates[dir] = stage({ ...g, policy }, dir, undefined, true, (_, raw) => raw);
+    }
+    plan.changes.push(describeChange(dir, old[dir], outputEntry(plan, dir, policy), install));
+  }
+  const next: Journal["progress"] = Object.create(null);
+  for (const dir of needed) {
+    const input = digest(current[dir]);
+    const target = digest(outputEntry(plan, dir, policy));
+    const prev = progress[dir];
+    next[dir] =
+      prev && prev.target === target && input === target && prev.phase !== "pending"
+        ? prev
+        : { phase: "pending", input, target };
+  }
+  return { plan, next };
+}
+
+function prepareDirectory(
+  g: Gate,
+  policy: Policy,
+  dir: string,
+  active: Plan,
+  state: Progress,
+  assertCurrent: () => void,
+  save: () => void,
+) {
+  const ctx = { ...g, policy };
+  const { modules } = inspect(ctx, dir);
+  if (!fs.existsSync(modules) || state.phase === "pending" || state.phase === "installing") {
+    assertCurrent();
+    state.phase = "installing";
+    delete state.packages;
+    save();
+    const candidate = Object.hasOwn(active.candidates, dir) ? { [dir]: active.candidates[dir]! } : {};
+    prepareDependencies(ctx, [dir], candidate, undefined, assertCurrent);
+    fault("dependencies:before-progress");
+    state.phase = "checking";
+    save();
+    fault("dependencies:after-progress");
+  }
+  assertCurrent();
+  const { issues, packages } = scriptEvidence(modules, state.packages);
+  state.packages = packages;
+  const absent = preflight(g).filter((f) => f.installDir === dir);
+  if (issues.length || absent.length) {
+    state.phase = "manual";
+    save();
+    const names = issues.map((i) => i.name + " (" + i.reason + ")").join(", ");
+    throw new Stop(
+      (names
+        ? "Install scripts may be required (disabled): " + names
+        : "Dependency preflight still missing: " + absent.map((f) => f.reason).join(", ")) +
+        " in " +
+        dir +
+        ". Repair the same locked version and resume, or revert the change.",
+    );
+  }
+  state.phase = "ready";
+  save();
+}
+
+function reconcile(g: Gate) {
+  const { home } = g;
+  const baseline = path.join(home, "dependency-baseline.json");
+  const journalFile = path.join(home, "dependency-progress.json");
+  const marker = path.join(home, "install-incomplete.json");
+  const journal: Journal = JSON.parse(read(journalFile) ?? '{"progress":{}}');
+  journal.progress = Object.assign(Object.create(null), journal.progress);
+  const save = () => atomicWrite(journalFile, JSON.stringify(journal));
+  const clear = () => {
+    for (const file of [requestPath(home), approvalPath(home)]) fs.rmSync(file, { force: true });
+  };
+  const current = snapshot(g);
+  const saved = read(baseline);
+  if (!saved) atomicWrite(baseline, JSON.stringify(current));
+  // Publishing the baseline and consuming the ready claim are separate commits.
+  // Until consumption, compare against the pre-publication inputs, even when
+  // policy drift requires replacing the plan or a manual repair needs rechecking.
+  const published: Snapshot = saved ? JSON.parse(saved) : current;
+  const output = g.output ?? [];
+  if (journal.checked?.output.length && !isDeepStrictEqual(journal.checked.output, output)) {
+    requireSafe(!output.some((id) => journal.checked!.output.includes(id)), "Pending dependency delivery changed");
+    clear();
+    delete journal.previous;
+    delete journal.plan;
+    delete journal.checked;
+    journal.progress = Object.create(null);
+    save();
+  }
+  const old: Snapshot = Object.assign(Object.create(null), journal.previous ?? published);
+  const changed = difference(old, current);
+  const missing = () => preflight(g).map((f) => directory.parse(f.installDir));
+  const gaps = missing();
+  const legacy = z.array(directory).parse(JSON.parse(read(marker) ?? "[]"));
+  const grantFile = policyPath(g.projectRoot);
+  const grantRaw = read(grantFile);
+  const stored = JSON.parse(grantRaw ?? "null");
+  const parsed = Policy.safeParse(stored?.policy);
+  const prior = stored?.repo === fs.realpathSync(g.repo) && parsed.success ? parsed.data : null;
+  const grant = digest([nodeTarget(), grantRaw, g.commands, fs.realpathSync(g.repo), home]);
+  const base = digest(old);
+  const progress = journal.progress;
+  // A repaired package can disappear or become incompatible after publication.
+  // Recheck without scheduling a fresh install for an intact directory.
+  const inventory = path.join(home, "dependency-inventory.json");
+  const monitored: Record<string, Pick<Progress, "target" | "packages">> = Object.assign(
+    Object.create(null),
+    JSON.parse(read(inventory) ?? "{}"),
+  );
+  for (const [dir, state] of Object.entries(monitored)) {
+    if (state.target !== digest(current[dir] ?? null) || !prior?.directories.includes(dir)) {
+      delete monitored[dir];
+    } else if (!journal.plan && !progress[dir]) {
+      const { modules } = inspect({ ...g, policy: prior }, dir);
+      if (fs.existsSync(modules) && scriptEvidence(modules, state.packages).issues.length)
+        progress[dir] = { phase: "checking", input: state.target, ...state };
+    }
+  }
+  let plan = journal.plan;
+  if (
+    plan &&
+    (plan.grant !== grant ||
+      plan.base !== base ||
+      !matches(plan, progress, current) ||
+      gaps.some((d) => !plan!.dirs.includes(d)))
+  ) {
+    clear();
+    delete journal.plan;
+    delete journal.checked;
+    plan = undefined;
+    save();
+  }
+  const retry = Object.keys(progress).filter((d) => current[d] && progress[d]!.phase !== "pending");
+  const needed =
+    plan?.dirs ??
+    [
+      ...new Set([
+        ...gaps,
+        ...legacy.filter((d) => current[d]),
+        ...retry,
+        ...changed.filter((d) => current[d] && prior?.directories.includes(d)),
+      ]),
+    ].sort();
+  if (!needed.length && !changed.length && !plan) {
+    clear();
+    fs.rmSync(marker, { force: true });
+    if (journal.previous || Object.keys(progress).length) {
+      if (journal.previous) atomicWrite(baseline, JSON.stringify(current));
+      delete journal.previous;
+      delete journal.checked;
+      journal.progress = {};
+      save();
+    }
+    return;
+  }
+  const policy = proposedPolicy(g, current, needed, prior);
+  if (policy && !isDeepStrictEqual(prior, policy)) {
+    clear();
+    delete journal.plan;
+    delete journal.checked;
+    save();
+    return request(g, "project", policy, digest(current), []);
+  }
+  if (!plan) {
+    clear();
+    const proposal = buildPlan(g, policy, old, current, changed, needed, grant, progress);
+    plan = proposal.plan;
+    journal.progress = proposal.next;
+    journal.plan = plan;
+    delete journal.checked;
+    save();
+  }
+  const active = plan;
+  const assertCurrent = () => {
+    requireSafe(
+      read(grantFile) === grantRaw && matches(active, journal.progress, snapshot(g)),
+      "Dependency inputs changed; preview again",
+    );
+  };
+  assertCurrent();
+  const alreadyChecked =
+    journal.checked?.plan === digest(active) &&
+    journal.checked.snapshot === digest(current) &&
+    isDeepStrictEqual(journal.checked.output, output);
+  if (active.changes.length && !alreadyChecked) {
+    const raw = read(requestPath(home));
+    const req: Request | undefined = raw ? JSON.parse(raw) : undefined;
+    const inputs = digest(active);
+    if (
+      req?.kind !== "change" ||
+      req.inputs !== inputs ||
+      digest(req.changes) !== digest(active.changes) ||
+      !isDeepStrictEqual(req.policy, policy)
+    )
+      return request(g, "change", policy, inputs, active.changes);
+    if (read(approvalPath(home)) !== dependencyConsent(home, g.projectRoot, g.repo).token)
+      return "Dependency change approval required: " + JSON.stringify(active.changes);
+  }
+  for (const dir of active.dirs) {
+    requireSafe(policy, "Missing installation authorization");
+    prepareDirectory(g, policy, dir, active, journal.progress[dir]!, assertCurrent, save);
+  }
+  assertCurrent();
+  requireSafe(!missing().length, "Dependency preflight still reports missing packages after installation");
+  const final = snapshot(g);
+  requireSafe(matches(active, journal.progress, final), "Dependency inputs changed");
+  for (const dir of active.dirs) {
+    const { target, packages } = journal.progress[dir]!;
+    monitored[dir] = { target, packages };
+  }
+  atomicWrite(inventory, JSON.stringify(monitored));
+  journal.previous = old;
+  journal.checked = { snapshot: digest(final), output, plan: digest(active) };
+  save();
+  fault("dependencies:checked");
+  assertCurrent();
+  atomicWrite(baseline, JSON.stringify(final));
+  clear();
+  fs.rmSync(marker, { force: true });
+  if (output.length) return;
+  delete journal.previous;
+  delete journal.checked;
+  delete journal.plan;
+  journal.progress = {};
+  save();
+}
+
+export function dependencyGate(g: Gate, _initial: boolean): string | undefined {
+  try {
+    return reconcile(g);
+  } catch (e) {
+    return e instanceof Stop ? e.message : "Cannot safely validate dependency files or installation";
+  }
+}

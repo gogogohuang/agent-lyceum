@@ -18,3 +18,5 @@ Confirm the selected mode can honor every requested pause. Check whether an auto
 6. Give the user the ID, name, log, warnings and trusted status instructions. Accepted means registered. For cancellation ask first and verify the live PID still belongs to this launch before considering cancellation. Never execute data.commands.cancel verbatim. If absent, check the current run in Web. Never signal a stale PID.
 
 On launch_unknown use `"$NODE" "$SKILL/scripts/launch.mjs" reconcile --cwd "$REPO" --home "$H" --project "$P" --name "$NAME"` in the same home. If still unknown, inspect the private log and status. Never resend automatically. Use --new-run only for a separately authorized repeat after reconciliation.
+
+If dependency preflight pauses the run or a dependency change blocks completion, keep the original worktree and ID. Follow [dependency approval](recovery.md#dependency-approval). Never install from a worker or infer consent from the task. A matching project grant is reused automatically for missing locked packages.

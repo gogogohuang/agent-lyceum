@@ -1,0 +1,1195 @@
+import { expect, test, onTestFinished, vi } from "vitest";
+import { execFileSync, spawnSync } from "node:child_process";
+import fs, { mkdtempSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { dependencyGate, dependencyConsent, prepareDependencies } from "../src/dependency-install.js";
+import { listAttempts, loadClaim, setFaultHook } from "../src/message-store.js";
+import { runTeam } from "../src/dispatcher.js";
+import { loadRunState } from "../src/run-store.js";
+import { outboxDir } from "../src/policy.js";
+import { prepareTask } from "../src/task.js";
+import { FULL_DONE, git, initGitRepo, makeEnv, write } from "./helpers.js";
+vi.mock("../src/semantic-invoker.js", () => import("./semantic-fixture.js"));
+
+function fixture() {
+  const home = mkdtempSync(join(tmpdir(), "install-"));
+  onTestFinished(() => fs.rmSync(home, { recursive: true, force: true }));
+  const cwd = join(home, "repo");
+  mkdirSync(cwd);
+  execFileSync("git", ["init", "-q"], { cwd });
+  writeFileSync(join(cwd, ".gitignore"), "node_modules/\n");
+  for (const d of [".", "web"]) {
+    mkdirSync(join(cwd, d), { recursive: true });
+    writeFileSync(join(cwd, d, "package.json"), '{"name":"fixture","version":"1.0.0"}');
+    writeFileSync(
+      join(cwd, d, "package-lock.json"),
+      JSON.stringify({ lockfileVersion: 3, packages: { "": { name: "fixture", version: "1.0.0" } } }),
+    );
+  }
+  return {
+    home,
+    cwd,
+    policy: {
+      manager: "npm" as const,
+      version: execFileSync("npm", ["--version"], { encoding: "utf8" }).trim(),
+      registry: "https://registry.npmjs.org/",
+      directories: [".", "web"],
+    },
+  };
+}
+test("authorized clean root and web are prepared before verification", async () => {
+  const f = fixture();
+  prepareDependencies(f, [".", "web"]);
+  for (const d of [".", "web"]) expect(existsSync(join(f.cwd, d, "node_modules"))).toBe(true);
+  expect(existsSync(join(f.home, "install.jsonl"))).toBe(true);
+});
+
+// Deterministic offline resolver. The real npm and pnpm smoke tests above
+// and below use dependency-free projects and cannot require a registry.
+// Static header and registration fixture only. Never load this as code.
+function addonHeader(arch = process.arch, symbol = "napi_register_module_v1") {
+  const bytes = Buffer.alloc(128);
+  if (process.platform === "darwin") {
+    bytes.writeUInt32LE(0xfeedfacf);
+    bytes.writeUInt32LE(arch === "arm64" ? 0x100000c : 0x1000007, 4);
+  } else {
+    bytes.writeUInt32BE(0x7f454c46);
+    bytes[4] = 2;
+    bytes[5] = 1;
+    bytes.writeUInt16LE(arch === "arm64" ? 183 : 62, 18);
+  }
+  bytes.write(symbol, 64);
+  return bytes;
+}
+function manager(root: string, mode = "ok") {
+  const file = join(root, "npm");
+  writeFileSync(
+    file,
+    `#!${process.execPath}
+const fs=require('fs');
+const args=process.argv.slice(2);
+if(args.includes('--version')){console.log('10.0.0');process.exit(0)}
+if(args[0]==='run')process.exit(require('child_process').spawnSync('./node_modules/.bin/tsc').status);
+if(!args.includes('--ignore-scripts'))process.exit(2);
+if('${mode}'==='offline'){console.error('ENOTFOUND /private/token SECRET');process.exit(1)}
+const pkg=JSON.parse(fs.readFileSync('package.json'));
+if(args.includes('--package-lock-only')){
+ const packages={"":pkg};
+ for(const [name,version] of Object.entries({...pkg.dependencies,indirect:'2.0.0'}))
+  packages['node_modules/'+name]={version,resolved:'https://registry.npmjs.org/'+name,integrity:'sha512-AA=='};
+ fs.writeFileSync('package-lock.json',JSON.stringify({lockfileVersion:3,packages})); process.exit(0);
+}
+if(args[0]!=='ci')process.exit(3);
+fs.mkdirSync('node_modules/.bin',{recursive:true});
+for(const name of Object.keys(pkg.dependencies??{})){
+ fs.mkdirSync('node_modules/'+name,{recursive:true});
+ fs.writeFileSync('node_modules/'+name+'/package.json',JSON.stringify({name,main:'index.js',scripts:${mode === "scripts" ? "{install:'build'}" : "{}"}}));
+}
+const mode='${mode}';
+const artifact=Buffer.from('${addonHeader().toString("base64")}','base64');
+if(mode.startsWith('addon-')||['nested','physical','unknown','native','prebuilt','optional','complete'].includes(mode)){
+ const root=mode==='physical'?'node_modules/.pnpm/child@1.0.0/node_modules/child':'node_modules/typescript/node_modules/child';
+ fs.mkdirSync(root,{recursive:true});
+ const meta={name:'child',version:'1.0.0',scripts:{postinstall:'exit 1'}};
+ if(mode==='nested')meta.exports={'.':'./missing.js'};
+ if(mode==='physical')meta.bin={child:'./missing.js'};
+ if(mode.startsWith('addon-')){
+   fs.writeFileSync(root+'/binding.gyp','{"targets":[{"target_name":"child"}]}');
+   meta.main='index.js';
+   fs.writeFileSync(root+'/index.js','');
+   meta.scripts=mode==='addon-implicit'?{}:{install:mode.slice(6)};
+ }
+ if(mode==='addon-node-pre-gyp install --fallback-to-build'){
+   meta.binary={module_name:'child',module_path:'lib/binding/{node_abi}-{platform}-{arch}'};
+   const dir=root+'/lib/binding/node-v'+process.versions.modules+'-'+process.platform+'-'+process.arch;
+   fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(dir+'/child.node',artifact);
+ }
+ if(mode==='addon-node-gyp-build --universal'){
+   meta.scripts.install='node-gyp-build';
+   const dir=root+'/prebuilds/'+process.platform+'-x64+arm64';
+   fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(dir+'/node.napi.node',artifact);
+ }
+ if(mode==='complete'){
+   meta.gypfile=false; // JS-only entry explicitly opts out of npm's implicit build.
+   fs.writeFileSync(root+'/binding.gyp','');
+   meta.main='index.js';
+   fs.writeFileSync(root+'/index.js','');
+ }
+ if(['prebuilt','native','optional'].includes(mode)){
+  fs.writeFileSync(root+'/binding.gyp','');
+  meta.scripts.install='node-gyp rebuild';
+  // Model a multi-target release with the same contents on every test host.
+  if(mode==='optional')meta.optionalDependencies={};
+  if(mode!=='native')for(const target of ['darwin-arm64','darwin-x64','linux-arm64','linux-x64']){
+    const name='child-'+target;
+    if(mode==='optional')meta.optionalDependencies[name]='1.0.0';
+    const dir=mode==='optional'?'node_modules/'+name:root+'/prebuilds/'+target;
+    fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(dir+'/child.node',artifact);
+  }
+ }
+ fs.writeFileSync(root+'/package.json',JSON.stringify(meta));
+}
+fs.writeFileSync('node_modules/.bin/tsc','#!/bin/sh\\nexit 0\\n',{mode:0o755});
+`,
+    { mode: 0o755 },
+  );
+  vi.stubEnv("PATH", root + ":" + process.env.PATH);
+  onTestFinished(() => vi.unstubAllEnvs());
+}
+const manifest = JSON.stringify({ dependencies: { typescript: "1.0.0" }, scripts: { check: "tsc" } });
+const lock = JSON.stringify({
+  lockfileVersion: 3,
+  packages: {
+    "": JSON.parse(manifest),
+    "node_modules/typescript": {
+      version: "1.0.0",
+      integrity: "sha512-AA==",
+      resolved: "https://registry.npmjs.org/typescript",
+    },
+  },
+});
+function setup(mode = "ok") {
+  const f = fixture();
+  manager(f.home, mode);
+  for (const d of [".", "web"]) {
+    write(join(f.cwd, d, "package.json"), manifest);
+    write(join(f.cwd, d, "package-lock.json"), lock);
+  }
+  const projectRoot = join(f.home, "project");
+  const g = { ...f, projectRoot, repo: f.cwd, commands: ["npm run check"] };
+  const consent = (token?: string) => dependencyConsent(f.home, projectRoot, f.cwd, token);
+  const approve = () => consent(consent().token);
+  return { ...g, approve, consent, gate: (initial = true) => dependencyGate(g, initial) };
+}
+
+test.each(["unapproved", "verification-only"])(
+  "%s lists needs without install; one project grant prepares both, no reinstall",
+  (mode) => {
+    const f = setup();
+    if (mode === "verification-only") write(join(f.projectRoot, "verification.json"), '{"approved":true}');
+    expect(f.gate()).toContain("project approval");
+    expect(existsSync(join(f.home, "install.jsonl"))).toBe(false);
+    expect(f.consent().policy).toEqual({ ...f.policy, version: "10.0.0" });
+    f.approve();
+    expect(f.gate()).toBeUndefined();
+    expect(f.gate()).toBeUndefined();
+    const rows = fs.readFileSync(join(f.home, "install.jsonl"), "utf8").trim().split("\n");
+    expect(rows).toHaveLength(2);
+    expect(JSON.parse(rows[0]!)).toMatchObject({
+      command: ["npm", "ci", "--ignore-scripts"],
+      exit: 0,
+      elapsedMs: expect.any(Number),
+    });
+    fs.rmSync(join(f.cwd, "web/node_modules"), { recursive: true });
+    fs.rmSync(join(f.cwd, "node_modules"), { recursive: true });
+    expect(f.gate()).toBeUndefined();
+    expect(fs.readFileSync(join(f.home, "install.jsonl"), "utf8").trim().split("\n")).toHaveLength(4);
+  },
+);
+test.each(["linked", "visible", "missing", "registry", "mismatch"])("refuses %s installs", (mode) => {
+  const f = fixture();
+  if (mode === "linked") fs.symlinkSync(f.home, join(f.cwd, "node_modules"));
+  if (mode === "visible") fs.unlinkSync(join(f.cwd, ".gitignore"));
+  if (mode === "missing") fs.unlinkSync(join(f.cwd, "package-lock.json"));
+  if (mode === "registry")
+    write(join(f.cwd, "package-lock.json"), lock.replace("registry.npmjs.org", "example.invalid"));
+  if (mode === "mismatch") {
+    manager(f.home);
+    f.policy.version = "10.0.0";
+    write(join(f.cwd, "package.json"), manifest);
+  }
+  expect(() => prepareDependencies(f, ["."])).toThrow(/Linked|ignored|Missing|Registry|mismatch/);
+});
+test("offline logs only fixed argv, exit and elapsed time; incomplete resume retries", () => {
+  const f = setup("offline");
+  f.gate();
+  f.approve();
+  expect(f.gate()).toContain("Offline");
+  const log = fs.readFileSync(join(f.home, "install.jsonl"), "utf8");
+  expect(log).not.toMatch(/SECRET|private|token/);
+  expect(JSON.parse(log).exit).toBe(1);
+  for (const d of [".", "web"]) write(join(f.cwd, d, "node_modules/typescript/package.json"), "{}");
+  expect(f.gate(false)).toContain("Offline");
+  manager(f.home);
+  expect(f.gate(false)).toBeUndefined();
+});
+test("names packages requiring scripts and stays paused", () => {
+  const f = setup("scripts");
+  f.gate();
+  f.approve();
+  expect(f.gate()).toContain("disabled): typescript");
+  expect(f.gate(false)).toContain("disabled): typescript");
+});
+test("changes after approval invalidate the entire transitive preview", () => {
+  const f = setup();
+  f.gate();
+  f.approve();
+  expect(f.gate()).toBeUndefined();
+  const change = (v: string) => write(join(f.cwd, "package.json"), manifest.replace("1.0.0", v));
+  change("2.0.0");
+  expect(f.gate(false)).toContain("indirect");
+  const old = f.approve();
+  change("3.0.0");
+  expect(f.gate(false)).toContain("3.0.0");
+  expect(() => f.consent(old.token)).toThrow();
+  expect(fs.readFileSync(join(f.cwd, "package-lock.json"), "utf8")).toBe(lock);
+  f.approve();
+  expect(f.gate(false)).toBeUndefined();
+  expect(fs.readFileSync(join(f.cwd, "package-lock.json"), "utf8")).toContain("3.0.0");
+});
+
+test.each(["normal", "before-route", "claim:marked", "claim:moved", "baseline persisted", "cli"])(
+  "Solo pauses before wake and before done, then finishes the same run with approved lock: %s",
+  async (mode) => {
+    const env = makeEnv();
+    onTestFinished(() => env.cleanup());
+    manager(env.root);
+    initGitRepo(env.repo, {
+      ".gitignore": "node_modules/\n",
+      "package.json": manifest,
+      "package-lock.json": lock,
+      "web/package.json": manifest,
+      "web/package-lock.json": lock,
+    });
+    write(join(env.repo, ".gitignore"), "node_modules/\n");
+    git(env.repo, "commit", "-am", "ignore modules");
+    env.editProjectYaml((y) => y + '\nverify:\n  commands: [{ name: check, run: "npm run check", timeout_sec: 10 }]\n');
+    const project = env.project();
+    project.verify = {
+      commands: [{ name: "check", run: "npm run check", timeout_sec: 10 }],
+      max_rejections: 1,
+      cross_runtime: true,
+      bind_task: false,
+    };
+    const runDir = join(project.paths.runs, "run-install");
+    const task = prepareTask({ text: "add a package", cwd: env.root, runDir });
+    let wakes = 0;
+    const opts: Parameters<typeof runTeam>[0] = {
+      project,
+      runDir,
+      task,
+      soloAgent: "fe-member",
+      log: () => {},
+      invoker: async (input) => {
+        wakes++;
+        const cwd = input.workspace!.dir;
+        for (const d of [".", "web"]) expect(existsSync(join(cwd, d, "node_modules/.bin/tsc"))).toBe(true);
+        expect(execFileSync("git", ["status", "--porcelain"], { cwd, encoding: "utf8" })).toBe("");
+        write(join(cwd, "package.json"), manifest.replace('"typescript"', '"extra":"1.0.0","typescript"'));
+        write(
+          join(outboxDir(input.project, input.agent.name), "done.md"),
+          "---\ntype: done\nsubject: added\noutcome: completed\n---\n" + FULL_DONE,
+        );
+        return { ok: true, text: "", exitCode: 0, timedOut: false };
+      },
+    };
+    const first = await runTeam(opts);
+    expect(first.outcomeNote).toContain("project approval");
+    expect(wakes).toBe(0);
+    const resume = () => {
+      const consent = () =>
+        JSON.parse(
+          execFileSync(
+            process.execPath,
+            [
+              "--import",
+              join(process.cwd(), "node_modules/tsx/dist/loader.mjs"),
+              join(process.cwd(), "src/cli.ts"),
+              "--home",
+              env.home,
+              "status",
+              "--dependencies",
+              "--task-id",
+              first.runId,
+              "-p",
+              project.name,
+              "--json",
+            ],
+            {
+              cwd: env.repo,
+              encoding: "utf8",
+              env: { HOME: env.root, PATH: process.env.PATH, AGENT_LYCEUM_CONFIG_HOME: env.config },
+            },
+          ),
+        );
+      const preview = consent();
+      expect(preview).toMatchObject({
+        schema: "dependency-consent/1",
+        project: project.name,
+        run_id: first.runId,
+        approved: false,
+      });
+      if (mode === "cli" && preview.kind === "change") {
+        for (const exe of ["codex", "claude"])
+          writeFileSync(join(env.root, exe), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+        manager(env.root, "offline");
+        const output = spawnSync(
+          process.execPath,
+          [
+            "--import",
+            join(process.cwd(), "node_modules/tsx/dist/loader.mjs"),
+            join(process.cwd(), "src/cli.ts"),
+            "--home",
+            env.home,
+            "resume",
+            first.runId,
+            "-p",
+            project.name,
+            "--approve-dependencies",
+            preview.token,
+          ],
+          {
+            cwd: env.repo,
+            encoding: "utf8",
+            env: { HOME: env.root, PATH: process.env.PATH, AGENT_LYCEUM_CONFIG_HOME: env.config },
+          },
+        );
+        expect(output.stdout).toContain("Offline");
+        expect(output.status).toBe(2);
+        manager(env.root);
+      } else expect(dependencyConsent(runDir, project.paths.root, project.dir, preview.token).approved).toBe(true);
+      return runTeam({ ...opts, task: undefined, resume: loadRunState(runDir) });
+    };
+    const second = await resume();
+    expect(second.outcomeNote).toContain("indirect");
+    expect(second.outcomeNote).toContain("extra");
+    const crash = mode === "before-route" || mode.startsWith("claim:");
+    if (crash) {
+      setFaultHook((step) => {
+        if (step === (mode === "before-route" ? "dependencies:before-route" : mode)) throw new Error("route crash");
+      });
+      try {
+        await expect(resume()).rejects.toThrow("route crash");
+      } finally {
+        setFaultHook(undefined);
+      }
+      expect(
+        JSON.parse(fs.readFileSync(join(runDir, "dependency-progress.json"), "utf8")).checked.output.length,
+      ).toBeGreaterThan(1);
+    }
+    if (mode === "baseline persisted") {
+      const spy = crashAfterBaseline(runDir);
+      try {
+        expect((await resume()).outcomeNote).toContain("Cannot safely validate");
+      } finally {
+        spy.mockRestore();
+      }
+      const checked = JSON.parse(fs.readFileSync(join(runDir, "dependency-progress.json"), "utf8")).checked;
+      const attempt = listAttempts(runDir).find((a) => a.status === "output_ready")!;
+      expect(checked.output).toEqual([attempt.id, ...loadClaim(runDir, attempt.claim_id).message_ids]);
+      const policy = join(project.paths.root, "dependency-install.json");
+      const grant = JSON.parse(fs.readFileSync(policy, "utf8"));
+      grant.policy.directories.splice(1, 0, "extra");
+      write(policy, JSON.stringify(grant));
+      for (let i = 0; i < 2; i++) {
+        const paused = await runTeam({ ...opts, task: undefined, resume: loadRunState(runDir) });
+        expect(paused.outcomeNote).toContain("change approval");
+        expect(loadClaim(runDir, attempt.claim_id).status).toBe("output_ready");
+        expect(installs(runDir)).toBe(3);
+      }
+    }
+    const last = crash ? await runTeam({ ...opts, task: undefined, resume: loadRunState(runDir) }) : await resume();
+    expect(last, last.outcomeNote).toMatchObject({ runId: first.runId, outcome: "completed" });
+    expect(wakes).toBe(1);
+    expect(installs(runDir)).toBe(mode === "cli" ? 4 : 3);
+    const state = loadRunState(runDir);
+    const events = fs.readFileSync(join(runDir, "log.jsonl"), "utf8").trim().split("\n");
+    expect(events.filter((line) => JSON.parse(line).event === "done")).toHaveLength(1);
+    expect(state.wakes.flatMap((w) => w.sent ?? []).filter((m) => m.type === "done")).toHaveLength(1);
+    for (const attempt of listAttempts(runDir)) expect(loadClaim(runDir, attempt.claim_id).status).toBe("committed");
+    expect(last.resultBranch?.files).toBe(2);
+    expect(loadRunState(runDir).verify?.[0]?.commands[0]?.exit).toBe(0);
+    expect(existsSync(join(env.repo, "node_modules"))).toBe(false);
+  },
+  20000,
+);
+
+test("pnpm uses a frozen lock without lifecycle scripts in an isolated empty project", () => {
+  const f = fixture();
+  const pnpm = execFileSync("pnpm", ["--version"], {
+    encoding: "utf8",
+    env: { ...process.env, COREPACK_ENABLE_NETWORK: "0", COREPACK_DEFAULT_TO_LATEST: "0" },
+  }).trim();
+  fs.unlinkSync(join(f.cwd, "package-lock.json"));
+  write(join(f.cwd, "package.json"), JSON.stringify({ name: "empty", scripts: { postinstall: "exit 42" } }));
+  write(
+    join(f.cwd, "pnpm-lock.yaml"),
+    "lockfileVersion: '9.0'\nsettings:\n  autoInstallPeers: true\n  excludeLinksFromLockfile: false\nimporters:\n  .: {}\n",
+  );
+  prepareDependencies({ ...f, policy: { ...f.policy, manager: "pnpm", version: pnpm } }, ["."]);
+  expect(JSON.parse(fs.readFileSync(join(f.home, "install.jsonl"), "utf8"))).toMatchObject({
+    command: ["pnpm", "install", "--frozen-lockfile", "--ignore-scripts"],
+    exit: 0,
+  });
+});
+
+test("an interrupted install cannot pass with apparently complete bins", () => {
+  const f = setup();
+  f.gate();
+  f.approve();
+  expect(f.gate()).toBeUndefined();
+  const marker = join(f.home, "install-incomplete.json");
+  write(marker, '["web"]');
+  manager(f.home, "offline");
+  expect(f.gate()).toContain("Offline");
+  expect(existsSync(marker)).toBe(true);
+  manager(f.home);
+  expect(f.gate()).toBeUndefined();
+  expect(existsSync(marker)).toBe(false);
+});
+
+test("grant is bound to project, manager version and directories", () => {
+  const f = setup();
+  f.gate();
+  f.approve();
+  const file = join(f.projectRoot, "dependency-install.json");
+  const saved = JSON.parse(fs.readFileSync(file, "utf8"));
+  for (const changed of [
+    { repo: f.home },
+    { policy: { ...saved.policy, version: "9.0.0" } },
+    { policy: { ...saved.policy, directories: ["."] } },
+  ]) {
+    write(file, JSON.stringify({ ...saved, ...changed }));
+    expect(f.gate()).toContain("project approval");
+    expect(existsSync(join(f.home, "install.jsonl"))).toBe(false);
+  }
+});
+
+test("same-version lock change shows both package sources in consent", () => {
+  const f = setup();
+  f.gate();
+  f.approve();
+  expect(f.gate()).toBeUndefined();
+  const next = JSON.parse(lock);
+  const from = next.packages["node_modules/typescript"];
+  for (const delta of [
+    { name: "replacement" },
+    { resolved: f.policy.registry + "replacement" },
+    { integrity: "sha512-BB==" },
+  ]) {
+    const to = { ...from, ...delta };
+    next.packages["node_modules/typescript"] = to;
+    write(join(f.cwd, "package-lock.json"), JSON.stringify(next));
+    expect(f.gate(false)).toContain("change approval required");
+    expect(f.consent().changes).toMatchObject([
+      { direct: [], locked: [{ name: "node_modules/typescript", from, to }] },
+    ]);
+  }
+});
+
+test.each(["alias", "bundle"])("supports npm registry %s entries", (mode) => {
+  const f = setup();
+  const data = JSON.parse(lock);
+  const parent = data.packages["node_modules/typescript"];
+  if (mode === "alias") parent.dependencies = { "string-width-cjs": "npm:string-width@^4.2.0" };
+  else {
+    parent.bundleDependencies = ["child"];
+    data.packages["node_modules/typescript/node_modules/child"] = { version: "1.0.0", inBundle: true };
+  }
+  write(join(f.cwd, "package-lock.json"), JSON.stringify(data));
+  prepareDependencies({ ...f, policy: { ...f.policy, version: "10.0.0" } }, ["."]);
+});
+
+test.each(["description", "specifier", "version", "snapshot", "tarball"])("pnpm validates sources in %s", (field) => {
+  const f = setup();
+  writeFileSync(
+    join(f.home, "pnpm"),
+    `#!${process.execPath}
+if(process.argv.includes('--version'))console.log('10.0.0');
+else require('fs').mkdirSync('node_modules');`,
+    { mode: 0o755 },
+  );
+  fs.unlinkSync(join(f.cwd, "package-lock.json"));
+  write(join(f.cwd, "package.json"), "{}");
+  write(
+    join(f.cwd, "pnpm-lock.yaml"),
+    `lockfileVersion: '9.0'
+importers:
+  .:
+    dependencies:
+      uuid:
+        specifier: ${field === "specifier" ? "git+https://example.invalid/a" : "^3.4.0"}
+        version: ${field === "version" ? "link:../uuid" : "3.4.0"}
+snapshots:
+  uuid@3.4.0:
+    dependencies:
+      other: '${field === "snapshot" ? "file:../other" : "@scope/other@1.0.0(@scope/peer@2.0.0)"}'
+packages:
+  uuid@3.4.0:
+    resolution: {integrity: sha512-AA==${field === "tarball" ? ", tarball: https://example.invalid/a" : ""}}
+    deprecated: See https://v8.dev/blog
+`,
+  );
+  const install = () =>
+    prepareDependencies({ ...f, policy: { ...f.policy, manager: "pnpm", version: "10.0.0" } }, ["."]);
+  if (field === "description") install();
+  else {
+    expect(install).toThrow(/Registry/);
+    expect(existsSync(join(f.home, "install.jsonl"))).toBe(false);
+  }
+});
+
+test("dual locks in unrelated fixture do not block a run", () => {
+  const f = setup();
+  write(join(f.cwd, "fixture/package.json"), "{}");
+  write(join(f.cwd, "fixture/package-lock.json"), lock);
+  write(join(f.cwd, "fixture/pnpm-lock.yaml"), "lockfileVersion: '9.0'");
+  expect(dependencyGate({ ...f, commands: [] }, true)).toBeUndefined();
+  write(join(f.cwd, "fixture/node_modules/.bin/tsc"), "#!/bin/sh\nexit 0");
+  fs.chmodSync(join(f.cwd, "fixture/node_modules/.bin/tsc"), 0o755);
+  expect(f.gate()).toContain("project approval");
+  f.approve();
+  expect(f.gate()).toBeUndefined();
+  const other = setup();
+  write(join(other.cwd, "pnpm-lock.yaml"), "lockfileVersion: '9.0'");
+  expect(other.gate()).toContain("Ambiguous package manager");
+});
+
+test.each(["success", "interrupted"])("cross-device installation: %s", (mode) => {
+  const f = setup();
+  const rename = fs.renameSync;
+  const spy = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+    if (String(to).endsWith("/node_modules") || String(to).endsWith("/previous-modules"))
+      throw Object.assign(new Error("cross-device"), { code: "EXDEV" });
+    rename(from, to);
+  });
+  onTestFinished(() => {
+    spy.mockRestore();
+  });
+  const modules = join(f.cwd, "node_modules");
+  write(join(modules, "old"), "old");
+  fs.symlinkSync("old", join(modules, "relative"));
+  const install = () => prepareDependencies({ ...f, policy: { ...f.policy, version: "10.0.0" } }, ["."]);
+  if (mode === "interrupted") {
+    const copy = fs.cpSync;
+    const fail = vi
+      .spyOn(fs, "cpSync")
+      .mockImplementationOnce(copy)
+      .mockImplementationOnce(() => {
+        write(join(modules, "partial"), "incomplete");
+        throw new Error("interrupted");
+      });
+    onTestFinished(() => {
+      fail.mockRestore();
+    });
+    expect(install).toThrow(/copy failed/);
+    expect(fs.readlinkSync(join(modules, "relative"))).toBe("old");
+    expect(existsSync(join(modules, "partial"))).toBe(false);
+    expect(existsSync(join(f.home, "install-incomplete.json"))).toBe(true);
+  }
+  install();
+  expect(existsSync(join(f.home, "install-incomplete.json"))).toBe(false);
+  expect(existsSync(join(f.cwd, "node_modules/.bin/tsc"))).toBe(true);
+});
+
+test.each(["npm:foo@file:../foo", "npm:foo@https://example.invalid/pkg", "npm:owner/repo"])(
+  "rejects non-registry alias %s",
+  (spec) => {
+    const f = setup();
+    const data = JSON.parse(lock);
+    data.packages["node_modules/typescript"].dependencies = { alias: spec };
+    write(join(f.cwd, "package-lock.json"), JSON.stringify(data));
+    expect(() => prepareDependencies({ ...f, policy: { ...f.policy, version: "10.0.0" } }, ["."])).toThrow(
+      /non-registry/,
+    );
+  },
+);
+
+function ready() {
+  const f = setup();
+  f.gate();
+  f.approve();
+  expect(f.gate()).toBeUndefined();
+  return f;
+}
+function installs(home: string) {
+  return fs
+    .readFileSync(join(home, "install.jsonl"), "utf8")
+    .trim()
+    .split("\n")
+    .filter((line) => JSON.parse(line).command.includes("ci")).length;
+}
+test("redesign removed directory requires review only", () => {
+  const f = ready();
+  fs.rmSync(join(f.cwd, "web"), { recursive: true });
+  expect(f.gate(false)).toContain("typescript");
+  f.approve();
+  expect(f.gate(false)).toBeUndefined();
+  expect(installs(f.home)).toBe(2);
+});
+test("redesign hashed npm pin is shown in project preview", () => {
+  const f = setup();
+  const pin = "npm@10.0.0+sha512." + "a".repeat(128);
+  write(join(f.cwd, "package.json"), JSON.stringify({ ...JSON.parse(manifest), packageManager: pin }));
+  expect(f.gate()).toContain("project approval");
+  expect(JSON.stringify(f.consent().policy)).toContain(pin);
+});
+test("redesign recheck manual repair without overwriting", () => {
+  const f = setup("scripts");
+  f.gate();
+  f.approve();
+  for (const d of [".", "web"]) {
+    expect(f.gate(false)).toContain("typescript");
+    const file = join(f.cwd, d, "node_modules/typescript/index.js");
+    write(file, "fixed");
+  }
+  expect(f.gate(false)).toBeUndefined();
+  expect(installs(f.home)).toBe(2);
+});
+test("redesign unmanaged fixture approval without install", () => {
+  const f = ready();
+  write(join(f.cwd, "fixtures/sub/package.json"), manifest);
+  expect(f.gate(false)).toContain("typescript");
+  f.approve();
+  expect(f.gate(false)).toBeUndefined();
+  expect(installs(f.home)).toBe(2);
+});
+
+function changeRoot() {
+  const f = ready();
+  write(join(f.cwd, "package.json"), manifest.replace("1.0.0", "2.0.0"));
+  expect(f.gate(false)).toContain("indirect");
+  f.approve();
+  return f;
+}
+function interrupt(step: string) {
+  setFaultHook((s) => {
+    if (s === "dependencies:" + step) throw new Error("interrupted");
+  });
+  onTestFinished(() => setFaultHook(undefined));
+}
+test.each([
+  "before-modules",
+  "after-modules",
+  "before-lock",
+  "after-lock",
+  "before-progress",
+  "after-progress",
+  "checked",
+])("crash at %s retries only unfinished publication", (step) => {
+  const f = changeRoot();
+  interrupt(step);
+  expect(f.gate(false)).toBeTruthy();
+  setFaultHook(undefined);
+  expect(f.gate(false)).toBeUndefined();
+  expect(f.gate(false)).toBeUndefined();
+  expect(installs(f.home)).toBe(["after-progress", "checked"].includes(step) ? 3 : 4);
+  expect(fs.readFileSync(join(f.cwd, "package-lock.json"), "utf8")).toContain("2.0.0");
+});
+test("partial write then withdrawal restores baseline instead of stale plan", () => {
+  const f = changeRoot();
+  interrupt("after-modules");
+  expect(f.gate(false)).toBeTruthy();
+  setFaultHook(undefined);
+  write(join(f.cwd, "package.json"), manifest);
+  manager(f.home, "offline");
+  expect(f.gate(false)).toContain("Offline");
+  expect(() => f.consent()).toThrow();
+  manager(f.home);
+  expect(f.gate(false)).toBeUndefined();
+  expect(fs.readFileSync(join(f.cwd, "package-lock.json"), "utf8")).toBe(lock);
+});
+test("partial success root then web offline preserves root", () => {
+  const f = setup();
+  f.gate();
+  f.approve();
+  setFaultHook((step) => {
+    if (step === "dependencies:after-progress") manager(f.home, "offline");
+  });
+  try {
+    expect(f.gate()).toContain("Offline");
+  } finally {
+    setFaultHook(undefined);
+  }
+  manager(f.home);
+  expect(f.gate(false)).toBeUndefined();
+  expect(installs(f.home)).toBe(3);
+});
+test.each(["nested", "physical", "unknown", "native", "prebuilt", "optional", "complete"])(
+  "script evidence %s",
+  (mode) => {
+    const f = setup(mode);
+    f.gate();
+    f.approve();
+    if (["prebuilt", "optional", "complete"].includes(mode)) {
+      expect(f.gate()).toBeUndefined();
+      return;
+    }
+    expect(f.gate()).toContain(mode === "unknown" ? "unknown build output" : "child");
+    expect(f.gate(false)).toContain("child");
+    expect(installs(f.home)).toBe(1);
+    fs.rmSync(join(f.cwd, "node_modules"), { recursive: true });
+    manager(f.home);
+    expect(f.gate(false)).toBeUndefined();
+  },
+);
+test("review only with no grant, no commands and shared lock child, refusal then withdrawal", () => {
+  const f = setup();
+  const gate = () => dependencyGate({ ...f, commands: [] }, false);
+  expect(gate()).toBeUndefined();
+  write(join(f.cwd, "packages/sub/package.json"), manifest);
+  expect(gate()).toContain("typescript");
+  const preview = f.consent();
+  expect(preview.policy).toBeNull();
+  expect(gate()).toContain("approval");
+  fs.rmSync(join(f.cwd, "packages"), { recursive: true });
+  expect(gate()).toBeUndefined();
+  expect(() => f.consent(preview.token)).toThrow();
+  write(join(f.cwd, "packages/sub/package.json"), manifest);
+  expect(gate()).toContain("approval");
+  f.approve();
+  expect(gate()).toBeUndefined();
+  expect(existsSync(join(f.home, "install.jsonl"))).toBe(false);
+});
+test("mixed removal and managed addition, then missing managed lock", () => {
+  const f = ready();
+  fs.rmSync(join(f.cwd, "web"), { recursive: true });
+  write(join(f.cwd, "package.json"), manifest.replace('"typescript"', '"extra":"1.0.0","typescript"'));
+  expect(f.gate(false)).toContain("extra");
+  expect(f.consent().changes).toMatchObject([
+    { install: true },
+    { action: "remove", install: false, locked: [{ to: null }] },
+  ]);
+  f.approve();
+  expect(f.gate(false)).toBeUndefined();
+  expect(installs(f.home)).toBe(3);
+  fs.unlinkSync(join(f.cwd, "package-lock.json"));
+  expect(f.gate(false)).toContain("lockfile: .");
+});
+
+test.each(["manager", "version", "hash", "registry", "directories", "policy"])(
+  "stale change consent blocked on %s drift",
+  (field) => {
+    const f = changeRoot();
+    const file = join(f.projectRoot, "dependency-install.json");
+    const saved = JSON.parse(fs.readFileSync(file, "utf8"));
+    const changes = {
+      manager: { manager: "pnpm" },
+      version: { version: "9.0.0" },
+      hash: { pin: "npm@10.0.0+sha512." + "a".repeat(128) },
+      registry: { registry: "https://example.invalid/" },
+      directories: { directories: [".", "web", "extra"] },
+      policy: { scripts: true },
+    };
+    write(file, JSON.stringify({ ...saved, policy: { ...saved.policy, ...changes[field] } }));
+    expect(f.gate(false)).toContain("approval");
+    expect(installs(f.home)).toBe(2);
+    expect(fs.readFileSync(join(f.cwd, "package-lock.json"), "utf8")).toBe(lock);
+  },
+);
+test.each(["npm@10.0.0+sha512.abcd", "pnpm@10.0.0", "npm@10.0.0+sha512." + "z".repeat(128), "npm@9.0.0"])(
+  "reject pin %s",
+  (pin) => {
+    const f = setup();
+    write(join(f.cwd, "package.json"), JSON.stringify({ ...JSON.parse(manifest), packageManager: pin }));
+    expect(f.gate()).toMatch(/pin|mismatch/);
+    expect(existsSync(join(f.home, "install.jsonl"))).toBe(false);
+  },
+);
+test("hashed npm invokes Corepack with complete pin and checks cached hash", () => {
+  const f = setup();
+  const hash = "sha512." + "a".repeat(128);
+  const pin = "npm@10.0.0+" + hash;
+  const cache = join(f.home, "cache");
+  vi.stubEnv("COREPACK_HOME", cache);
+  write(join(f.cwd, "package.json"), JSON.stringify({ ...JSON.parse(manifest), packageManager: pin }));
+  writeFileSync(
+    join(f.home, "corepack"),
+    `#!${process.execPath}
+ if(require(process.cwd()+'/package.json').packageManager!=='${pin}'||process.argv[2]!=='npm')process.exit(2);
+ process.exit(require("node:child_process").spawnSync("npm",process.argv.slice(3),{stdio:"inherit"}).status);`,
+    { mode: 0o755 },
+  );
+  const file = join(cache, "v1/npm/10.0.0/.corepack");
+  write(file, JSON.stringify({ hash }));
+  expect(f.gate()).toContain("project approval");
+  f.approve();
+  write(file, JSON.stringify({ hash: "sha512." + "b".repeat(128) }));
+  expect(f.gate()).toContain("hash mismatch");
+  write(file, JSON.stringify({ hash }));
+  expect(f.gate()).toBeUndefined();
+  expect(installs(f.home)).toBe(2);
+});
+test("post-install preflight repair checks missing tool before replacing modules", () => {
+  const f = setup();
+  f.gate();
+  f.approve();
+  const bin = join(f.cwd, "node_modules/.bin/tsc");
+  setFaultHook((s) => {
+    if (s === "dependencies:after-progress") fs.unlinkSync(bin);
+  });
+  try {
+    expect(f.gate()).toContain("missing");
+  } finally {
+    setFaultHook(undefined);
+  }
+  expect(f.gate(false)).toContain("missing");
+  expect(installs(f.home)).toBe(1);
+  writeFileSync(bin, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  expect(f.gate(false)).toBeUndefined();
+  expect(installs(f.home)).toBe(2);
+});
+
+test("new required root requests project grant before change consent", () => {
+  const f = ready();
+  const newManifest = manifest.replace('"typescript"', '"extra":"1.0.0","typescript"');
+  const next = JSON.parse(lock);
+  next.packages[""] = JSON.parse(newManifest);
+  next.packages["node_modules/extra"] = {
+    version: "1.0.0",
+    integrity: "sha512-AA==",
+    resolved: f.policy.registry + "extra",
+  };
+  write(join(f.cwd, "client/package.json"), newManifest);
+  write(join(f.cwd, "client/package-lock.json"), JSON.stringify(next));
+  expect(f.gate(false)).toContain("project approval");
+  expect(f.consent().policy?.directories).toContain("client");
+  f.approve();
+  expect(f.gate(false)).toContain("change approval");
+  expect(installs(f.home)).toBe(2);
+  f.approve();
+  expect(f.gate(false)).toBeUndefined();
+  expect(installs(f.home)).toBe(3);
+});
+test("manual repair cannot change package identity or bypass by removing scripts", () => {
+  const f = setup("scripts");
+  f.gate();
+  f.approve();
+  expect(f.gate()).toContain("typescript");
+  const file = join(f.cwd, "node_modules/typescript/package.json");
+  write(file, JSON.stringify({ name: "typescript", version: "9.0.0" }));
+  expect(f.gate(false)).toContain("unknown package identity");
+  expect(f.gate(false)).toContain("unknown package identity");
+  expect(installs(f.home)).toBe(1);
+});
+test("drift after module swap cannot publish the old lock", () => {
+  const f = changeRoot();
+  setFaultHook((step) => {
+    if (step === "dependencies:after-modules") write(join(f.cwd, "package.json"), manifest.replace("1.0.0", "3.0.0"));
+  });
+  try {
+    expect(f.gate(false)).toContain("inputs changed");
+  } finally {
+    setFaultHook(undefined);
+  }
+  expect(fs.readFileSync(join(f.cwd, "package-lock.json"), "utf8")).toBe(lock);
+  expect(f.gate(false)).toContain("3.0.0");
+  f.approve();
+  expect(f.gate(false)).toBeUndefined();
+});
+
+function crashAfterBaseline(home: string) {
+  const rename = fs.renameSync;
+  return vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+    rename(from, to);
+    if (to === join(home, "dependency-baseline.json")) throw new Error("baseline persisted");
+  });
+}
+test.each(["unchanged", "revoked", "expanded"])("baseline persisted before cleanup: %s", (mode) => {
+  const f = changeRoot();
+  const spy = crashAfterBaseline(f.home);
+  try {
+    expect(f.gate(false)).toBeTruthy();
+  } finally {
+    spy.mockRestore();
+  }
+  expect(installs(f.home)).toBe(3);
+  const file = join(f.projectRoot, "dependency-install.json");
+  if (mode === "revoked") fs.unlinkSync(file);
+  if (mode === "expanded") {
+    const saved = JSON.parse(fs.readFileSync(file, "utf8"));
+    saved.policy.directories.splice(1, 0, "extra");
+    write(file, JSON.stringify(saved));
+  }
+  if (mode !== "unchanged") {
+    expect(f.gate(false)).toContain("approval");
+    expect(f.gate(false)).toContain("approval");
+  } else {
+    expect(f.gate(false)).toBeUndefined();
+    expect(f.gate(false)).toBeUndefined();
+  }
+  expect(installs(f.home)).toBe(3);
+});
+test.each(["revoked", "manual"])("baseline persisted with pending delivery: %s", (mode) => {
+  const f = changeRoot();
+  const gate = () => dependencyGate({ ...f, output: ["attempt", "message"] }, false);
+  const entry = join(f.cwd, "node_modules/typescript/index.js");
+  if (mode === "manual") {
+    manager(f.home, "scripts");
+    expect(gate()).toContain("typescript");
+    write(entry, "fixed");
+  }
+  expect(gate()).toBeUndefined();
+  if (mode === "revoked") {
+    fs.unlinkSync(join(f.projectRoot, "dependency-install.json"));
+    expect(gate()).toContain("project approval");
+    f.approve();
+    expect(gate()).toContain("change approval");
+    f.approve();
+  } else {
+    fs.unlinkSync(entry);
+    expect(gate()).toContain("typescript");
+    write(entry, "fixed");
+  }
+  expect(gate()).toBeUndefined();
+  expect(installs(f.home)).toBe(3);
+});
+test("consumed output retires checked state and a later reversal needs fresh consent", () => {
+  const f = changeRoot();
+  const gate = (output: string[]) => dependencyGate({ ...f, output }, false);
+  expect(gate(["attempt", "message"])).toBeUndefined();
+  expect(gate(["attempt", "other"])).toContain("delivery changed");
+  expect(gate(["attempt", "message"])).toBeUndefined();
+  expect(gate([])).toBeUndefined();
+  const journal = JSON.parse(fs.readFileSync(join(f.home, "dependency-progress.json"), "utf8"));
+  expect(journal).toEqual({ progress: {} });
+  write(join(f.cwd, "package.json"), manifest);
+  write(join(f.cwd, "package-lock.json"), lock);
+  expect(gate(["next", "later"])).toContain("change approval");
+  expect(f.consent().changes).toMatchObject([{ dir: ".", direct: [{ from: "2.0.0", to: "1.0.0" }] }]);
+  expect(installs(f.home)).toBe(3);
+});
+
+test.each(["node-pre-gyp install", "node-gyp-build", "prebuild-install", "implicit"])(
+  "review followup native JS wrapper needs binary for %s",
+  (tool) => {
+    const f = setup("addon-" + tool);
+    f.gate();
+    f.approve();
+    expect(f.gate()).toContain("child");
+    manager(f.home);
+    expect(f.gate(false)).toContain("child");
+    const product = join(f.cwd, "node_modules/typescript/node_modules/child/build/Release/child.node");
+    write(product, "");
+    writeFileSync(product, addonHeader());
+    expect(f.gate(false)).toBeUndefined();
+    expect(installs(f.home)).toBe(2);
+  },
+);
+
+test("review followup shows workspace transitive changes without installation", () => {
+  const f = setup();
+  const gate = () => dependencyGate({ ...f, commands: [] }, false);
+  const file = join(f.cwd, "package-lock.json");
+  const data = JSON.parse(lock);
+  data.packages["node_modules/local"] = { link: true, resolved: "packages/local" };
+  data.packages["packages/local"] = { version: "1.0.0" };
+  write(file, JSON.stringify(data));
+  expect(gate()).toBeUndefined();
+  data.packages["node_modules/indirect"] = { version: "2.0.0" };
+  write(file, JSON.stringify(data));
+  expect(gate()).toContain("indirect");
+  expect(f.consent().changes).toMatchObject([
+    { install: false, locked: [{ name: "node_modules/indirect", from: null, to: { version: "2.0.0" } }] },
+  ]);
+  f.approve();
+  expect(gate()).toBeUndefined();
+  expect(existsSync(join(f.home, "install.jsonl"))).toBe(false);
+});
+
+test("review followup discloses unavailable old and new lock listings", () => {
+  const f = setup();
+  const gate = () => dependencyGate({ ...f, commands: [] }, false);
+  const file = join(f.cwd, "package-lock.json");
+  write(file, "invalid-before");
+  expect(gate()).toBeUndefined();
+  write(file, "invalid-after");
+  expect(gate()).toContain("unavailable");
+  expect(f.consent().changes).toMatchObject([
+    {
+      install: false,
+      locked: null,
+      listingWarning: { before: expect.stringContaining("unavailable"), after: expect.stringContaining("unavailable") },
+    },
+  ]);
+});
+
+test("shared pnpm lock preview shows changed versions and redacts private sources", () => {
+  const f = setup();
+  const gate = () => dependencyGate({ ...f, commands: [] }, false);
+  const file = join(f.cwd, "fixtures/pnpm-lock.yaml");
+  const shared = (version: string) =>
+    JSON.stringify({
+      lockfileVersion: "9.0",
+      importers: { ".": {}, web: {} },
+      packages: {
+        ["@scope/child@" + version]: { resolution: { tarball: "https://private.invalid/pkg?token=SECRET" } },
+      },
+    });
+  write(file, shared("1.0.0"));
+  expect(gate()).toBeUndefined();
+  write(file, shared("2.0.0"));
+  expect(gate()).toContain("child");
+  const preview = f.consent();
+  expect(JSON.stringify(preview)).not.toMatch(/SECRET|private.invalid/);
+  expect(preview.changes).toMatchObject([
+    {
+      install: false,
+      locked: [
+        { name: "@scope/child@1.0.0", from: { version: "1.0.0" }, to: null },
+        { name: "@scope/child@2.0.0", from: null, to: { version: "2.0.0" } },
+      ],
+    },
+  ]);
+  f.approve();
+  expect(gate()).toBeUndefined();
+});
+
+test.each(["node install.js", "node-pre-gyp install --fallback-to-build", "node-gyp-build --universal"])(
+  "native contract %s",
+  (tool) => {
+    const f = setup("addon-" + tool);
+    f.gate();
+    f.approve();
+    if (tool === "node install.js") expect(f.gate()).toContain("child");
+    else expect(f.gate()).toBeUndefined();
+  },
+);
+
+function installedAddon(extra = {}, body = "", gyp = true) {
+  const f = ready();
+  const dir = join(f.cwd, "node_modules/child");
+  write(
+    join(dir, "package.json"),
+    JSON.stringify({
+      name: "child",
+      version: "1.0.0",
+      main: "index.js",
+      scripts: { install: "npm run build-native" },
+      ...extra,
+    }),
+  );
+  write(join(dir, "index.js"), body);
+  if (gyp) write(join(dir, "binding.gyp"), '{"targets":[{"target_name":"binding"}]}');
+  const put = (relative: string, bytes = addonHeader()) => {
+    const file = join(dir, relative);
+    mkdirSync(join(file, ".."), { recursive: true });
+    writeFileSync(file, bytes);
+    return file;
+  };
+  return { ...f, dir, put, check: () => f.gate(false) };
+}
+test("native repair rechecks identity, target, replacement and removal without installing", () => {
+  const f = installedAddon();
+  const product = "build/Release/binding.node";
+  f.put("build/Release/unrelated.node");
+  expect(f.check()).toContain("child (unknown");
+  const file = f.put(product, addonHeader(process.arch === "arm64" ? "x64" : "arm64"));
+  expect(f.check()).toContain("child");
+  f.put(product, addonHeader(process.arch, "node_register_module_v999"));
+  expect(f.check()).toContain("child");
+  f.put(product, addonHeader(process.arch, ""));
+  expect(f.check()).toContain("child");
+  write(
+    join(f.dir, "build/config.gypi"),
+    JSON.stringify({ variables: { node_module_version: process.versions.modules, target_arch: process.arch } }),
+  );
+  expect(f.check()).toBeUndefined();
+  const descriptor = Object.getOwnPropertyDescriptor(process.versions, "modules")!;
+  try {
+    Object.defineProperty(process.versions, "modules", { value: "999" });
+    expect(f.check()).toContain("child");
+  } finally {
+    Object.defineProperty(process.versions, "modules", descriptor);
+  }
+  expect(f.check()).toBeUndefined();
+  write(file, "truncated");
+  expect(f.check()).toContain("child");
+  f.put(product);
+  expect(f.check()).toBeUndefined();
+  fs.unlinkSync(file);
+  expect(f.check()).toContain("child");
+  fs.symlinkSync(f.put("../other/binding.node"), file);
+  expect(f.check()).toContain("child");
+  expect(installs(f.home)).toBe(2);
+});
+test("native binary declaration pins N-API path and rejects escape or unrelated output", () => {
+  const f = installedAddon({
+    binary: { module_name: "addon", module_path: "lib/napi-v{napi_build_version}", napi_versions: [3, 999] },
+  });
+  f.put("lib/napi-v999/addon.node");
+  f.put("build/Release/binding.node");
+  expect(f.check()).toContain("child");
+  f.put("lib/napi-v3/addon.node");
+  expect(f.check()).toBeUndefined();
+  const escaped = installedAddon({ binary: { module_name: "addon", module_path: "../other" } });
+  escaped.put("../other/addon.node");
+  expect(escaped.check()).toContain("child");
+});
+test("native prebuild rejects wrong platform, architecture, runtime, libc and ABI tags", () => {
+  const f = installedAddon({ scripts: { install: "node-gyp-build" } });
+  const base = "prebuilds/" + process.platform + "-" + process.arch + "/";
+  for (const tag of ["node.abi999", "electron.napi", "node.napi.unknown", "unrelated"]) f.put(base + tag + ".node");
+  f.put("prebuilds/other-" + process.arch + "/node.napi.node");
+  f.put("prebuilds/" + process.platform + "-s390x/node.napi.node");
+  expect(f.check()).toContain("child");
+  f.put(base + "node.abi" + process.versions.modules + ".node");
+  expect(f.check()).toBeUndefined();
+});
+test("native optional package requires the intended platform and product", () => {
+  const dep = "child-" + process.platform + "-" + process.arch;
+  const f = installedAddon({ optionalDependencies: { [dep]: "1.0.0", "child-other-s390x": "1.0.0" } });
+  f.put("../child-other-s390x/binding.node");
+  f.put("../" + dep + "/unrelated.node");
+  expect(f.check()).toContain("child");
+  f.put("../" + dep + "/binding.node");
+  expect(f.check()).toBeUndefined();
+});
+test("native JS fallback, disabled implicit build and pure JS lifecycle stay ready", () => {
+  const f = installedAddon(
+    {},
+    "try {module.exports=require('./binding.node')} catch {module.exports=require('./fallback.js')}",
+  );
+  write(join(f.dir, "fallback.js"), "module.exports = 42");
+  expect(f.check()).toBeUndefined();
+  expect(installedAddon({ gypfile: false, scripts: {} }).check()).toBeUndefined();
+  expect(
+    installedAddon(
+      { scripts: { postinstall: "node notice.js" }, optionalDependencies: { "child-other-s390x": "1" } },
+      "",
+      false,
+    ).check(),
+  ).toBeUndefined();
+});
+test("native custom download with missing executable stops even with complete JS", () => {
+  const f = installedAddon({ scripts: { install: "node install.js" }, bin: { child: "bin/child" } }, "", false);
+  write(join(f.dir, "install.js"), "download('bin/child')");
+  expect(f.check()).toContain("missing main, exports or bin");
+  f.put("bin/child");
+  fs.chmodSync(join(f.dir, "bin/child"), 0o755);
+  expect(f.check()).toBeUndefined();
+});
+test.runIf(process.platform === "darwin")(
+  "native offline fsevents package structure and actual universal header",
+  () => {
+    const f = ready();
+    const root = join(process.cwd(), "node_modules");
+    const store = join(root, ".pnpm");
+    const pkg = existsSync(join(root, "fsevents"))
+      ? join(root, "fsevents")
+      : join(store, fs.readdirSync(store).find((s) => s.startsWith("fsevents@"))!, "node_modules/fsevents");
+    const copy = join(f.cwd, "node_modules/fsevents");
+    fs.cpSync(fs.realpathSync(pkg), copy, { recursive: true });
+    expect(f.gate(false)).toBeUndefined();
+    fs.unlinkSync(join(copy, "fsevents.node"));
+    expect(f.gate(false)).toContain("fsevents");
+  },
+);
+
+test("native offline esbuild requires the optional platform executable behind its JS bin", () => {
+  const f = ready();
+  const dep = "@esbuild/" + process.platform + "-" + process.arch;
+  const root = join(process.cwd(), "node_modules");
+  const store = join(root, ".pnpm");
+  const parent = existsSync(join(root, "esbuild"))
+    ? root
+    : join(store, fs.readdirSync(store).find((s) => s.startsWith("esbuild@"))!, "node_modules");
+  const dest = join(f.cwd, "node_modules");
+  fs.cpSync(fs.realpathSync(join(parent, "esbuild")), join(dest, "esbuild"), { recursive: true });
+  expect(f.gate(false)).toContain("esbuild");
+  fs.cpSync(fs.realpathSync(join(parent, dep)), join(dest, dep), { recursive: true });
+  expect(f.gate(false)).toBeUndefined();
+  expect(installs(f.home)).toBe(2);
+});

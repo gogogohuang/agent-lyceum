@@ -51,7 +51,7 @@
 
 依專案設定啟動 Solo 或 Team。agent 向你提問時 run 會暫停，見 [回答問題](#回答問題)。
 
-**Solo 依賴檢查**　設有 `verify.commands` 的可寫 Solo run 會在第一次喚醒前檢查實際驗證用的 worktree。即使鎖檔相符，仍會檢查例如 `web` 宣告的 `react` 是否存在。若缺少依賴、執行檔或確認 pnpm 鎖檔不符，結果為 `outcome: blocked`、`end_reason: paused`，喚醒次數為 0。用 `status` 查看缺件與建議安裝目錄，路徑相對於該 worktree，例如 `.` 或 `web`。僅有上層鎖檔不會改變建議安裝目錄。工具可能來自 `PATH`（包含查無本地提供套件證據的 `tsc` 或 `eslint`）、偵測到 Yarn Plug'n'Play，或驗證與 Node 無關（如 `cargo test`）時會警告。若驗證先準備依賴，例如 `node -v && CI=1 npm ci && npm test` 或 `yarn --frozen-lockfile && yarn test`，掃描器會提醒無法預知安裝結果。測試後才安裝仍會因先前的缺件而受阻。只有警告時會繼續。整個 run 唯讀或未設定驗證指令時略過檢查。
+**Solo 依賴檢查**　設有 `verify.commands` 的可寫 Solo run 會在第一次喚醒前檢查實際驗證用的 worktree。即使鎖檔相符，仍會檢查例如 `web` 宣告的 `react` 是否存在。若授權補齊後仍缺少依賴、執行檔或確認 pnpm 鎖檔不符，結果為 `outcome: blocked`、`end_reason: paused`，喚醒次數為 0。用 `status` 查看缺件與建議安裝目錄，路徑相對於該 worktree，例如 `.` 或 `web`。僅有上層鎖檔不會改變建議安裝目錄。工具可能來自 `PATH`（包含查無本地提供套件證據的 `tsc` 或 `eslint`）、偵測到 Yarn Plug'n'Play，或驗證與 Node 無關（如 `cargo test`）時會警告。若驗證先準備依賴，例如 `node -v && CI=1 npm ci && npm test` 或 `yarn --frozen-lockfile && yarn test`，掃描器會提醒無法預知安裝結果。測試後才安裝仍會因先前的缺件而受阻。只有警告時會繼續。整個 run 唯讀或未設定驗證指令時略過檢查。
 
 若驗證可能在使用前安裝依賴，即使是條件式安裝（例如 `test -d node_modules || npm ci; npm test`），檢查也只會警告，沒有其他阻擋原因就會繼續。這包括透過其他命令啟動安裝、用 `pnpm up` 更新依賴，或用 `ln -sfn -t . ../shared/node_modules` 建立連結。掃描器也會考慮 npm、Yarn、pnpm 和 Bun 的 `pretest` 或 `precheck` 可能先安裝依賴。前置腳本是否執行取決於版本和設定。若只在 `web` 安裝（`npm ci --prefix web`），仍會檢查根目錄的依賴。
 
@@ -121,9 +121,19 @@ agent 的最終回答印在 stdout，其餘訊息（進度、call id）走 stder
 
 agent 設有 `fallback` 備援鏈（見[備援模型](configuration.zh-TW.md#備援模型)）時，call 也會切換，失敗種類與 run 相同，但只呼叫一次：不在同一個模型上重試、不等待，冷卻也隨這次 call 結束。call 失敗時，`result.md` 會列出試過的模型。
 
+## status --dependencies
+
+這兩個 Skill 選項不列在一般說明中。唯讀預覽會回傳 `dependency-consent/1`，其中包含專案與完整 Run ID。
+
+Solo Run 因安裝需求暫停時，以完整 ID 執行 `status --dependencies --task-id <run-id> -p <project> --json`，核對管理器、版本、registry 和完整目錄清單。取得明確同意後才執行 `resume <run-id> -p <project> --approve-dependencies <token>`。專案授權可沿用，往後在首次喚醒前以 `npm ci --ignore-scripts` 或 `pnpm install --frozen-lockfile --ignore-scripts` 補齊鎖檔缺件。依賴齊全時略過安裝。
+
+變更依賴時，請查看直接與間接依賴差異及鎖檔摘要。系統可在私有暫存目錄解析版本並預覽鎖檔。每次提案都要單獨核准，任務提及的套件也一樣。輸入有變動時原同意失效。Dispatcher 在同一 Run 寫入核准的鎖檔、安裝並重新檢查後才處理待交付的完成訊息。
+
+請逐目錄核對 `action` 和 `install`。移除套件目錄或修改未受管的測試資料只需確認變更。`policy` 為 null 時沒有安裝權。若驗證需要新的安裝目錄，先核准專案範圍，再單獨確認變更。不同意就保持暫停。還原原始清單與鎖檔後續跑，舊提案會失效，Dispatcher 會先處理已部分寫入的項目。
+
 ## resume
 
-若因缺件受阻，請在保留的驗證 worktree 手動補齊依賴，再用 `resume <run-id>` 重新檢查並繼續原任務。Lyceum 不會自動安裝依賴。
+缺件受阻後，沿用原 Run ID 續跑以重新檢查保留的 worktree。
 
 在 project.yaml 設定 `dispatcher.quota_resume: { enabled: true }` 即可啟用，預設關閉。所有嘗試都因額度或限流失敗，且能判讀重置時間（如 `resets 4pm (Asia/Taipei)` 或 `try again at 11:14 PM`，未標時區時用本機時間），CLI 會等到重置後一分鐘，最多等六小時。輪數上限仍有效。每個 run 只在 state.json 登記一次續跑，手動 resume 可提前接手。
 
