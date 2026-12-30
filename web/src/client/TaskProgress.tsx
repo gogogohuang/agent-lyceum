@@ -19,7 +19,7 @@ export function TaskProgress({ project, run, now, live }: { project: string; run
       </h1>
       <div className="mt-3 flex flex-wrap items-center gap-3 text-sm tabular-nums">
         <strong className={statusColor(run)}>
-          {live === "down" && "最後紀錄 · "}
+          {live === "down" && "已斷線 · 最後紀錄 · "}
           {status(run)}
         </strong>
         <span>{steps.length ? progress(run) : "未列步驟"}</span>
