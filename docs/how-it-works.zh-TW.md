@@ -6,7 +6,9 @@ v1 的 Config 為選配（`~/.config/agent-lyceum/` 或 `AGENT_LYCEUM_CONFIG_HOM
 
 **Solo 第一次喚醒前**，dispatcher 會檢查實際執行 `verify.commands` 的目錄。整個 run 唯讀或沒有驗證指令時會略過。掃描器讀取 package 資訊，從 package 目錄逐層往上，在 `node_modules/.bin` 尋找 `tsc` 等執行檔。對於 `dependencies` 和 `devDependencies` 宣告的每個直接依賴，掃描器會在本地和上層的 `node_modules` 尋找套件的 `package.json`。即使本地只安裝部分依賴，上層或共用安裝也能補足。列在 `optionalDependencies` 的同名依賴會略過。掃描器會比對 `pnpm-lock.yaml` 和 `node_modules/.pnpm/lock.yaml`，掃描範圍不受 context 摘要最多顯示六個 package 的限制。找不到 `tsc` 或 `eslint` 時，只有套件或上層宣告對應的必要依賴（`typescript` 或 `eslint`），或已安裝該依賴，才會因缺少執行檔而阻擋。其他同名必要依賴須在 `bin` 欄位宣告該指令。其他指令可能來自 `PATH`，只會警告。若套件或上層目錄有 `.pnp.cjs`，掃描器會將 Yarn Plug'n'Play 的解析結果列為無法確認，不會載入該檔案。複雜的 shell 語法、掃描截斷或無法確認鎖檔時只會警告。檢查不會執行專案程式碼、寫檔或連網。
 
-掃描器依指令順序判斷。分兩步先執行 `npm ci` 再執行 `npm test`，與 `npm ci && npm test` 相同。安裝或建立連結（例如 `ln -sfn ../shared node_modules`）後，受影響目錄及其子目錄的依賴、執行檔與鎖檔狀態都無法預知。安裝前的清理、shell 設定或版本查詢都不足以證明需要本地依賴。掃描器可辨識帶簡單環境變數的 `CI=1 npm ci`、單獨的 `yarn` 和 `yarn --frozen-lockfile`。若先執行套件腳本或已知的本地工具，仍會檢查缺件，因此 `npm test && npm ci` 可能受阻。`npm --prefix web ci` 不會準備根目錄的依賴。單獨執行 `cargo test` 不需要 Node 依賴。掃描器有證據顯示上層提供共用依賴時，才會建議到上層安裝。
+掃描器依指令順序判斷。分兩步先執行 `npm ci` 再執行 `npm test`，與 `npm ci && npm test` 相同。安裝或建立連結（例如 `ln -sfn ../shared node_modules`）後，受影響目錄及其子目錄的依賴、執行檔與鎖檔狀態都無法預知。安裝前的清理、shell 設定或版本查詢都不足以證明需要本地依賴。掃描器可辨識帶簡單環境變數的 `CI=1 npm ci`、單獨的 `yarn` 和 `yarn --frozen-lockfile`。若先使用已知的本地工具，仍會檢查缺件，因此 `npm test && npm ci` 可能受阻。`npm --prefix web ci` 不會準備根目錄的依賴。單獨執行 `cargo test` 不需要 Node 依賴。掃描器有證據顯示上層提供共用依賴時，才會建議到上層安裝。
+
+對已知的套件腳本，掃描器依序檢查前置腳本、主腳本、後置腳本與下一個指令。只輸出文字的腳本不會用到本機依賴。`echo npm ci` 和 `cat npm ci` 都不會安裝依賴。對於 `eslint "src/**/*.ts"`，即使完整腳本太複雜，無法確認執行檔，仍可從指令名稱判斷會用到已宣告的依賴。參數中的命令替換則可能先準備依賴。對於 `biome lint`，宣告 `@biomejs/biome` 可作為使用依賴的證據。要判定缺少執行檔，還需已安裝套件的 `bin` 欄位佐證。
 
 條件式安裝可能改變下一步看到的依賴狀態。掃描器會辨認命令出現的位置，包含透過 `env` 或 `corepack` 執行的命令，也會在有限範圍內追蹤套件腳本間的呼叫。`if [ ! -d node_modules ]; then npm --silent ci; fi` 可能準備依賴。`echo npm ci` 或當作資料傳入的引號內文字不會安裝依賴。若是 `bash -c 'npm ci'`，shell 可能執行引號內的命令，因此掃描器會考慮這次安裝。目錄選項可放在安裝動詞前後，也可寫成 `--prefix=web`，影響範圍限於指定目錄及其子目錄。
 

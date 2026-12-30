@@ -189,3 +189,48 @@ it.each(["make deps && npm test", "npm exec -- pnpm install && npm test",
     expect(opts.invoker).toHaveBeenCalledTimes(1);
   },
 );
+
+const lintCommands = ["eslint . --ext .ts,.tsx", 'eslint "src/**/*.ts"', 'eslint --rule "no-console: warn"', "eslint src/**/*.ts"];
+const tools = { eslint: "*", typescript: "*", vitest: "*" };
+
+async function checkOrder(scripts: Record<string, string>, commands: string[], wakes: number, deps: Record<string, string> = tools) {
+  const opts = fixture({
+    "package.json": JSON.stringify({ devDependencies: deps, scripts: { check: "tsc -p x", test: "vitest run", ...scripts } }),
+  });
+  opts.project.verify!.commands = commands.map((run, i) => ({ name: `step${i}`, run, timeout_sec: 5 }));
+  const result = await runTeam(opts);
+  expect(opts.invoker).toHaveBeenCalledTimes(wakes);
+  const state = loadRunState(opts.runDir);
+  if (wakes === 0) {
+    expect(result).toMatchObject({ outcome: "blocked", rounds: 0 });
+    expect(result.outcomeNote).toContain("node_modules missing");
+    expect(state.wakes).toEqual([]);
+  } else {
+    expect(state.notes?.join(" ")).toContain("Dependency preflight warning");
+  }
+}
+
+it.each(lintCommands)("blocks before waking with lint first: %s", lint =>
+  checkOrder({ lint }, ["npm run lint", "npm run check", "npm test"], 0));
+
+it.each(lintCommands)("keeps earlier missing tools with lint last: %s", lint =>
+  checkOrder({ lint }, ["npm test", "npm run check", "npm run lint"], 0));
+
+it.each(["cat npm ci", "echo npm ci", "npm --version", "node -v", "npm ci --prefix web"])(
+  "keeps root test missing after %s", command => checkOrder({}, [command, "npm test"], 0),
+);
+
+it.each(["lint", "build"])("allows post%s setup after output only", script =>
+  checkOrder({ [script]: "echo ok", [`post${script}`]: "npm ci" }, [`npm run ${script}`, "npm test"], 1));
+
+it.each([["lint", "eslint ."], ["build", "tsc"]])("keeps missing %s tools before post setup", (script, body) =>
+  checkOrder({ [script]: body, [`post${script}`]: "npm ci" }, [`npm run ${script}`, "npm test"], 0));
+
+it.each(["./setup.sh", "npm exec -- pnpm install", "npm ci"])("warns on prelint setup via %s", prelint =>
+  checkOrder({ prelint, lint: "eslint ." }, ["npm run lint", "npm test"], 1));
+
+it("warns on substitution before the tool runs", () =>
+  checkOrder({ lint: 'eslint "$(./setup.sh)"' }, ["npm run lint", "npm test"], 1));
+
+it("blocks missing declared Biome package before lint", () =>
+  checkOrder({ lint: "biome lint" }, ["npm run lint"], 0, { "@biomejs/biome": "*" }));

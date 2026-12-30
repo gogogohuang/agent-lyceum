@@ -512,3 +512,39 @@ it("keeps missing web dependencies when the root test runner is declared at the 
     cleanup();
   }
 });
+
+it("does not infer a missing biome binary without provider evidence", () => {
+  const { put, scan, cleanup } = scanFixture();
+  try {
+    put("package.json", JSON.stringify({ scripts: { check: "biome lint" }, dependencies: { react: "*" } }));
+    put("node_modules/react/package.json", "{}");
+    expect(scan().map(item => item.status)).toEqual(["unknown"]);
+  } finally {
+    cleanup();
+  }
+});
+
+it("checks a declared Biome binary only with installed bin evidence", () => {
+  const { put, scan, cleanup } = scanFixture();
+  try {
+    put("package.json", JSON.stringify({ scripts: { check: "biome lint" }, devDependencies: { "@biomejs/biome": "*" } }));
+    put("node_modules/@biomejs/biome/package.json", "{}");
+    expect(scan().every(item => item.status === "unknown")).toBe(true);
+    put("node_modules/@biomejs/biome/package.json", JSON.stringify({ bin: { biome: "bin/biome" } }));
+    expect(scan()).toContainEqual(expect.objectContaining({ status: "missing", reason: expect.stringContaining(".bin/biome") }));
+  } finally {
+    cleanup();
+  }
+});
+
+it("checks local dependency use without guessing a binary from complex arguments", () => {
+  const { put, scan, cleanup } = scanFixture();
+  try {
+    put("package.json", JSON.stringify({ scripts: { check: 'eslint "src/**/*.ts"' }, devDependencies: { eslint: "*" } }));
+    const findings = scan();
+    expect(findings.filter(item => item.status === "missing").map(item => item.reason)).toEqual(["node_modules missing"]);
+    expect(findings).toContainEqual(expect.objectContaining({ status: "unknown", reason: "cannot confirm verification script" }));
+  } finally {
+    cleanup();
+  }
+});

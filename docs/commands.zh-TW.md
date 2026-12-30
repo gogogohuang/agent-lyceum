@@ -53,6 +53,8 @@
 
 若驗證可能在使用前安裝依賴，即使是條件式安裝（例如 `test -d node_modules || npm ci; npm test`），檢查也只會警告，沒有其他阻擋原因就會繼續。這包括透過其他命令啟動安裝、用 `pnpm up` 更新依賴，或用 `ln -sfn -t . ../shared/node_modules` 建立連結。掃描器也會考慮 npm、Yarn、pnpm 和 Bun 的 `pretest` 或 `precheck` 可能先安裝依賴。前置腳本是否執行取決於版本和設定。若只在 `web` 安裝（`npm ci --prefix web`），仍會檢查根目錄的依賴。
 
+若 `lint` 只執行 `echo ok`，接著 `postlint` 在 `npm test` 前執行 `npm ci`，檢查只會警告並允許喚醒。若 `lint` 本身就需要已宣告但缺少的 ESLint，後置腳本來不及補齊依賴，run 仍會是 `blocked`。
+
 若前面的 `make deps` 或無法辨識的套件管理器指令可能改變依賴，也會出現相同警告。請確認該步驟會在預期目錄準備依賴。更早的步驟若已確認缺件，仍會阻擋執行。
 
 選項：

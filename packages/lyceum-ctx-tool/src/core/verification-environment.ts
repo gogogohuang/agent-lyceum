@@ -99,7 +99,7 @@ const wrappers = new Set([
 const scriptCommand = /^(?:npm|pnpm|yarn|bun)(?: (?:--prefix|--dir|-C) ([\w./-]+))? (?:run )?([\w:-]+)$/;
 
 // These commands can precede a consumer without preparing its dependencies.
-const passiveCommand = /^(cd|echo|printf|test|\[|true|false|logger|grep|git|pwd|set|export|rm|:|fi|done|\})$/;
+const passiveCommand = /^(cd|cat|echo|printf|test|\[|true|false|logger|grep|git|pwd|set|export|rm|:|fi|done|\})$/;
 const versionFlag = /^(-v|--version|--help|-h)$/;
 const shellName = /^(?:ba|da|z|k)?sh$/;
 
@@ -129,13 +129,16 @@ function commandPosition(words: string[], cwd: string) {
       }
     }
   }
-  // Other wrappers can pass a later invocation through. Stop at a text
-  // command or the first manager to avoid reinterpreting forwarded arguments.
+  // Only look through known launchers. Other programs may take command
+  // names as data, or perform arbitrary setup themselves.
+  const launcher = path.basename(words[start] ?? "");
+  const wrapped = /^(sudo|timeout|npx)$/.test(launcher);
   for (let i = start; i < words.length; i++) {
+    if (i > start && !wrapped) break;
     const word = words[i]!;
     if (i > start && (/^['"-]/.test(word) || word.includes("="))) continue;
     const name = path.basename(literal(word)).replace(/^(npm|pnpm|yarn|bun)@.+$/, "$1");
-    if ((i === start && passiveCommand.test(name)) || /^(echo|printf|logger)$/.test(name)) return { cwd: dir, name, args: words.slice(i + 1) };
+    if (passiveCommand.test(name)) return { cwd: dir, name, args: words.slice(i + 1) };
     if (/^(npm|pnpm|yarn|bun|ln|cp|mv)$/.test(name) || shellName.test(name)) {
       return { cwd: dir, name, args: words.slice(i + 1) };
     }
@@ -251,6 +254,11 @@ function beforeSetup(
     for (const command of list) {
       const consumers: string[] = [];
       for (const { cwd, name, args } of commandSteps(command, base)) {
+        // Substitution can run before the command, even in a double-quoted argument.
+        if (args.some(arg => /\$\(|\x60/.test(arg.replace(/'[^']*'/g, ""))) &&
+          (pkg === cwd || pkg.startsWith(cwd + path.sep))) {
+          return { checks: checks.concat(consumers), setup: uncertainSetup };
+        }
         // Only a shell command argument is code. Reuse the script budget
         // and ordering without evaluating substitutions or reading files.
         if (shellName.test(name)) {
@@ -270,7 +278,9 @@ function beforeSetup(
         const key = manager?.key;
         const script = key && scriptAt(target, key);
         const step = [name, ...args].join(" ");
-        const bin = executable(step);
+        // Recognizing dependency use does not require parsing the arguments.
+        // scriptBins still requires a simple script for a binary diagnostic.
+        const bin = executable(name);
         const consumer = manager
           ? manager.consumer || typeof script === "string"
           : bin && !wrappers.has(bin) && localTool(bin, cwd);
@@ -289,11 +299,17 @@ function beforeSetup(
           continue;
         }
 
-        if (typeof script === "string" && script) {
+        if (typeof script === "string") {
           if (depth >= 8 || --remaining < 0) return { checks: checks.concat(consumers), setup: uncertainSetup };
-          const pre = manager?.hooks ? scriptAt(target, "pre" + key) : undefined;
-          const nested = inspect(target, typeof pre === "string" ? [pre, script] : [script], depth + 1);
-          if (nested.setup) return { checks: checks.concat(consumers, nested.checks), setup: nested.setup };
+          const lifecycle = manager?.hooks
+            ? [scriptAt(target, "pre" + key), script, scriptAt(target, "post" + key)]
+            : [script];
+          const nested = inspect(target, lifecycle.filter((body): body is string => typeof body === "string"), depth + 1);
+          // A known script contributes only its actual consumers. In particular,
+          // output before a post hook does not establish dependency use.
+          consumers.push(...nested.checks);
+          if (nested.setup) return { checks: checks.concat(consumers), setup: nested.setup };
+          continue;
         }
         if ((prefix || cwd !== root) && target !== pkg) continue;
         if (consumer) {
@@ -301,7 +317,8 @@ function beforeSetup(
         }
       }
       // Without a setup boundary, keep compound scripts opaque to executable lookup.
-      if (consumers.length) checks.push(/[;&|\n()]/.test(command) ? command : consumers[0]!);
+      if (consumers.length && /[;&|\n()]/.test(command)) checks.push(command);
+      else checks.push(...consumers);
     }
     return { checks };
   }
@@ -333,9 +350,9 @@ function ancestors(pkg: string, root: string): string[] {
 }
 
 // A same-name library alone does not establish that the command is a local CLI.
-function declaresBinary(installed: string[], name: string): boolean {
+function declaresBinary(installed: string[], name: string, provider = name): boolean {
   for (const dir of installed) {
-    const file = path.join(dir, "node_modules", name, "package.json");
+    const file = path.join(dir, "node_modules", provider, "package.json");
     if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) continue;
     const bytes = lockBytes(file);
     if (!bytes) return false;
@@ -347,6 +364,7 @@ function declaresBinary(installed: string[], name: string): boolean {
 
 function hasProvider(bin: string, dirs: string[], installed: string[], required: Set<string>) {
   const provider = bin === "tsc" ? "typescript" : bin === "eslint" ? "eslint" : undefined;
+  if (bin === "biome" && required.has("@biomejs/biome")) return declaresBinary(installed, bin, "@biomejs/biome");
   if (!provider) return required.has(bin) && declaresBinary(installed, bin);
   if (required.has(provider) || installed.some(dir =>
     fs.statSync(path.join(dir, "node_modules", provider, "package.json"), { throwIfNoEntry: false })?.isFile())) return true;
@@ -457,9 +475,11 @@ export function scanVerificationEnvironment(dir: string, commands: readonly stri
       const localTool = (bin: string, cwd: string) => {
         // The calling script can belong to a different package from the one being checked.
         const caller = manifests.get(cwd);
-        const declared = !Object.hasOwn(caller?.optionalDependencies ?? {}, bin) &&
-          [caller?.dependencies, caller?.devDependencies].some(list => typeof list?.[bin] === "string");
-        return declared || required.has(bin) || installed.some(d => hasExecutable(d, bin)) ||
+        const provider = bin === "biome" ? "@biomejs/biome" : bin === "tsc" ? "typescript" : bin;
+        const declared = [bin, provider].some(name => required.has(name) ||
+          (!Object.hasOwn(caller?.optionalDependencies ?? {}, name) &&
+            [caller?.dependencies, caller?.devDependencies].some(list => typeof list?.[name] === "string")));
+        return declared || installed.some(d => hasExecutable(d, bin)) ||
           hasProvider(bin, dirs, installed, required);
       };
       const { checks, setup } = beforeSetup(root, pkg, commands, localTool, scriptAt);

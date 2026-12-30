@@ -53,6 +53,8 @@ Start a Solo or Team run using the project default. If an agent asks you somethi
 
 If verification may install dependencies before use, even conditionally (for example, `test -d node_modules || npm ci; npm test`), the check warns and lets the run continue unless it finds another blocker. This includes possible installs through launchers, updates such as `pnpm up`, and links such as `ln -sfn -t . ../shared/node_modules`. The scanner also considers installs in `pretest` or `precheck` for npm, Yarn, pnpm and Bun. Whether the hook runs can depend on the version and settings. An install limited to `web` (`npm ci --prefix web`) leaves root dependencies subject to the check.
 
+If `lint` only runs `echo ok` and `postlint` runs `npm ci` before `npm test`, the check warns and allows the wake. If `lint` first needs a missing declared ESLint dependency, the run stays `blocked` even with that hook.
+
 The same warning applies when a preceding command such as `make deps` or an unfamiliar package manager command might change dependencies. Check that the step prepares the expected directory. An earlier confirmed missing dependency still blocks the run.
 
 Options:
