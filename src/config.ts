@@ -1,3 +1,7 @@
+import { isDeepStrictEqual } from "node:util";
+import { readRegularFileCappedNoFollow } from "./fs-util.js";
+import { priorCommands, rebuildApproval } from "./local-verification.js";
+import type { RunState } from "./run-store.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import fs from "node:fs";
 import path from "node:path";
@@ -188,6 +192,8 @@ function loadProjectSettings(home: string, name: string) {
   const file = projectPaths(home, name).config;
   const registration = path.join(projectPaths(home, name).root, "registration.json");
   if (!fs.existsSync(registration)) throw new ConfigError(`Project "${name}" config not found: missing v1 registration`);
+  const data = readRegularFileCappedNoFollow(registration, 1024 * 1024, { singleLink: true });
+  if (!data.ok || data.truncated) throw new ConfigError("Unreadable project registration");
   const engine = z.enum(["codex", "claude-code"]);
   const registrationFields = {
     dir: z.string().min(1), developer: engine, reviewer: engine.nullable(),
@@ -199,7 +205,7 @@ function loadProjectSettings(home: string, name: string) {
       project: z.literal(name), dir: z.string(), commit: z.string(), tree: z.string(),
       commonDir: z.string(), digest: z.string().regex(/^[0-9a-f]{64}$/),
     }).strict() }).strict(),
-  ]).parse(JSON.parse(fs.readFileSync(registration, "utf8")));
+  ]).parse(JSON.parse(data.buf.toString("utf8")));
   const personaSources = new Map<string, SourceInfo>();
   const role = (runtime: string, id: string) => {
     const packaged = path.join(packageRootFrom(import.meta.url), "defaults", id, "AGENT.md");
@@ -244,6 +250,40 @@ function resolveLayer(p: AgentPartialT | undefined, base: string): AgentPartialT
     if (p.memory.project) out.memory.project = configPath(p.memory.project, base);
   }
   return out;
+}
+
+/** A replacement is valid consent for the project, never a source of commands for an older run. */
+export function checkRegistration(project: ResolvedProject, requireCurrent = false) {
+  const raw = loadProjectRaw(project.home, project.name);
+  const live = raw.approval;
+  const pin = project.verify?.approval;
+  if (!pin || !live || live.dir !== project.dir || live.commonDir !== pin.commonDir ||
+      (requireCurrent && live.digest !== pin.digest)) throw new ConfigError("Missing or changed local approval");
+  // Callers have already checked the run pin against Git. Only a different
+  // registration needs a second object lookup.
+  const commands = isDeepStrictEqual(live, pin) ? project.verify?.commands : priorCommands(live, project.name, project.dir);
+  if (!commands || !isDeepStrictEqual(commands.map(({ name, run }) => ({ name, run })),
+    raw.verify?.commands.map(({ name, run }) => ({ name, run })))) throw new ConfigError("Invalid registered approval");
+}
+
+function approvedCommands(digest: string, commands: { name: string; run: string }[]) {
+  // Preserve field order: existing verification records hash the serialized commands.
+  return commands.map(({ name, run }) => ({ approvalDigest: digest, name, run, timeout_sec: VERIFY_DEFAULTS.timeout_sec }));
+}
+
+export function projectForRun(project: ResolvedProject, state: RunState): ResolvedProject {
+  const { verify } = project;
+  if (!state.local_approval && !verify?.approval) return project;
+  if (!state.local_approval || !verify?.approval) throw new ConfigError("Missing run or project verification approval");
+  if (state.project !== project.name || !state.lead_workspace || state.workspace_mode !== "worktree" ||
+      !state.base_sha || state.base_ref !== state.base_sha || state.origin_url || state.task_branch) {
+    throw new ConfigError("Run does not match the approved local base");
+  }
+  const receipt = rebuildApproval(project.name, project.dir, state.base_sha, state.local_approval);
+  if (!receipt || receipt.approval.commonDir !== verify.approval.commonDir) throw new ConfigError("Cannot reconstruct run approval from its base");
+  const bound = { ...project, verify: { ...verify, approval: receipt.approval, commands: approvedCommands(state.local_approval, receipt.commands) } };
+  checkRegistration(bound);
+  return bound;
 }
 
 export function resolveProject(home: string, name: string): ResolvedProject {
@@ -296,7 +336,8 @@ export function resolveProjectFrom(home: string, name: string, g: ReturnType<typ
           cross_runtime: p.verify.cross_runtime !== false,
           ...(requireSoloReview ? { require_solo_review: true } : {}),
           ...(p.approval ? { approval: p.approval } : {}),
-          commands: p.verify.commands.map((c) => ({ ...(p.approval ? { approvalDigest: p.approval.digest } : {}), name: c.name, run: c.run, timeout_sec: c.timeout_sec ?? VERIFY_DEFAULTS.timeout_sec })),
+          commands: p.approval ? approvedCommands(p.approval.digest, p.verify.commands) :
+            p.verify.commands.map((c) => ({ name: c.name, run: c.run, timeout_sec: c.timeout_sec ?? VERIFY_DEFAULTS.timeout_sec })),
         }
       : undefined;
 

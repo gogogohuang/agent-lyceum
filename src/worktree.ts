@@ -4,7 +4,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { ResolvedProject } from "./config.js";
+import { checkRegistration, projectForRun, type ResolvedProject } from "./config.js";
 import { atomicWrite, readRegularFileCappedNoFollow } from "./fs-util.js";
 import { projectWorktrees, escapesParent } from "./paths.js";
 import { killTree, register, unregister } from "./process-runner.js";
@@ -25,6 +25,7 @@ export interface AgentWorkspace {
   commonDir: string;
   /** Fingerprint of `<gitDir>/config.worktree` when the worktree was made; absent when there was none. */
   worktreeConfig?: string;
+  rootIdentity?: string;
   branch: string;
   /** Commit of the snapshot this workspace's changes are measured against. */
   base: string;
@@ -608,16 +609,14 @@ const hasOrigin = (dir: string): boolean =>
  * state recorded, whatever the repo looks like now. Decided once, before the run's lock is taken; it takes no lock itself.
  */
 export function planWorkspace(project: ResolvedProject, resume?: RunState, opts: PlanOptions = {}): WorkspacePlan {
-  const pin = project.verify?.approval;
-  if (resume && resume.local_approval !== pin?.digest) throw new Error("Run verification approval differs from the registered project");
+  const pin = (resume ? projectForRun(project, resume) : project).verify?.approval;
   if (project.verify && pin) {
-    checkLocalApproval(project.verify, project.name, project.dir);
+    if (!resume) {
+      checkLocalApproval(project.verify, project.name, project.dir);
+      checkRegistration(project, true);
+    }
     const blocker = isolationBlocker(project.dir);
     if (blocker) throw new Error("Approved verification requires a dedicated worktree: " + blocker);
-    if (resume && (resume.project !== project.name || !resume.lead_workspace || resume.workspace_mode !== "worktree" ||
-        resume.base_sha !== pin.commit || resume.base_ref !== pin.commit || resume.origin_url || resume.task_branch)) {
-      throw new Error("Run does not match the approved local base");
-    }
     // An immutable ref also keeps patchBaseFor independent of moving origin refs.
     return { mode: "worktree", leadWorktree: true, baseSha: pin.commit, baseRef: pin.commit };
   }
@@ -790,6 +789,13 @@ interface WorkspaceMeta {
   gitDir?: string;
   commonDir?: string;
   worktreeConfig?: string;
+  rootIdentity?: string;
+}
+
+function rootIdentity(root: string) {
+  const st = fs.lstatSync(root, { bigint: true });
+  if (!st.isDirectory()) throw new Error("Unapproved verification worktree");
+  return st.dev + ":" + st.ino;
 }
 
 export const workspaceRoot = (project: ResolvedProject, runId: string, agent: string): string => path.join(projectWorktrees(project), runId, agent);
@@ -800,7 +806,7 @@ export function assertApprovedWorkspace(project: ResolvedProject, runDir: string
   const run = path.basename(runDir);
   if (!project.verify || !pin || !ws || ws.agent !== project.lead || ws.dir !== ws.root ||
       runDir !== path.join(project.paths.runs, run) || ws.root !== workspaceRoot(project, run, project.lead) ||
-      ws.commonDir !== pin.commonDir || path.dirname(ws.gitDir) !== path.join(pin.commonDir, "worktrees") ||
+      ws.rootIdentity !== rootIdentity(ws.root) || ws.commonDir !== pin.commonDir || path.dirname(ws.gitDir) !== path.join(pin.commonDir, "worktrees") ||
       ws.base !== pin.commit || ws.branch !== `agent-lyceum/${run}/${project.lead}`) {
     throw new Error("Unapproved verification worktree");
   }
@@ -812,6 +818,7 @@ export function assertApprovedWorkspace(project: ResolvedProject, runDir: string
     throw new Error("Unapproved verification ref");
   }
   checkLocalApproval(project.verify, project.name, project.dir, ws.dir);
+  checkRegistration(project);
 }
 
 /** The user's repo's git common dir, as a real absolute path. Asked of the user's repo, never of a worktree. */
@@ -865,12 +872,18 @@ function completeLegacyMeta(top: string, root: string, meta: WorkspaceMeta): Wor
 function describeWorkspace(project: ResolvedProject, root: string, agent: string, meta: WorkspaceMeta): AgentWorkspace {
   const top = toplevel(project.dir);
   const full = completeLegacyMeta(top, root, meta);
+  // Older approved worktrees have no directory identity. Bind it on first open.
+  if (project.verify?.approval && !full.rootIdentity) {
+    full.rootIdentity = rootIdentity(root);
+    writeMeta(root, full);
+  }
   // `top` is a real path (git resolves symlinks, e.g. /var -> /private/var on macOS), so compare against the real project dir.
   const rel = path.relative(top, fs.realpathSync(project.dir));
   return {
     agent,
     root,
     dir: rel ? path.join(root, rel) : root,
+    ...(full.rootIdentity ? { rootIdentity: full.rootIdentity } : {}),
     gitDir: full.gitDir as string,
     commonDir: full.commonDir as string,
     ...(full.worktreeConfig ? { worktreeConfig: full.worktreeConfig } : {}),
@@ -924,7 +937,7 @@ export function prepareAgentWorkspace(project: ResolvedProject, runId: string, a
   if (created.length !== 1) throw new Error(`git worktree add made ${root}, but ${created.length} new git dirs under ${adminDir} name it; refusing to guess which is its own.`);
   const gitDir = created[0] as string;
   const worktreeConfig = fingerprint(path.join(gitDir, "config.worktree"));
-  meta = { branch, base: newBase, gitDir, commonDir, ...(worktreeConfig ? { worktreeConfig } : {}) };
+  meta = { branch, base: newBase, gitDir, commonDir, ...(project.verify?.approval ? { rootIdentity: rootIdentity(root) } : {}), ...(worktreeConfig ? { worktreeConfig } : {}) };
   writeMeta(root, meta);
   return describeWorkspace(project, root, agent, meta);
 }
@@ -933,6 +946,7 @@ const metaOf = (ws: AgentWorkspace): WorkspaceMeta => ({
   branch: ws.branch,
   base: ws.base,
   gitDir: ws.gitDir,
+  ...(ws.rootIdentity ? { rootIdentity: ws.rootIdentity } : {}),
   commonDir: ws.commonDir,
   ...(ws.worktreeConfig ? { worktreeConfig: ws.worktreeConfig } : {}),
 });

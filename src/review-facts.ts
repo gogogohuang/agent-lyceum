@@ -8,7 +8,7 @@ import { commandPassed } from "./verify.js";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { loadGlobal, loadProjectRaw, type ResolvedProject, resolveProject } from "./config.js";
+import { loadGlobal, loadProjectRaw, projectForRun, type ResolvedProject, resolveProject } from "./config.js";
 import { evaluateReviewGate, type GateFacts, type GateReason } from "./delivery-gate.js";
 import type { LedgerEntry } from "./review-ledger.js";
 import { NAME_RE } from "./paths.js";
@@ -212,7 +212,14 @@ export function collectFacts(input: { home: string; project: string; implRunId: 
     out.facts.inputDigest = inputDigest(parts);
     const solo = out.facts.solo;
     if (solo) {
-      const commands = project.verify?.commands ?? [];
+      let runProject: ResolvedProject;
+      try {
+        runProject = projectForRun(project, state);
+      } catch {
+        out.verifyError = solo.error = "Cannot verify run approval";
+        return out;
+      }
+      const commands = runProject.verify?.commands ?? [];
       out.commandsDigest = digestOf(commands);
       const required = criteria(parts);
       const scopeProblem = state.isolated && isolationScopeProblem(project);

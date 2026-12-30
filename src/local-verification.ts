@@ -27,8 +27,12 @@ function committedManifest(commit: string, git: ReturnType<typeof gitReader>) {
   if (!entry?.startsWith("100")) return null;
   const blob = git.read("cat-file", "blob", commit + ":package.json");
   if (!blob) return null;
+  return parseManifest(blob);
+}
+
+function parseManifest(blob: Buffer) {
   try {
-    const pkg = JSON.parse(blob.toString("utf8"));
+    const pkg = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(blob));
     const scripts = pkg?.scripts ?? {};
     if (!pkg || typeof pkg !== "object" || Array.isArray(pkg) || typeof scripts !== "object" || Array.isArray(scripts)) return null;
     return { blob, scripts: scripts as Record<string, unknown> };
@@ -84,36 +88,42 @@ function approvalFor(identity: Omit<LocalApproval, "digest">, commands: ReturnTy
   return { ...identity, digest };
 }
 
-// Setup only. Rebuild the prior receipt from its own commit and return the
-// commands it approved (including lifecycle scripts), or null when it does not
-// verify. This never approves anything: runs still use checkLocalApproval.
-export function priorCommands(previous: LocalApproval, project: string, dir: string) {
-  const { commit, tree } = previous;
-  if (!oid.test(commit) || !oid.test(tree)) return null;
-  const git = gitReader(dir);
+// Reproduce the receipt, including the discovery rules used by older releases.
+export function rebuildApproval(project: string, dir: string, commit: string, digest: string) {
+  if (!oid.test(commit)) return null;
+  const git = checkedRepo(dir);
   const common = git.text("rev-parse", "--path-format=absolute", "--git-common-dir");
-  if (!common || git.text("rev-parse", "--verify", commit + "^{commit}") !== commit ||
-      git.text("rev-parse", "--verify", commit + "^{tree}") !== tree) return null;
+  const tree = git.text("rev-parse", "--verify", commit + "^{tree}");
+  if (!common || !tree || !oid.test(tree) || git.text("rev-parse", "--verify", commit + "^{commit}") !== commit) return null;
   const manifest = committedManifest(commit, git);
   if (!manifest) return null;
   const identity = { project, dir, commit, tree, commonDir: fs.realpathSync(common) };
-  return [true, false].map(typeCheck => discoverCommands(dir, manifest.scripts, typeCheck))
-    .find(commands => commands.length && isDeepStrictEqual(previous, approvalFor(identity, commands))) ?? null;
+  for (const typeCheck of [true, false]) {
+    const commands = discoverCommands(dir, manifest.scripts, typeCheck);
+    const approval = approvalFor(identity, commands);
+    if (commands.length && approval.digest === digest) return { approval, commands };
+  }
+  return null;
+}
+
+export function priorCommands(previous: LocalApproval, project: string, dir: string) {
+  const rebuilt = rebuildApproval(project, dir, previous.commit, previous.digest);
+  return rebuilt && isDeepStrictEqual(previous, rebuilt.approval) ? rebuilt.commands : null;
 }
 
 // Read objects only through the registered repository, never through an agent's .git file.
-function inspect(project: string, dir: string, commit: string, cwd: string) {
+function checkedRepo(dir: string) {
   // Workspace creation inherits the host environment. Refuse Git redirection
   // that would make it see a different repository than the clean reader.
   if (["GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_OBJECT_DIRECTORY", "GIT_INDEX_FILE", "GIT_REPLACE_REF_BASE"]
     .some(key => process.env[key] !== undefined)) throw new Error(invalid);
   const git = gitReader(dir);
-  if (!oid.test(commit) || git.text("rev-parse", "--show-toplevel") !== dir ||
-      git.text("rev-parse", "--verify", "HEAD^{commit}") !== commit ||
+  if (git.text("rev-parse", "--show-toplevel") !== dir ||
       git.text("for-each-ref", "--count=1", "--format=%(refname)", "refs/replace/") !== "") throw new Error(invalid);
-  const tree = git.text("rev-parse", "--verify", commit + "^{tree}");
-  const commonDir = git.text("rev-parse", "--path-format=absolute", "--git-common-dir");
-  if (!tree || !oid.test(tree) || !commonDir) throw new Error(invalid);
+  return git;
+}
+
+function checkNpmrc(git: ReturnType<typeof gitReader>, commit: string, cwd: string) {
   // A new project npmrc can redirect the script shell even with identical scripts.
   const config = path.join(cwd, ".npmrc");
   const entry = git.text("ls-tree", commit, "--", ".npmrc");
@@ -124,7 +134,16 @@ function inspect(project: string, dir: string, commit: string, cwd: string) {
     if (!entry?.startsWith("100") || !file.ok || file.truncated ||
         !git.read("cat-file", "blob", commit + ":.npmrc")?.equals(file.buf)) throw new Error(invalid);
   }
-  const manifest = readManifest(cwd, commit, git);
+}
+
+function inspect(project: string, dir: string, commit: string) {
+  const git = checkedRepo(dir);
+  if (!oid.test(commit) || git.text("rev-parse", "--verify", "HEAD^{commit}") !== commit) throw new Error(invalid);
+  const tree = git.text("rev-parse", "--verify", commit + "^{tree}");
+  const commonDir = git.text("rev-parse", "--path-format=absolute", "--git-common-dir");
+  if (!tree || !oid.test(tree) || !commonDir) throw new Error(invalid);
+  checkNpmrc(git, commit, dir);
+  const manifest = readManifest(dir, commit, git);
   if (!manifest?.matches) throw new Error(mismatch);
   const commands = discoverCommands(dir, manifest.scripts);
   if (!commands.length) throw new Error(invalid);
@@ -133,7 +152,7 @@ function inspect(project: string, dir: string, commit: string, cwd: string) {
 }
 
 export function localApproval(project: string, dir: string, commit: string, expected: ReturnType<typeof discoverCommands>) {
-  const { approval, commands } = inspect(project, dir, commit, dir);
+  const { approval, commands } = inspect(project, dir, commit);
   if (!isDeepStrictEqual(commands, expected)) throw new Error(invalid);
   return approval;
 }
@@ -141,9 +160,24 @@ export function localApproval(project: string, dir: string, commit: string, expe
 export function checkLocalApproval(verify: VerifySettings, project: string, dir: string, cwd = dir) {
   const pin = verify.approval;
   if (!pin) throw new Error(invalid);
-  const { approval, commands } = inspect(project, dir, pin.commit, cwd);
-  if (!isDeepStrictEqual(pin, approval) || !isDeepStrictEqual(
+  const commands = cwd === dir ? currentCommands(pin, project, dir) : priorCommands(pin, project, dir);
+  if (!commands || !isDeepStrictEqual(
     verify.commands.map(({ name, run, approvalDigest }) => ({ name, run, approvalDigest })),
     commands.map(({ name, run }) => ({ name, run, approvalDigest: pin.digest })),
   )) throw new Error(invalid);
+  if (cwd === dir) return;
+  checkNpmrc(gitReader(dir), pin.commit, cwd);
+  const file = readRegularFileCappedNoFollow(path.join(cwd, "package.json"), 1024 * 1024, { singleLink: true });
+  const manifest = file.ok && !file.truncated && parseManifest(file.buf);
+  if (!manifest) throw new Error(mismatch);
+  for (const { name, lifecycle } of commands) {
+    for (const key of ["pre" + name, name, "post" + name]) {
+      if (manifest.scripts[key] !== lifecycle[key]) throw new Error(mismatch);
+    }
+  }
+}
+
+function currentCommands(pin: LocalApproval, project: string, dir: string) {
+  const { approval, commands } = inspect(project, dir, pin.commit);
+  return isDeepStrictEqual(pin, approval) ? commands : null;
 }
