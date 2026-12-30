@@ -109,7 +109,7 @@ function alive(pid: number | undefined): boolean {
 const OUTCOME_ZH = { completed: "完成", partial: "部分完成", blocked: "受阻", failed: "失敗", waiting: "等待回答", cancelled: "已取消" } as const;
 
 export function runStateLabel(s: Pick<RunState, "outcome" | "end_reason" | "needs_human_review"> & { pid?: number; review_status?: SoloReviewStatus }, live = alive(s.pid)): string {
-  if (s.end_reason === "paused") return "已暫停";
+  if (s.end_reason === "paused") return s.outcome === "blocked" ? "受阻（已暫停）" : "已暫停";
   if (s.end_reason === "waiting") return "等待回答";
   if (s.review_status) return s.review_status === "passed" ? "已完成" : "待審查";
   if (s.end_reason) {
@@ -719,7 +719,7 @@ function describeRun(s: RunReport, now: number, c: Paint, limit = Infinity): str
   ];
   const steps = stepsLine(s.steps, c);
   if (steps) lines.push(`  進度：${steps}`);
-  if (s.outcome_note) lines.push(`  結果說明：${clip(s.outcome_note, 200)}`);
+  if (s.outcome_note) lines.push(`  結果說明：${s.outcome === "blocked" && s.end_reason === "paused" ? s.outcome_note : clip(s.outcome_note, 200)}`);
   if (s.verification) lines.push(`  驗證：${clip(s.verification, 200)}`);
   for (const n of s.notes ?? []) lines.push(`  ${c.yellow("⚠ " + clip(n, 200))}`);
   lines.push(...wakeCountLines(s));

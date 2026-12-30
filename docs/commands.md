@@ -51,6 +51,14 @@ With `--preset simple` it registers a ready-to-run Solo project instead. The opt
 
 Start a Solo or Team run using the project default. If an agent asks you something the run pauses; see [Answering questions](#answering-questions).
 
+**Solo dependency check.** With `verify.commands` configured, a writable Solo run checks its verification worktree before the first wake. Even with a matching lockfile, a package such as `web` can be missing a declared dependency such as `react`. Missing dependencies, a missing executable or a confirmed pnpm lockfile mismatch give `outcome: blocked` and `end_reason: paused`, with zero wakes. Run `status` for the missing items and suggested install directories relative to that worktree (`.` or, for example, `web`). An ancestor lockfile alone does not change the suggested install directory. Tools that may come from `PATH` (including `tsc` or `eslint` without evidence of a local provider), Yarn Plug'n'Play and unrelated checks such as `cargo test` produce warnings. If verification first prepares dependencies, as in `node -v && CI=1 npm ci && npm test` or `yarn --frozen-lockfile && yarn test`, the scanner warns that the resulting installation is unknown. An install after the test cannot clear an earlier blocker. A warning alone allows the run to proceed. Read-only runs and runs without verification commands skip the check.
+
+If verification may install dependencies before use, even conditionally (for example, `test -d node_modules || npm ci; npm test`), the check warns and lets the run continue unless it finds another blocker. This includes possible installs through launchers, updates such as `pnpm up`, and links such as `ln -sfn -t . ../shared/node_modules`. The scanner also considers installs in `pretest` or `precheck` for npm, Yarn, pnpm and Bun. Whether the hook runs can depend on the version and settings. An install limited to `web` (`npm ci --prefix web`) leaves root dependencies subject to the check.
+
+If `lint` only runs `echo ok` and `postlint` runs `npm ci` before `npm test`, the check warns and allows the wake. If `lint` first needs a missing declared ESLint dependency, the run stays `blocked` even with that hook.
+
+The same warning applies when a preceding command such as `make deps` or an unfamiliar package manager command might change dependencies. Check that the step prepares the expected directory. An earlier confirmed missing dependency still blocks the run.
+
 Options:
 
 - `"task"`: the task as text. Give this *or* `--task-file`, not both.
@@ -114,6 +122,8 @@ The agent's final reply is printed on stdout; everything else (progress, the cal
 If the agent has a `fallback` chain ([Fallback models](configuration.md#fallback-models)), a call falls back too, with the same kinds of failure as a run, but as a single shot: no retry on the same model, no wait, and its cooldowns end with the call. A failed call lists the models it tried in `result.md`.
 
 ## resume
+
+For a dependency block, repair the installation manually in the retained verification worktree. Use `resume <run-id>` to check it again and continue the original task. Lyceum does not install dependencies.
 
 Set `dispatcher.quota_resume: { enabled: true }` in project.yaml to opt in. If every attempt failed with quota or rate limiting and a reset time is known (`resets 4pm (Asia/Taipei)` or `try again at 11:14 PM`, local time without a zone), the CLI waits until one minute after reset, up to six hours. The round limit still applies. Each run gets one pending retry in state.json. A manual resume takes it immediately.
 
