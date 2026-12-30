@@ -1258,3 +1258,62 @@ test("native offline esbuild requires the optional platform executable behind it
   expect(f.gate(false)).toBeUndefined();
   expect(installs(f.home)).toBe(2);
 });
+
+test("review native late N-API symbol across a chunk boundary", () => {
+  const f = installedAddon({ main: "binding.node", scripts: {} }, "", false);
+  const bytes = Buffer.alloc(5 * 1024 * 1024 + 128);
+  addonHeader("darwin", process.arch, "").copy(bytes);
+  f.put("binding.node", bytes);
+  expect(f.check()).toContain("child");
+  bytes.write("napi_register_module_v1", 5 * 1024 * 1024 + 64 - 8);
+  f.put("binding.node", bytes);
+  expect(f.check()).toBeUndefined();
+  bytes.write("node_register_module_v999", bytes.length - 32);
+  f.put("binding.node", bytes);
+  expect(f.check()).toContain("unknown native entry");
+});
+
+test("review native guarded multi-platform loader accepts only target alternatives", () => {
+  const tag = "darwin-" + process.arch;
+  const dep = "child-" + tag;
+  const fixture = () =>
+    installedAddon(
+      { scripts: {}, optionalDependencies: { [dep]: "1.0.0" } },
+      "if (platform === 'linux') require('./child.linux-x64-gnu.node');" +
+        "else { try { require('./child." + tag + ".node') } catch { require('" + dep + "') } }",
+      false,
+    );
+  const f = fixture();
+  f.put("child.linux-x64-gnu.node");
+  expect(f.check()).toContain("child");
+  const file = f.put("../" + dep + "/binding.node");
+  write(join(file, "../package.json"), JSON.stringify({ name: dep, version: "1.0.0", main: "binding.node" }));
+  expect(f.check()).toBeUndefined();
+  fs.unlinkSync(file);
+  expect(f.check()).toContain("child");
+  const local = fixture();
+  local.put("child." + tag + ".node");
+  expect(local.check()).toBeUndefined();
+});
+
+test.each([
+  "https.get(url, r => r.pipe(fs.createWriteStream('bin/tool')))",
+  "downloadBinary('bin/tool')",
+  "https.get(url, saveTool)",
+  "input.pipe(fs.createWriteStream('bin/tool'))",
+  "fetch(url).then(saveTool)",
+])("review native custom executable download %s", (script) => {
+  const f = installedAddon(
+    { scripts: { postinstall: "node install.js" } },
+    "require('child_process').spawn('bin/tool')",
+    false,
+  );
+  write(join(f.dir, "install.js"), script);
+  expect(f.check()).toContain("child");
+  const tool = f.put("bin/tool");
+  fs.chmodSync(tool, 0o644);
+  expect(f.check()).toContain("child");
+  fs.chmodSync(tool, 0o755);
+  expect(f.check()).toBeUndefined();
+  expect(installs(f.home)).toBe(2);
+});

@@ -684,15 +684,18 @@ function compatible(file: string, target: Target, tagged: boolean) {
   const { arch, platform, abi, libc } = target;
   const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
   try {
-    const buf = Buffer.alloc(Math.min(fs.fstatSync(fd).size, 4 << 20));
-    if (fs.readSync(fd, buf) < 32) return false;
+    const size = fs.fstatSync(fd).size;
+    const overlap = 64;
+    const buf = Buffer.alloc(Math.min(size, 256 * 1024 + overlap));
+    let length = fs.readSync(fd, buf);
+    if (length < 32) return false;
     if (platform === "darwin") {
       const cpu = arch === "arm64" ? 0x100000c : arch === "x64" ? 0x1000007 : -1;
       if (buf.readUInt32BE() === 0xcafebabe) {
         const count = buf.readUInt32BE(4);
         if (
           count > 32 ||
-          8 + count * 20 > buf.length ||
+          8 + count * 20 > length ||
           !Array.from({ length: count }, (_, i) => buf.readUInt32BE(8 + 20 * i)).includes(cpu)
         )
           return false;
@@ -703,13 +706,33 @@ function compatible(file: string, target: Target, tagged: boolean) {
         buf.readUInt32BE() !== 0x7f454c46 ||
         buf[4] !== 2 ||
         buf[5] !== 1 ||
-        buf.readUInt16LE(18) !== machine ||
-        buf.includes(libc === "glibc" ? "ld-musl-" : "GLIBC_")
+        buf.readUInt16LE(18) !== machine
       )
         return false;
     } else return false;
-    const register = buf.toString("latin1").match(/node_register_module_v(\d+)/);
-    return register ? register[1] === abi : tagged || buf.includes("napi_register_module_v1");
+    // Keep enough overlap for a split registration symbol (including ABI digits).
+    // A later ABI or libc mismatch must still veto earlier positive evidence.
+    let supported = tagged;
+    let consumed = length;
+    while (true) {
+      const chunk = buf.subarray(0, length);
+      if (platform === "linux" && chunk.includes(libc === "glibc" ? "ld-musl-" : "GLIBC_")) return false;
+      if (chunk.includes("napi_register_module_v1")) supported = true;
+      if (chunk.includes("node_register_module_v")) {
+        for (const match of chunk.toString("latin1").matchAll(/node_register_module_v(\d+)/g)) {
+          if (match.index + match[0].length === length && consumed < size && match[1]!.length <= abi.length) continue;
+          if (match[1] !== abi) return false;
+          supported = true;
+        }
+      }
+      if (consumed === size) return supported;
+      const carry = Math.min(overlap, length);
+      buf.copy(buf, 0, length - carry, length);
+      const read = fs.readSync(fd, buf, carry, Math.min(buf.length - carry, size - consumed), null);
+      if (!read) return false;
+      consumed += read;
+      length = carry + read;
+    }
   } finally {
     fs.closeSync(fd);
   }
@@ -747,8 +770,32 @@ function nativeEvidence(
   };
   const failure = () =>
     uncertain || !required ? "unknown native target, architecture or ABI" : "missing native build";
-  const literal = [...entrySource.matchAll(/require\(\s*['"](\.\/[^'"]+\.node)['"]\s*\)/g)];
-  if (literal.length) return literal.every((m) => check(root, path.join(entryDir, m[1]!))) ? undefined : failure();
+  // napi-rs tries platform-specific local files and optional packages in turn.
+  // Untagged requires remain mandatory even when a platform alternative exists.
+  const platformFile = /[.-](?:android|openharmony|darwin|linux|win32|freebsd|openbsd|netbsd|aix|sunos)-[\w-]+\.node$/;
+  const alternatives: string[] = [];
+  let local = false;
+  for (const match of entrySource.matchAll(/require\(\s*['"](\.\/[^'"]+\.node)['"]\s*\)/g)) {
+    const file = match[1]!;
+    if (platformFile.test(file)) alternatives.push(file);
+    else if (!check(root, path.join(entryDir, file))) return failure();
+    else local = true;
+  }
+  const loader = alternatives.length > 0;
+  if (local && !loader) return;
+  if (loader) {
+    const suffixes = [platform + "-" + arch];
+    if (platform === "darwin") suffixes.push("darwin-universal");
+    if (platform === "linux") suffixes.push("linux-" + arch + "-" + (libc === "glibc" ? "gnu" : libc));
+    for (const file of alternatives) {
+      if (!suffixes.some((tag) => file.endsWith("." + tag + ".node") || file.endsWith("-" + tag + ".node"))) continue;
+      if (check(root, path.join(entryDir, file))) return;
+    }
+  }
+  const gyp = source(root, "binding.gyp");
+  const names = [...gyp.matchAll(/["']target_name["']\s*:\s*["']([\w.-]+)["']/g)].map((m) => m[1]!);
+  if (!names.length) names.push(stem);
+  if (loader) return optionalBinding() ? undefined : failure();
   const binary = data.binary;
   if (binary?.module_path || binary?.module_name) {
     if (
@@ -780,9 +827,6 @@ function nativeEvidence(
       : failure();
   }
   if (bins.length && bins.every((bin) => executable(root, bin))) return;
-  const gyp = source(root, "binding.gyp");
-  const names = [...gyp.matchAll(/["']target_name["']\s*:\s*["']([\w.-]+)["']/g)].map((m) => m[1]!);
-  if (!names.length) names.push(stem);
   const config = source(root, "build/config.gypi");
   const builtAbi = config.match(/["']node_module_version["']\s*:\s*["']?(\d+)/)?.[1];
   const builtArch = config.match(/["']target_arch["']\s*:\s*["'](\w+)/)?.[1];
@@ -815,41 +859,46 @@ function nativeEvidence(
       }
     }
   }
-  for (const dep of Object.keys(data.optionalDependencies ?? {})) {
-    const tokens = dep.split(/[-/]/);
-    if (
-      !packageName.test(dep) ||
-      !tokens.includes(platform) ||
-      !tokens.includes(arch) ||
-      tokens.some((t) => (t === "musl" && libc !== "musl") || (["gnu", "glibc"].includes(t) && libc !== "glibc"))
-    )
-      continue;
-    for (
-      let parent = root;
-      parent === modules || parent.startsWith(modules + path.sep);
-      parent = path.dirname(parent)
-    ) {
-      const candidate = path.join(parent === modules ? modules : path.join(parent, "node_modules"), dep);
-      if (!fs.existsSync(candidate)) continue;
-      const dir = fs.realpathSync(candidate);
-      if (!dir.startsWith(fs.realpathSync(modules) + path.sep)) continue;
-      const raw = source(dir, "package.json");
-      const meta = raw ? JSON.parse(raw) : {};
-      const version = data.optionalDependencies?.[dep] ?? "";
+  return optionalBinding() ? undefined : failure();
+  function optionalBinding() {
+    const imports = new Set([...entrySource.matchAll(/require\(\s*['"]([^'"]+)['"]\s*\)/g)].map((m) => m[1]));
+    for (const dep of Object.keys(data.optionalDependencies ?? {})) {
+      if (loader && !imports.has(dep)) continue;
+      const tokens = dep.split(/[-/]/);
       if (
-        (meta.name && meta.name !== dep) ||
-        (meta.version && /^\d+\.\d+\.\d+$/.test(version) && version !== meta.version) ||
-        (meta.os && !meta.os.includes(platform)) ||
-        (meta.cpu && !meta.cpu.includes(arch)) ||
-        (meta.libc && !meta.libc.includes(libc))
+        !packageName.test(dep) ||
+        !tokens.includes(platform) ||
+        !tokens.includes(arch) ||
+        tokens.some((t) => (t === "musl" && libc !== "musl") || (["gnu", "glibc"].includes(t) && libc !== "glibc"))
       )
         continue;
-      if (typeof meta.main === "string" && meta.main.endsWith(".node") && check(dir, meta.main)) return;
-      if (names.some((n) => check(dir, n + ".node") || check(dir, "bin/" + n + ".node"))) return;
-      if (bins.length && executable(dir, "bin/" + stem)) return;
+      for (
+        let parent = root;
+        parent === modules || parent.startsWith(modules + path.sep);
+        parent = path.dirname(parent)
+      ) {
+        const candidate = path.join(parent === modules ? modules : path.join(parent, "node_modules"), dep);
+        if (!fs.existsSync(candidate)) continue;
+        const dir = fs.realpathSync(candidate);
+        if (!dir.startsWith(fs.realpathSync(modules) + path.sep)) continue;
+        const raw = source(dir, "package.json");
+        const meta = raw ? JSON.parse(raw) : {};
+        const version = data.optionalDependencies?.[dep] ?? "";
+        if (
+          (meta.name && meta.name !== dep) ||
+          (meta.version && /^\d+\.\d+\.\d+$/.test(version) && version !== meta.version) ||
+          (meta.os && !meta.os.includes(platform)) ||
+          (meta.cpu && !meta.cpu.includes(arch)) ||
+          (meta.libc && !meta.libc.includes(libc))
+        )
+          continue;
+        if (typeof meta.main === "string" && meta.main.endsWith(".node") && check(dir, meta.main)) return true;
+        if (names.some((n) => check(dir, n + ".node") || check(dir, "bin/" + n + ".node"))) return true;
+        if (bins.length && executable(dir, "bin/" + stem)) return true;
+      }
     }
+    return false;
   }
-  return failure();
 }
 type PackageIdentity = { file: string; identity: string; name: string };
 type Evidence = PackageIdentity & { reason: string };
@@ -932,7 +981,13 @@ function scriptEvidence(modules: string, previous: PackageIdentity[] = []) {
     const body = source(root, js) || source(root, js + ".js");
     const installer = [...builder.matchAll(/\bnode\s+([\w./-]+\.js)\b/g)].map((m) => source(root, m[1]!)).join("\n");
     const reference = /\.node['"`]|node-gyp-build|node-pre-gyp|require\(['"]bindings['"]/.test(body);
-    const generated = /\b(?:download|build-native|compile|node-gyp|writeFileSync)\b/.test(builder + " " + installer);
+    const script = builder + " " + installer;
+    const launches = /\b(?:spawn|spawnSync|execFile|execFileSync)\s*\(/;
+    const tools = [...body.matchAll(/\b(?:spawn|spawnSync|execFile|execFileSync)\s*\(\s*['"]((?:\.\/)?bin\/[^'"]+)['"]/g)]
+      .map((m) => m[1]!);
+    const generated =
+      /\b(?:download\w*|build-native|compile|node-gyp|writeFileSync|createWriteStream)\b/i.test(script) ||
+      ((launches.test(body) || bins.length > 0) && /\b(?:https?\.(?:get|request)|fetch)\s*\(/.test(script));
     const fallback = body.match(
       /try\s*\{[^{}]*\}\s*catch\s*(?:\([^)]*\))?\s*\{\s*module\.exports\s*=\s*require\(['"](\.\/[^'"]+\.js)['"]\)/,
     );
@@ -954,7 +1009,7 @@ function scriptEvidence(modules: string, previous: PackageIdentity[] = []) {
         body,
         path.dirname(js),
         Boolean(implicit || known || reference || data.binary),
-        generated && !native && !known && !reference ? bins : [],
+        generated && !native && !known && !reference ? [...bins, ...tools] : [],
       );
       if (reason) report(reason);
     } else if (!main && !bins.length && !exports.length && !entry(root, "index")) report("unknown build output");
