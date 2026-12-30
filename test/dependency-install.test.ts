@@ -155,10 +155,19 @@ if(mode.startsWith('addon-')||['nested','physical','unknown','native','prebuilt'
 }
 if(mode.startsWith('layers')){
  const dir='node_modules/typescript/';
- const entry=mode==='layers-module'?'index.cjs':'cli.js';
+ const entry=mode==='layers-review-esm'?'cli.mjs':mode==='layers-module'?'index.cjs':'cli.js';
  const installer=entry==='cli.js'?'install.mjs':'install.cjs';
  fs.writeFileSync(dir+installer, "throw Error('lifecycle forbidden');downloadBinary('bin/tool')");
- fs.writeFileSync(dir+entry, mode==='layers-module'?"require('./bin/tool.cjs')":
+ const prefix="const path=require('node:path'), cp=require('node:child_process');";
+ const wrappers={
+   'layers-review-variable':prefix+"const file=path.join(__dirname,'bin','tool'); const r=cp.spawnSync(file); if(r.error) throw r.error;",
+   'layers-review-exec':prefix+"cp.execFileSync(path.join(__dirname,'bin','tool'))",
+   'layers-review-resolve':prefix+"const r=cp.spawnSync(path.resolve(__dirname,'bin/tool')); if(r.error) throw r.error;",
+   'layers-review-async':prefix+"cp.spawn(path.join(__dirname,'bin','tool'))",
+   'layers-review-esm':"import './bin/tool.mjs'",
+   'layers-module':"require('./bin/tool.cjs')",
+ };
+ fs.writeFileSync(dir+entry, wrappers[mode] ??
    "const r=require('node:child_process').spawnSync(require('path').join(__dirname,'bin','tool')); if(r.error) throw r.error;process.exit(r.status)");
  fs.writeFileSync(dir+'package.json',JSON.stringify({name:"typescript",version:"1.0.0",main:entry,bin:entry,scripts:{postinstall:"node "+installer}}));
  fs.writeFileSync('node_modules/.bin/tsc','#!/bin/sh\\nexec node '+dir+entry+'\\n',{mode:0o755});
@@ -273,6 +282,11 @@ test("changes after approval invalidate the entire transitive preview", () => {
 
 test.each([
   "layers",
+  "layers-review-variable",
+  "layers-review-exec",
+  "layers-review-resolve",
+  "layers-review-async",
+  "layers-review-esm",
   "layers-module",
   "layers-before",
   "layers-after",
@@ -442,7 +456,7 @@ test.each([
     const retry = () => runTeam({ ...opts, task: undefined, resume: loadRunState(runDir) });
     if (layers) {
       manager(env.root, mode);
-      const rel = mode === "layers-module" ? "bin/tool.cjs" : "bin/tool";
+      const rel = mode === "layers-review-esm" ? "bin/tool.mjs" : mode === "layers-module" ? "bin/tool.cjs" : "bin/tool";
       const product = join(work, "node_modules/typescript", rel);
       const seam = mode.slice(7);
       if (seam === "before" || seam === "after") {
@@ -520,7 +534,7 @@ test.each([
       }
       write(
         product,
-        mode === "layers-module" ? "module.exports=42" : "#!/bin/sh\nexit " + (seam === "error" ? "1" : "0") + "\n",
+        mode === "layers-review-esm" ? "export default 42" : mode === "layers-module" ? "module.exports=42" : "#!/bin/sh\nexit " + (seam === "error" ? "1" : "0") + "\n",
       );
       fs.chmodSync(product, 0o755);
       if (seam === "error") {
@@ -1508,6 +1522,37 @@ test("layers attribution requires a locked local entry and corroborated missing 
   fs.unlinkSync(join(root, "bin"));
   write(join(root, product), "present");
   expect(gap(product)).toBeUndefined();
+});
+
+test.each(["async", "esm"])("layers %s requires matching package, declaration and physical path", (kind) => {
+  const f = ready();
+  const root = fs.realpathSync(join(f.cwd, "node_modules/typescript"));
+  const entry = kind === "esm" ? "cli.mjs" : "cli.cjs";
+  const product = kind === "esm" ? "bin/tool.mjs" : "bin/tool";
+  const metadata = (version: string, bin = entry) =>
+    write(join(root, "package.json"), JSON.stringify({ name: "typescript", version, bin }));
+  const body = kind === "esm" ? "import './bin/tool.mjs'" :
+    "require('child_process').spawn(require('node:path').resolve(__dirname,'bin','tool'))";
+  metadata("1.0.0");
+  write(join(root, entry), body);
+  const output = spawnSync(process.execPath, [join(root, entry)], { encoding: "utf8" });
+  expect(output.status).toBe(1);
+  const gap = () => verificationGap(f, output.stderr);
+  expect(gap()).toMatchObject({ entry, product });
+  expect(verificationGap(f, output.stderr.split("\n").find((line) => line.startsWith("Error"))!)).toBeUndefined();
+  metadata("2.0.0");
+  expect(gap()).toBeUndefined();
+  metadata("1.0.0", "other.js");
+  expect(gap()).toBeUndefined();
+  metadata("1.0.0");
+  write(join(root, entry), body.replace("tool", "other"));
+  expect(gap()).toBeUndefined();
+  write(join(root, entry), body);
+  fs.symlinkSync(f.home, join(root, "bin"));
+  expect(gap()).toBeUndefined();
+  fs.unlinkSync(join(root, "bin"));
+  write(join(root, product), "present");
+  expect(gap()).toBeUndefined();
 });
 
 test("layers unknown custom behaviour remains unverified without commands", () => {

@@ -1415,7 +1415,7 @@ function physical(root: string, relative: string) {
   return "unsafe";
 }
 
-function installedEntry(g: VerificationTree, file: string, product: string) {
+function installedPackage(g: VerificationTree, file: string) {
   const grant = read(policyPath(g.projectRoot));
   if (!grant) return;
   const stored = JSON.parse(grant);
@@ -1425,9 +1425,9 @@ function installedEntry(g: VerificationTree, file: string, product: string) {
   if (!file.startsWith(cwd + "/") || path.normalize(file) !== file) return;
   const relative = file.slice(cwd.length + 1);
   const match = /^((?:[\w-]+\/)*?)node_modules\/(.+)$/.exec(relative);
-  if (!match || physical(cwd, relative) !== "file") return;
+  if (!match) return;
   const dir = match[1]!.slice(0, -1) || ".";
-  const { root, raw } = inspect({ ...g, policy }, dir);
+  const { root, raw } = inspect({ ...g, cwd, policy }, dir);
   const prefix = match[2]!;
   const start = prefix.lastIndexOf("/node_modules/") + 1;
   const nested = start ? start + "node_modules/".length : 0;
@@ -1435,16 +1435,17 @@ function installedEntry(g: VerificationTree, file: string, product: string) {
   const name = parts.slice(0, parts[0]?.startsWith("@") ? 2 : 1).join("/");
   if (!packageName.test(name)) return;
   const pkg = "node_modules/" + prefix.slice(0, nested) + name;
-  const entry = prefix.slice(nested + name.length + 1);
   const base = path.join(root, pkg);
-  if (!safeRelative(entry) || !localFile(base, "package.json")) return;
+  if (physical(cwd, path.join(dir, pkg, "package.json")) !== "file") return;
   const manifest = source(base, "package.json");
   const meta = JSON.parse(manifest);
   const version = meta.version;
   if (meta.name !== name || typeof version !== "string" || !/^\d+\.\d+\.\d+[\w.+-]*$/.test(version)) return;
   const bins = typeof meta.bin === "string" ? [meta.bin] : Object.values(meta.bin ?? {});
-  if (![meta.main ?? "index.js", ...bins].some((v) => typeof v === "string" && v.replace(/^\.\//, "") === entry))
-    return;
+  const entries = new Set<string>();
+  for (const value of [meta.main ?? "index.js", ...bins]) {
+    if (typeof value === "string" && safeRelative(value)) entries.add(value.replace(/^\.\//, ""));
+  }
   const packages = lockInfo(raw, policy);
   const locked = packages[policy.manager === "npm" ? pkg : name + "@" + version];
   if (locked?.version !== version || (locked.name && locked.name !== name)) return;
@@ -1453,6 +1454,16 @@ function installedEntry(g: VerificationTree, file: string, product: string) {
     !prefix.startsWith(".pnpm/" + name.replace("/", "+") + "@" + version + "/node_modules/")
   )
     return;
+  return { base, entries, manifest, dir, pkg, name, version, raw, grant };
+}
+
+function entryEvidence(
+  installed: NonNullable<ReturnType<typeof installedPackage>>,
+  entry: string,
+  product: string,
+) {
+  const { base, entries, manifest, dir, pkg, name, version, raw, grant } = installed;
+  if (!entries.has(entry) || physical(base, entry) !== "file") return;
   const body = source(base, entry);
   if (
     !body ||
@@ -1475,63 +1486,66 @@ function installedEntry(g: VerificationTree, file: string, product: string) {
   return { info, body, status: physical(base, product) };
 }
 
+function installedEntry(g: VerificationTree, file: string, product: string) {
+  const installed = installedPackage(g, file);
+  if (installed) return entryEvidence(installed, path.relative(installed.base, file), product);
+}
+
+// An unhandled async spawn has only internal frames. Use the target to locate
+// the package, then require a unique declared entry referencing that same file.
+function executableReference(body: string, relative: string, asyncSpawn: boolean) {
+  const call = asyncSpawn ? /\bspawn\s*\(/ : /\b(?:spawnSync|execFileSync)\s*\(/;
+  if (!call.test(body)) return false;
+  const reference = /\b(?:path|require\(\s*["'](?:node:)?path["']\s*\))\s*\.\s*(?:join|resolve)\s*\(\s*__dirname((?:\s*,\s*["'][\w./+-]+["'])+)\s*\)/g;
+  for (const [, args] of body.matchAll(reference)) {
+    const parts = Array.from(args!.matchAll(/["']([\w./+-]+)["']/g), (m) => m[1]!);
+    if (parts.every(safeRelative) && parts.join("/") === relative) return true;
+  }
+  return false;
+}
+
 export function verificationGap(g: VerificationTree, tail: string): MissingProduct | undefined {
   try {
-    const module = /^Error: Cannot find module '(\.\/[\w./-]+)'\nRequire stack:\n- (\/[^\n]+)$/m.exec(tail);
-    const spawn = /^Error: (spawnSync|spawn) (\/[^\n]+) ENOENT$/m.exec(tail);
-    if (!!module === !!spawn) return;
+    const cjs = /^Error: Cannot find module '(\.\/[\w./-]+)'\nRequire stack:\n- (\/[^\n]+)$/m.exec(tail);
+    const esm = /^Error \[ERR_MODULE_NOT_FOUND\]: Cannot find module '(\/[^'\n]+)' imported from (\/[^\n]+)$/m.exec(tail);
+    const spawn = /^(?:<ref \*\d+> )?Error: (spawnSync|spawn) (\/[^\n]+) ENOENT$/m.exec(tail);
+    if ([cjs, esm, spawn].filter(Boolean).length !== 1) return;
     const frame = tail
       .split("\n")
       .map((l) => /^\s+at (?:.*?\()?(?:file:\/\/)?(\/[^\n]+?):\d+:\d+\)?/.exec(l)?.[1])
       .find(Boolean);
-    const file = module?.[2] ?? frame;
-    if (!file || !frame || file !== frame) return;
-    let product: string;
-    if (module) {
-      const request = module[1]!;
-      if (!tail.includes("code: 'MODULE_NOT_FOUND'") || request.includes("..") || !/\.(node|cjs|mjs|js)$/.test(request))
-        return;
-      product = request.slice(2);
-    } else {
-      if (
-        !spawn ||
-        !tail.includes("code: 'ENOENT'") ||
-        !tail.includes("path: '" + spawn[2] + "'") ||
-        !spawn[2]!.startsWith(path.dirname(file) + "/")
-      )
-        return;
-      product = spawn[2]!.slice(path.dirname(file).length + 1);
-      if (!/^(bin|dist|vendor|build)\//.test(product)) return;
+    const file = esm?.[2] ?? frame;
+    const target = spawn?.[2] ?? esm?.[1];
+    if (cjs && (frame !== cjs[2] || !tail.includes("code: 'MODULE_NOT_FOUND'") || cjs[1]!.includes(".."))) return;
+    if (esm && !tail.includes("code: 'ERR_MODULE_NOT_FOUND'")) return;
+    if (spawn && (!tail.includes("code: 'ENOENT'") || !tail.includes("path: '" + target + "'"))) return;
+    if (!file && (spawn?.[1] !== "spawn" || !tail.includes("Emitted 'error' event on ChildProcess instance at:"))) return;
+    const installed = installedPackage(g, file ?? target!);
+    if (!installed) return;
+    const { base, entries } = installed;
+    const absolute = target ?? path.join(path.dirname(file!), cjs![1]!);
+    if (!absolute.startsWith(base + "/") || path.normalize(absolute) !== absolute) return;
+    const product = path.relative(base, absolute);
+    let info: MissingProduct | undefined;
+    for (const entry of file ? [path.relative(base, file)] : entries) {
+      const relative = path.relative(path.dirname(path.join(base, entry)), absolute);
+      if (!safeRelative(relative)) continue;
+      const hit = entryEvidence(installed, entry, product);
+      if (hit?.status !== "missing" || /\b(?:try|catch)\b/.test(hit.body)) continue;
+      if (spawn) {
+        if (!/^(bin|dist|vendor|build)\//.test(relative) || !executableReference(hit.body, relative, spawn[1] === "spawn"))
+          continue;
+      } else {
+        if (!/\.(node|cjs|mjs|js)$/.test(relative)) continue;
+        const imports = esm
+          ? /\b(?:import\s*(?:\(\s*)?|from\s*)["']\.\/([\w./-]+)["']/g
+          : /\brequire\s*\(\s*["']\.\/([\w./-]+)["']\s*\)/g;
+        if (!Array.from(hit.body.matchAll(imports)).some((m) => m[1] === relative)) continue;
+      }
+      if (info) return;
+      info = hit.info;
     }
-    const entryDir = path.dirname(file).split("/node_modules/").at(-1);
-    if (!entryDir) return;
-    const subdir = entryDir
-      .split("/")
-      .slice(entryDir.startsWith("@") ? 2 : 1)
-      .join("/");
-    const hit = installedEntry(g, file, subdir ? subdir + "/" + product : product);
-    if (hit?.status !== "missing") return;
-    const { body, info } = hit;
-    if (/\b(?:try|catch)\b/.test(body)) return;
-    const literal = JSON.stringify(product);
-    const normalized = body.replaceAll("'", '"').replace(/\s/g, "");
-    if (module) {
-      if (!normalized.includes('require("./' + product + '")')) return;
-    } else {
-      const args = product
-        .split("/")
-        .map((p) => JSON.stringify(p))
-        .join(",");
-      const use = spawn![1]!;
-      if (
-        ![literal, args].some(
-          (a) =>
-            normalized.includes(use + "(path.join(__dirname," + a + ")") ||
-            normalized.includes(use + '(require("path").join(__dirname,' + a + ")"),
-        )
-      )
-        return;
-    }
+    if (!info) return;
     const baseline: Snapshot = JSON.parse(read(path.join(g.home, "dependency-baseline.json")) ?? "{}");
     if (baseline[info.dir]?.lock !== info.lock) return;
     if (baseline[info.dir]?.manifest !== hash(read(path.join(g.cwd, info.dir, "package.json")) ?? "")) return;
