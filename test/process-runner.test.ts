@@ -380,3 +380,28 @@ describe("process fixture sanity", () => {
     expect(spawnSync(process.execPath, [fixture, "ok"]).status).toBe(0);
   });
 });
+
+it.skipIf(process.platform === "win32").each(["normal", "cancel", "timeout"])(
+  "AC3 publishes stop only after group disappearance on %s", async mode => {
+    const controller = new AbortController();
+    const stopped: boolean[] = [];
+    let pid = 0;
+    const result = await runInvocation(inv("fixture", undefined, {
+      args: ["-e", mode === "normal" ? "" : "setTimeout(()=>{}, 5000)"],
+    }), {
+      timeoutSec: mode === "timeout" ? 0.3 : 3, signal: controller.signal, logDir: null,
+      onStarted(id) {
+        pid = id;
+        if (mode === "cancel") setTimeout(() => controller.abort(), 100);
+      },
+      onStopped(normal) {
+        expect(pid).toBeGreaterThan(1);
+        expect(() => process.kill(-pid, 0)).toThrow(/ESRCH/);
+        stopped.push(normal);
+      },
+    });
+    expect(stopped).toEqual([mode === "normal"]);
+    expect(result.timedOut).toBe(mode === "timeout");
+    expect(!!result.cancelled).toBe(mode === "cancel");
+  },
+);

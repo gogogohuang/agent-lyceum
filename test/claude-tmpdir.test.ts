@@ -7,7 +7,7 @@
 //
 // Limit: a stub shows which environment agent-lyceum passes, not what the real CLI does with it. The CLI may choose its
 // own temp directory for sandboxed Bash. This is not evidence of OS read isolation either.
-import { pendingInvocationCleanup } from "../src/adapters/temporary-lifecycle.js";
+import { assertRuntimeStopped, pendingInvocationCleanup } from "../src/adapters/temporary-lifecycle.js";
 import { reviewScope, reviewScratch } from "../src/adapters/review-scratch.js";
 import fs from "node:fs";
 import path from "node:path";
@@ -281,6 +281,15 @@ function expectNothingOutsideChanged(): void {
   expect(gitState()).toBe(before);
 }
 
+function expectStopped(bound: WakeInput["project"]) {
+  const store = path.join(bound.paths.root, "invocation-receipts");
+  const entries = fs.readdirSync(store, { recursive: true, encoding: "utf8" });
+  const owners = entries.filter(name => name.endsWith(".owner"));
+  expect(owners.length).toBeGreaterThan(0);
+  for (const file of owners) expect(entries).toContain(file + ".stopped");
+  expect(() => assertRuntimeStopped(bound)).not.toThrow();
+}
+
 describe.skipIf(process.platform === "win32")("Claude child TMPDIR (#427)", () => {
   beforeEach(async () => {
     const dir = fs.realpathSync(fs.mkdtempSync(path.join(CHECKOUT, ".tmpdir-427-")));
@@ -371,6 +380,7 @@ describe.skipIf(process.platform === "win32")("Claude child TMPDIR (#427)", () =
       const report = reportOf(job.key);
       expectIsolated(report);
       expect(result.ok).toBe(!fail);
+      expectStopped(project);
       expect(fs.existsSync(report.card!)).toBe(false);
       expectNothingOutsideChanged();
     }, TEST_TIMEOUT);
@@ -471,6 +481,7 @@ describe.skipIf(process.platform === "win32")("Claude child TMPDIR (#427)", () =
       expectIsolated(report);
       expect(fs.readFileSync(report.card!, "utf8")).toBe(job.key);
       expect(fs.existsSync(report.tmp + ".owner")).toBe(true);
+      expectStopped(project);
       expect(pendingInvocationCleanup(project)).toBe(2);
       expectNothingOutsideChanged();
     }, TEST_TIMEOUT);
@@ -573,6 +584,7 @@ describe.skipIf(process.platform === "win32")("Claude child TMPDIR (#427)", () =
       expect(inside(worktree, report.tmp!)).toBe(false);
       expect(report.allowWrite.filter(d => inside(d, report.tmp!))).toEqual([report.tmp]);
       expect(fs.readFileSync(report.card!, "utf8")).toBe(job.key);
+      expectStopped(input.project);
       expect(pendingInvocationCleanup(input.project)).toBe(2);
       expectNothingOutsideChanged();
     }, TEST_TIMEOUT);
@@ -588,6 +600,7 @@ describe.skipIf(process.platform === "win32")("Claude child TMPDIR (#427)", () =
       expect(result).toMatchObject({ ok: false, timedOut: true });
       expect(fs.readFileSync(report.card!, "utf8")).toBe(job.key);
       expect(fs.existsSync(report.tmp + ".owner")).toBe(true);
+      expectStopped(project);
       expect(pendingInvocationCleanup(project)).toBe(2); // control files and reviewer scratch
       expectNothingOutsideChanged();
     }, TEST_TIMEOUT);

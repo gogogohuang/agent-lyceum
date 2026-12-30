@@ -60,6 +60,14 @@ A lead can have one member work on several independent tasks at once: the member
 
 Runs that never use `parallel: true` keep the same files and state as before, except for the lead's system prompt gaining a `## Parallel tasks` section when the feature is available. (23.12, 23.16)
 
+## Resuming after a dispatcher crash
+
+Before a v1 POSIX run reuses its worktree, changes branches, moves mail or updates state, resume checks the invocation records in Data. Allocation precedes launch. The owner records the process group and the leader’s start time (Linux boot ID and clock ticks, or UTC `ps` time with one-second precision on macOS). A verified stop record, written only after the group disappears on completion, timeout or cancellation, allows the other resume checks to proceed.
+
+Without that record, a matching live leader or a remaining group after leader exit blocks resume. Wait for the reported PID’s **whole group** to exit, then retry resume. Resume sends no termination signal. A recorded identity and a confirmed absent leader and group allow the remaining checks. Incomplete, legacy, damaged or linked receipts, a reused PID with a different start time, or an unavailable identity check leave the workspace untouched. Preserve the records for investigation. Process exit never triggers automatic recovery or overrides a pause.
+
+A child that leaves the original group (for example via `setsid`) may escape detection after a crash. The group check cannot certify that such a child stopped writing. No persistent monitor is installed.
+
 ## Continuing a finished run
 
 Every run has a **name**: made from the first nonblank line of the task (lowercase letters, digits and `-`, at most 30 characters; `task` if nothing usable is left; `-2`, `-3` on repeats), or specified at launch (same characters and length; see [run](commands.md#run) for how name collisions are handled). `resume`, `clear` and `status --task-id` accept the full run id, the name, or a unique prefix of either; an ambiguous prefix lists the candidates and exits `1`, and an empty one is refused. `status` shows the name next to the id.

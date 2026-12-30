@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { privateDirectory, pendingInvocationCleanup } from "../src/adapters/temporary-lifecycle.js";
+import { assertRuntimeStopped, privateDirectory, pendingInvocationCleanup } from "../src/adapters/temporary-lifecycle.js";
 import type { WakeInput } from "../src/adapters/types.js";
 import { workspaceRoot } from "../src/worktree.js";
 
@@ -161,3 +161,49 @@ it.skipIf(process.platform === "win32")("does not remove a substituted allocatio
   expect(fs.readFileSync(marker, "utf8")).toBe("unrelated");
   expect(pendingInvocationCleanup(input.project)).toBe(1);
 });
+
+it.skipIf(process.platform === "win32").each([
+  "legacy", "missing start", "missing owner", "missing both", "corrupt", "symlink", "hard link", "bad stop",
+])("AC5 AC8 refuses %s and retains control files", mode => {
+  const { input } = fixture();
+  const temp = privateDirectory(input, input.workDir, ".invocation-");
+  temp.started(123, mode === "missing start" ? "unknown" : { group: 123, start: "fixture" });
+  const marker = (store: string, suffix: string) => {
+    const base = path.join(input.project.paths.root, store);
+    return path.join(base, fs.readdirSync(base)[0]!, path.basename(temp.dir) + suffix);
+  };
+  const owner = marker("invocation-receipts", ".owner");
+  const original = fs.readFileSync(owner, "utf8");
+  if (mode === "legacy") {
+    const { dir, id, receipt, parent, group } = JSON.parse(original);
+    fs.writeFileSync(owner, JSON.stringify({ dir, id, receipt, parent, group }));
+  }
+  if (mode === "corrupt") fs.writeFileSync(owner, original.replace('"group":123', '"group":456'));
+  if (mode === "missing owner" || mode === "missing both") fs.unlinkSync(owner);
+  if (mode === "missing both") fs.unlinkSync(marker("invocation-allocations", ".pending"));
+  if (mode === "symlink") {
+    fs.renameSync(owner, path.join(root, "other"));
+    fs.symlinkSync(path.join(root, "other"), owner);
+  }
+  if (mode === "hard link") fs.linkSync(owner, path.join(root, "other"));
+  if (mode === "bad stop") fs.writeFileSync(owner + ".stopped", "{");
+  fs.writeFileSync(path.join(temp.dir, "buffer"), "retain");
+  expect(() => assertRuntimeStopped(input.project)).toThrow(/Cannot confirm runtime stopped/);
+  expect(fs.readFileSync(path.join(temp.dir, "buffer"), "utf8")).toBe("retain");
+});
+
+it.skipIf(process.platform === "win32").each([true, false])(
+  "AC3 AC4 AC10 verifies a bound stop receipt (normal=%s) and rejects replacement", normal => {
+    const { input } = fixture();
+    const temp = privateDirectory(input, input.workDir, ".invocation-");
+    temp.started(123, { group: 123, start: "fixture" });
+    temp.stopped(normal);
+    temp.close(!normal);
+    expect(() => assertRuntimeStopped(input.project)).not.toThrow();
+    expect(pendingInvocationCleanup(input.project)).toBe(normal ? 0 : 1);
+    const root = path.join(input.project.paths.root, "invocation-receipts");
+    const stop = path.join(root, fs.readdirSync(root)[0]!, path.basename(temp.dir) + ".owner.stopped");
+    fs.writeFileSync(stop, fs.readFileSync(stop, "utf8").replace(String(normal), String(!normal)));
+    expect(() => assertRuntimeStopped(input.project)).toThrow(/invalid stop/);
+  },
+);
