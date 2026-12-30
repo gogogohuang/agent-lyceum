@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
+import { groupStatus, isolatedLifecycle } from "./runtime-ownership.js";
 import fs from "node:fs";
 import type { Invocation, StreamParser, WakeResult } from "./adapters/types.js";
 
@@ -8,6 +9,7 @@ export const TAIL_BYTES = 64 * 1024;
 export const MAX_LINE_BYTES = 16 * 1024 * 1024;
 
 export interface RunnerOptions {
+  onStopped?: (normal: boolean) => void;
   onNormalClose?: () => void;
   onStarted?: (pid: number) => void;
   /** Seconds before the process tree is stopped; exactly 0 = no time limit (only `signal` stops it). */
@@ -160,15 +162,18 @@ export function killAllRunning(): void {
  * and the whole process tree is gone by then (SIGTERM, then SIGKILL after `killGraceMs`).
  */
 export function runInvocation(inv: Invocation, opts: RunnerOptions): Promise<WakeResult> {
+  const hooks = isolatedLifecycle.getStore() ?? opts;
+  let pid: number | undefined;
+  let normal = false;
   const grace = opts.killGraceMs ?? 5000;
   const settleWait = opts.settleWaitMs ?? 1000;
   const cancelled: WakeResult = { ok: false, text: "", exitCode: null, timedOut: false, cancelled: true, error: "cancelled" };
   if (opts.signal?.aborted) return Promise.resolve({ ...cancelled, noExternalEffects: true });
 
-  return new Promise((resolve) => {
+  return new Promise<WakeResult>((resolve) => {
     if (opts.logDir !== null) fs.mkdirSync(opts.logDir, { recursive: true });
     const child = spawn(inv.cmd, inv.args, { cwd: inv.cwd, env: inv.env, stdio: ["pipe", "pipe", "pipe"], detached: process.platform !== "win32" });
-    if (child.pid !== undefined) { register(child.pid); opts.onStarted?.(child.pid); }
+    if (child.pid !== undefined) { pid = child.pid; register(pid); hooks.onStarted?.(pid); }
     const stdoutTail = new Tail();
     const stderrTail = new Tail();
     const parser: StreamParser | undefined = inv.stream?.();
@@ -219,7 +224,10 @@ export function runInvocation(inv: Invocation, opts: RunnerOptions): Promise<Wak
       };
       if (reason === "cancel") return resolve({ ...cancelled, exitCode: exitCode ?? null, killedUsage: killedUsage() });
       if (reason === "timeout") return resolve({ ok: false, text: "", exitCode: exitCode ?? null, timedOut: true, error: `timed out after ${opts.timeoutSec}s`, kind: "timeout", killedUsage: killedUsage() });
-      if (closed && exitCode != null && child.stdout.readableEnded && child.stderr.readableEnded) opts.onNormalClose?.();
+      if (closed && exitCode != null && child.stdout.readableEnded && child.stderr.readableEnded) {
+        normal = true;
+        opts.onNormalClose?.();
+      }
       const parsed = parse();
       const result: WakeResult = { ...parsed, exitCode: exitCode ?? null, timedOut: false };
       delete result.noExternalEffects;
@@ -279,5 +287,19 @@ export function runInvocation(inv: Invocation, opts: RunnerOptions): Promise<Wak
     });
     child.stdin.on("error", () => {});
     child.stdin.end(inv.stdin);
+  }).then(async result => {
+    if (pid && hooks.onStopped && process.platform !== "win32") {
+      // killTree initiates teardown. Pipe closure alone cannot prove release.
+      for (let i = 0; i < 21; i++) {
+        const status = groupStatus(pid);
+        if (status === "stopped") {
+          hooks.onStopped(normal);
+          break;
+        }
+        if (status === "unknown") break;
+        await new Promise(r => setTimeout(r, 25));
+      }
+    }
+    return result;
   });
 }

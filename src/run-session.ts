@@ -4,7 +4,7 @@ import { captureRunModels } from "./recovery-models.js";
 import { randomUUID } from "node:crypto";
 import { pauseRequested, requestPause } from "./run-pause.js";
 import { replayWarning, mayActExternally, needsReconciliation, recordScope } from "./wake-effects.js";
-import { pendingInvocationCleanup } from "./adapters/temporary-lifecycle.js";
+import { assertRuntimeStopped, pendingInvocationCleanup } from "./adapters/temporary-lifecycle.js";
 import { failureSignal, verificationSource, rejectionKey, recoverySource } from "./solo-selection.js";
 import { semanticSkills, skillDelivery, recordSkillDelivery } from "./semantic-session.js";
 import {openIntent,type IntentSession} from "./intent-session.js";
@@ -412,6 +412,10 @@ export class RunSession {
   constructor(opts: RunOptions) {
 
     const { task, resume, runDir } = opts;
+    if (resume) {
+      assertRuntimeStopped(bindRunProject(opts.project, runDir, resume.mail_layout, resume.instances));
+      if (pauseRequested(runDir, resume)) throw Error("Run has a pending user pause request. Resume refused.");
+    }
     if (task && !opts.evidenceLease) refuseEvidence(task.content);
     if (opts.followup) refuseEvidence(opts.followup.text);
     if (resume && (Object.hasOwn(resume, "verify_done") || resume.schema_version === 6 || opts.evidenceLease) &&

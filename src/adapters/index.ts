@@ -8,6 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { canonicalPath, isInside } from "../paths.js";
 import { scratchCwd, writePolicy } from "../policy.js";
+import { isolatedLifecycle, leader } from "../runtime-ownership.js";
 import { runInvocation } from "../process-runner.js";
 import { buildClaudeInvocation } from "./claude.js";
 import { buildCodexInvocation } from "./codex.js";
@@ -60,12 +61,25 @@ function invocationTemp(input: WakeInput, inv: Invocation): ReturnType<typeof pr
   return temp;
 }
 
+async function trackedIsolatedWake(input: WakeInput) {
+  if (input.isolated === "review") return isolatedWake(input, buildInvocation);
+  fs.mkdirSync(input.workDir, { recursive: true });
+  const files = privateDirectory(input, fs.realpathSync(input.workDir), ".invocation-");
+  let interrupted = true;
+  try {
+    return await isolatedLifecycle.run({
+      onStarted: pid => files.started(pid),
+      onStopped(normal) { files.stopped(normal); interrupted = !normal; },
+    }, () => isolatedWake(input, buildInvocation));
+  } finally { files.close(interrupted); }
+}
+
 export const realInvoker: Invoker = async (input) => {
   let inv: Invocation;
   try {
     requireRuntimeAccess(input.project.home, !!input.isolated);
     if (input.isolated) {
-      const result = await isolatedWake(input, buildInvocation);
+      const result = await trackedIsolatedWake(input);
       sanitizeFailure(input, result, "Isolated CLI");
       return result;
     }
@@ -98,7 +112,13 @@ export const realInvoker: Invoker = async (input) => {
       inv = input.agent.runtime === "claude-code"
         ? buildClaudeInvocation(input, scoped?.dir, files.dir, temp?.dir)
         : buildCodexInvocation(input, scoped?.dir, files.dir, temp?.dir);
-    } else inv = buildInvocation(input);
+    } else {
+      if (input.project.run?.layout === "run") {
+        fs.mkdirSync(input.workDir, { recursive: true });
+        files = privateDirectory(input, fs.realpathSync(input.workDir), ".invocation-");
+      }
+      inv = buildInvocation(input);
+    }
     if (inv.env) delete inv.env.LYCEUM_REVIEW_SCRATCH_SCOPE;
   } catch (e) {
     try { scoped?.close(); temp?.close(); } finally { discardFiles(); }
@@ -117,8 +137,18 @@ export const realInvoker: Invoker = async (input) => {
   }
   const startedAt = Date.now();
   const result = await runInvocation(inv, {
-    onNormalClose() { interrupted = false; },
-    onStarted(pid) { scoped?.started(pid); files?.started(pid); temp?.started(pid); },
+    onNormalClose() { if (process.platform === "win32") interrupted = false; },
+    onStarted(pid) {
+      const observed = leader(pid);
+      files?.started(pid, observed);
+      temp?.started(pid, observed);
+      scoped?.started(pid);
+    },
+    onStopped(normal) {
+      files?.stopped(normal);
+      temp?.stopped(normal);
+      interrupted = !normal;
+    },
     timeoutSec: input.timeoutSec,
     signal: input.signal,
     logDir: input.logDir ?? path.join(input.workDir, "logs"),
