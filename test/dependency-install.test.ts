@@ -49,9 +49,22 @@ test("authorized clean root and web are prepared before verification", async () 
 // Deterministic offline resolver. The real npm and pnpm smoke tests above
 // and below use dependency-free projects and cannot require a registry.
 // Static header and registration fixture only. Never load this as code.
-function addonHeader(arch = process.arch, symbol = "napi_register_module_v1") {
+type Platform = "darwin" | "linux";
+
+// Only the synchronous gate sees the simulated target. No package code is loaded.
+function checkTarget(platform: Platform, check: () => string | undefined) {
+  const descriptor = Object.getOwnPropertyDescriptor(process, "platform")!;
+  try {
+    Object.defineProperty(process, "platform", { ...descriptor, value: platform });
+    return check();
+  } finally {
+    Object.defineProperty(process, "platform", descriptor);
+  }
+}
+
+function addonHeader(platform: Platform, arch = process.arch, symbol = "napi_register_module_v1") {
   const bytes = Buffer.alloc(128);
-  if (process.platform === "darwin") {
+  if (platform === "darwin") {
     bytes.writeUInt32LE(0xfeedfacf);
     bytes.writeUInt32LE(arch === "arm64" ? 0x100000c : 0x1000007, 4);
   } else {
@@ -88,7 +101,10 @@ for(const name of Object.keys(pkg.dependencies??{})){
  fs.writeFileSync('node_modules/'+name+'/package.json',JSON.stringify({name,main:'index.js',scripts:${mode === "scripts" ? "{install:'build'}" : "{}"}}));
 }
 const mode='${mode}';
-const artifact=Buffer.from('${addonHeader().toString("base64")}','base64');
+const artifacts={
+ darwin:Buffer.from('${addonHeader("darwin").toString("base64")}','base64'),
+ linux:Buffer.from('${addonHeader("linux").toString("base64")}','base64')
+};
 if(mode.startsWith('addon-')||['nested','physical','unknown','native','prebuilt','optional','complete'].includes(mode)){
  const root=mode==='physical'?'node_modules/.pnpm/child@1.0.0/node_modules/child':'node_modules/typescript/node_modules/child';
  fs.mkdirSync(root,{recursive:true});
@@ -103,13 +119,17 @@ if(mode.startsWith('addon-')||['nested','physical','unknown','native','prebuilt'
  }
  if(mode==='addon-node-pre-gyp install --fallback-to-build'){
    meta.binary={module_name:'child',module_path:'lib/binding/{node_abi}-{platform}-{arch}'};
-   const dir=root+'/lib/binding/node-v'+process.versions.modules+'-'+process.platform+'-'+process.arch;
-   fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(dir+'/child.node',artifact);
+   for(const [platform,artifact] of Object.entries(artifacts)){
+     const dir=root+'/lib/binding/node-v'+process.versions.modules+'-'+platform+'-'+process.arch;
+     fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(dir+'/child.node',artifact);
+   }
  }
  if(mode==='addon-node-gyp-build --universal'){
    meta.scripts.install='node-gyp-build';
-   const dir=root+'/prebuilds/'+process.platform+'-x64+arm64';
-   fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(dir+'/node.napi.node',artifact);
+   for(const [platform,artifact] of Object.entries(artifacts)){
+     const dir=root+'/prebuilds/'+platform+'-x64+arm64';
+     fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(dir+'/node.napi.node',artifact);
+   }
  }
  if(mode==='complete'){
    meta.gypfile=false; // JS-only entry explicitly opts out of npm's implicit build.
@@ -126,7 +146,7 @@ if(mode.startsWith('addon-')||['nested','physical','unknown','native','prebuilt'
     const name='child-'+target;
     if(mode==='optional')meta.optionalDependencies[name]='1.0.0';
     const dir=mode==='optional'?'node_modules/'+name:root+'/prebuilds/'+target;
-    fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(dir+'/child.node',artifact);
+    fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(dir+'/child.node',artifacts[target.split('-')[0]]);
   }
  }
  fs.writeFileSync(root+'/package.json',JSON.stringify(meta));
@@ -963,8 +983,10 @@ test.each(["node-pre-gyp install", "node-gyp-build", "prebuild-install", "implic
     expect(f.gate(false)).toContain("child");
     const product = join(f.cwd, "node_modules/typescript/node_modules/child/build/Release/child.node");
     write(product, "");
-    writeFileSync(product, addonHeader());
-    expect(f.gate(false)).toBeUndefined();
+    for (const platform of ["darwin", "linux"] as const) {
+      writeFileSync(product, addonHeader(platform));
+      expect(checkTarget(platform, () => f.gate(false))).toBeUndefined();
+    }
     expect(installs(f.home)).toBe(2);
   },
 );
@@ -1043,12 +1065,15 @@ test.each(["node install.js", "node-pre-gyp install --fallback-to-build", "node-
     const f = setup("addon-" + tool);
     f.gate();
     f.approve();
-    if (tool === "node install.js") expect(f.gate()).toContain("child");
-    else expect(f.gate()).toBeUndefined();
+    for (const platform of ["darwin", "linux"] as const) {
+      const result = checkTarget(platform, f.gate);
+      if (tool === "node install.js") expect(result).toContain("child");
+      else expect(result).toBeUndefined();
+    }
   },
 );
 
-function installedAddon(extra = {}, body = "", gyp = true) {
+function installedAddon(extra = {}, body = "", gyp = true, platform: Platform = "darwin") {
   const f = ready();
   const dir = join(f.cwd, "node_modules/child");
   write(
@@ -1063,48 +1088,53 @@ function installedAddon(extra = {}, body = "", gyp = true) {
   );
   write(join(dir, "index.js"), body);
   if (gyp) write(join(dir, "binding.gyp"), '{"targets":[{"target_name":"binding"}]}');
-  const put = (relative: string, bytes = addonHeader()) => {
+  const put = (relative: string, bytes = addonHeader(platform)) => {
     const file = join(dir, relative);
     mkdirSync(join(file, ".."), { recursive: true });
     writeFileSync(file, bytes);
     return file;
   };
-  return { ...f, dir, put, check: () => f.gate(false) };
+  return { ...f, dir, put, check: () => checkTarget(platform, () => f.gate(false)) };
 }
-test("native repair rechecks identity, target, replacement and removal without installing", () => {
-  const f = installedAddon();
-  const product = "build/Release/binding.node";
-  f.put("build/Release/unrelated.node");
-  expect(f.check()).toContain("child (unknown");
-  const file = f.put(product, addonHeader(process.arch === "arm64" ? "x64" : "arm64"));
-  expect(f.check()).toContain("child");
-  f.put(product, addonHeader(process.arch, "node_register_module_v999"));
-  expect(f.check()).toContain("child");
-  f.put(product, addonHeader(process.arch, ""));
-  expect(f.check()).toContain("child");
-  write(
-    join(f.dir, "build/config.gypi"),
-    JSON.stringify({ variables: { node_module_version: process.versions.modules, target_arch: process.arch } }),
-  );
-  expect(f.check()).toBeUndefined();
-  const descriptor = Object.getOwnPropertyDescriptor(process.versions, "modules")!;
-  try {
-    Object.defineProperty(process.versions, "modules", { value: "999" });
+test.each(["darwin", "linux"] as const)(
+  "native repair rechecks identity, target, replacement and removal without installing (%s)",
+  (platform) => {
+    const f = installedAddon({}, "", true, platform);
+    const product = "build/Release/binding.node";
+    f.put("build/Release/unrelated.node");
+    expect(f.check()).toContain("child (unknown");
+    const file = f.put(product, addonHeader(platform, process.arch === "arm64" ? "x64" : "arm64"));
     expect(f.check()).toContain("child");
-  } finally {
-    Object.defineProperty(process.versions, "modules", descriptor);
-  }
-  expect(f.check()).toBeUndefined();
-  write(file, "truncated");
-  expect(f.check()).toContain("child");
-  f.put(product);
-  expect(f.check()).toBeUndefined();
-  fs.unlinkSync(file);
-  expect(f.check()).toContain("child");
-  fs.symlinkSync(f.put("../other/binding.node"), file);
-  expect(f.check()).toContain("child");
-  expect(installs(f.home)).toBe(2);
-});
+    f.put(product, addonHeader(platform === "darwin" ? "linux" : "darwin"));
+    expect(f.check()).toContain("child");
+    f.put(product, addonHeader(platform, process.arch, "node_register_module_v999"));
+    expect(f.check()).toContain("child");
+    f.put(product, addonHeader(platform, process.arch, ""));
+    expect(f.check()).toContain("child");
+    write(
+      join(f.dir, "build/config.gypi"),
+      JSON.stringify({ variables: { node_module_version: process.versions.modules, target_arch: process.arch } }),
+    );
+    expect(f.check()).toBeUndefined();
+    const descriptor = Object.getOwnPropertyDescriptor(process.versions, "modules")!;
+    try {
+      Object.defineProperty(process.versions, "modules", { value: "999" });
+      expect(f.check()).toContain("child");
+    } finally {
+      Object.defineProperty(process.versions, "modules", descriptor);
+    }
+    expect(f.check()).toBeUndefined();
+    write(file, "truncated");
+    expect(f.check()).toContain("child");
+    f.put(product);
+    expect(f.check()).toBeUndefined();
+    fs.unlinkSync(file);
+    expect(f.check()).toContain("child");
+    fs.symlinkSync(f.put("../other/binding.node"), file);
+    expect(f.check()).toContain("child");
+    expect(installs(f.home)).toBe(2);
+  },
+);
 test("native binary declaration pins N-API path and rejects escape or unrelated output", () => {
   const f = installedAddon({
     binary: { module_name: "addon", module_path: "lib/napi-v{napi_build_version}", napi_versions: [3, 999] },
@@ -1118,25 +1148,36 @@ test("native binary declaration pins N-API path and rejects escape or unrelated 
   escaped.put("../other/addon.node");
   expect(escaped.check()).toContain("child");
 });
-test("native prebuild rejects wrong platform, architecture, runtime, libc and ABI tags", () => {
-  const f = installedAddon({ scripts: { install: "node-gyp-build" } });
-  const base = "prebuilds/" + process.platform + "-" + process.arch + "/";
-  for (const tag of ["node.abi999", "electron.napi", "node.napi.unknown", "unrelated"]) f.put(base + tag + ".node");
-  f.put("prebuilds/other-" + process.arch + "/node.napi.node");
-  f.put("prebuilds/" + process.platform + "-s390x/node.napi.node");
-  expect(f.check()).toContain("child");
-  f.put(base + "node.abi" + process.versions.modules + ".node");
-  expect(f.check()).toBeUndefined();
-});
-test("native optional package requires the intended platform and product", () => {
-  const dep = "child-" + process.platform + "-" + process.arch;
-  const f = installedAddon({ optionalDependencies: { [dep]: "1.0.0", "child-other-s390x": "1.0.0" } });
-  f.put("../child-other-s390x/binding.node");
-  f.put("../" + dep + "/unrelated.node");
-  expect(f.check()).toContain("child");
-  f.put("../" + dep + "/binding.node");
-  expect(f.check()).toBeUndefined();
-});
+test.each(["darwin", "linux"] as const)(
+  "native prebuild rejects wrong platform, architecture, runtime, libc and ABI tags (%s)",
+  (platform) => {
+    const f = installedAddon({ scripts: { install: "node-gyp-build" } }, "", true, platform);
+    const base = "prebuilds/" + platform + "-" + process.arch + "/";
+    for (const tag of ["node.abi999", "electron.napi", "node.napi.unknown", "unrelated"]) f.put(base + tag + ".node");
+    f.put("prebuilds/other-" + process.arch + "/node.napi.node");
+    f.put("prebuilds/" + platform + "-s390x/node.napi.node");
+    expect(f.check()).toContain("child");
+    f.put(base + "node.abi" + process.versions.modules + ".node");
+    expect(f.check()).toBeUndefined();
+  },
+);
+test.each(["darwin", "linux"] as const)(
+  "native optional package requires the intended platform and product (%s)",
+  (platform) => {
+    const dep = "child-" + platform + "-" + process.arch;
+    const f = installedAddon(
+      { optionalDependencies: { [dep]: "1.0.0", "child-other-s390x": "1.0.0" } },
+      "",
+      true,
+      platform,
+    );
+    f.put("../child-other-s390x/binding.node");
+    f.put("../" + dep + "/unrelated.node");
+    expect(f.check()).toContain("child");
+    f.put("../" + dep + "/binding.node");
+    expect(f.check()).toBeUndefined();
+  },
+);
 test("native JS fallback, disabled implicit build and pure JS lifecycle stay ready", () => {
   const f = installedAddon(
     {},
@@ -1161,26 +1202,48 @@ test("native custom download with missing executable stops even with complete JS
   fs.chmodSync(join(f.dir, "bin/child"), 0o755);
   expect(f.check()).toBeUndefined();
 });
-test.runIf(process.platform === "darwin")(
-  "native offline fsevents package structure and actual universal header",
-  () => {
+function installedFsevents() {
+  const root = join(process.cwd(), "node_modules");
+  const store = join(root, ".pnpm");
+  return [
+    join(root, "fsevents"),
+    ...(existsSync(store)
+      ? fs
+          .readdirSync(store)
+          .filter((name) => name.startsWith("fsevents@"))
+          .map((name) => join(store, name, "node_modules/fsevents"))
+      : []),
+  ].find((dir) => existsSync(join(dir, "package.json")));
+}
+const fsevents = installedFsevents();
+test.each(fsevents ? ["fixture", "installed"] : ["fixture"])(
+  "native offline fsevents universal header (%s)",
+  (source) => {
     const f = ready();
-    const root = join(process.cwd(), "node_modules");
-    const store = join(root, ".pnpm");
-    const pkg = existsSync(join(root, "fsevents"))
-      ? join(root, "fsevents")
-      : join(store, fs.readdirSync(store).find((s) => s.startsWith("fsevents@"))!, "node_modules/fsevents");
     const copy = join(f.cwd, "node_modules/fsevents");
-    fs.cpSync(fs.realpathSync(pkg), copy, { recursive: true });
-    expect(f.gate(false)).toBeUndefined();
+    if (source === "installed") {
+      fs.cpSync(fs.realpathSync(fsevents!), copy, { recursive: true });
+    } else {
+      // Keep the universal Mach-O case on hosts without this optional dependency.
+      write(join(copy, "package.json"), JSON.stringify({ name: "fsevents", version: "2.3.3", main: "fsevents.js" }));
+      write(join(copy, "fsevents.js"), "module.exports = require('./fsevents.node')");
+      const fat = Buffer.alloc(128);
+      fat.writeUInt32BE(0xcafebabe);
+      fat.writeUInt32BE(2, 4);
+      fat.writeUInt32BE(0x1000007, 8);
+      fat.writeUInt32BE(0x100000c, 28);
+      fat.write("napi_register_module_v1", 64);
+      writeFileSync(join(copy, "fsevents.node"), fat);
+    }
+    const check = () => checkTarget("darwin", () => f.gate(false));
+    expect(check()).toBeUndefined();
     fs.unlinkSync(join(copy, "fsevents.node"));
-    expect(f.gate(false)).toContain("fsevents");
+    expect(check()).toContain("fsevents");
   },
 );
 
 test("native offline esbuild requires the optional platform executable behind its JS bin", () => {
   const f = ready();
-  const dep = "@esbuild/" + process.platform + "-" + process.arch;
   const root = join(process.cwd(), "node_modules");
   const store = join(root, ".pnpm");
   const parent = existsSync(join(root, "esbuild"))
@@ -1189,7 +1252,9 @@ test("native offline esbuild requires the optional platform executable behind it
   const dest = join(f.cwd, "node_modules");
   fs.cpSync(fs.realpathSync(join(parent, "esbuild")), join(dest, "esbuild"), { recursive: true });
   expect(f.gate(false)).toContain("esbuild");
-  fs.cpSync(fs.realpathSync(join(parent, dep)), join(dest, dep), { recursive: true });
+  for (const name of fs.readdirSync(join(parent, "@esbuild"))) {
+    fs.cpSync(fs.realpathSync(join(parent, "@esbuild", name)), join(dest, "@esbuild", name), { recursive: true });
+  }
   expect(f.gate(false)).toBeUndefined();
   expect(installs(f.home)).toBe(2);
 });
