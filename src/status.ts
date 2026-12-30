@@ -1,3 +1,4 @@
+import { currentPlan, type Plan } from "./solo-plan.js";
 import { quotaReviewAction, reviewRecovery } from "./review-quota.js";
 import { collectFacts } from "./review-facts.js";
 import { reviewPreflight } from "./review-preflight.js";
@@ -222,6 +223,7 @@ export interface RunReport {
   quota_due_at?: string;
   /** Solo pipeline: a person has to review this delivery before it is merged. */
   needs_human_review?: boolean;
+  plan_review?: { status: Plan["status"]; attempts: number };
   /** A proven pre-call conflict or provider rejection eligible for same-run recovery. */
   review_failure?: "auth" | "rate_limit" | "busy";
   review_recovery_blocked?: string;
@@ -366,6 +368,7 @@ export function buildRunReport(run: { dir: string; state: RunState }, project?: 
   const hasResult = detail && s.end_reason === "done" && fs.existsSync(result);
   const cur = s.steps?.find((x) => !x.done);
   const recovery = project && eligibleReviewRecovery(project, s, run.dir);
+  const plan = currentPlan(s);
   const reviewStatus = opts.summary ? opts.summary.review_status : project && soloReviewStatus(project, s, opts.reviews);
   let ask: RunReport["ask"];
   if (s.end_reason === "waiting") {
@@ -396,6 +399,7 @@ export function buildRunReport(run: { dir: string; state: RunState }, project?: 
     outcome_note: s.outcome_note,
     ...(s.skill_issue && s.review !== "fail" && s.review !== "exhausted" ? { skill_issue: s.skill_issue } : {}),
     ...(s.quota_resume?.status === "pending" ? { quota_due_at: s.quota_resume.dueAt } : {}),
+    ...(plan ? { plan_review: { status: plan.status, attempts: plan.attempts.length } } : {}),
     ...(s.needs_human_review ? { needs_human_review: true } : {}),
     ...(s.review ? { review: s.review } : {}),
     ...(recovery ? { review_retryable: true, review_recovery: recovery.action, review_failure: recovery.cause }

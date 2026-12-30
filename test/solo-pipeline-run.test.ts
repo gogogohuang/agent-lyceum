@@ -188,7 +188,7 @@ describe("runPipelineReview", () => {
     expect(loadRunState(f.runDir).review).toBe("pass");
   });
 
-  it("is exhausted after two changes_requested and asks for a human", async () => {
+  it("blocks after two changes_requested if the plan assessment is invalid", async () => {
     fx = makeReviewFixture();
     fx.setState(s => { s.skill_issue = "old reviewer warning"; });
     const f = fx;
@@ -199,13 +199,15 @@ describe("runPipelineReview", () => {
         f.fix("src/web/c.txt", "c\n");
         return { ok: true };
       },
+      planInvoker: async () => ({ ok: true, text: "bad plan", exitCode: 0, timedOut: false }),
       submit: reviewing(f, ["changes_requested", "changes_requested"]),
     });
-    expect(r).toMatchObject({ review: "exhausted", needsHumanReview: true, rounds: 2 });
-    expect(loadRunState(f.runDir)).toMatchObject({ review: "exhausted", needs_human_review: true });
+    expect(r).toMatchObject({ review: "skipped", needsHumanReview: true, rounds: 2, reason: "plan-invalid" });
+    expect(loadRunState(f.runDir)).toMatchObject({ review: "skipped", needs_human_review: true });
     const state = loadRunState(f.runDir);
     expect(state.skill_issue).toBeUndefined();
     // Older runs can still have the warning persisted alongside a final verdict.
+    state.review = "exhausted";
     state.skill_issue = "old reviewer warning";
     expect(buildRunReport({ dir: f.runDir, state }, f.env.project()).skill_issue).toBeUndefined();
   });

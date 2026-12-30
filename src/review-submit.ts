@@ -1,3 +1,4 @@
+import { planInstructions } from "./solo-plan.js";
 import { semanticSkills, skillDelivery } from "./semantic-session.js";
 import { openIntent } from "./intent-session.js";
 import { reviewWake } from "./intent-review.js";
@@ -98,12 +99,26 @@ function changedRefs(before: Map<string, string>, after: Map<string, string>): s
 
 const firstLine = (e: unknown): string => String((e as Error)?.message ?? e).split("\n")[0] ?? "";
 
+interface PlanInput { reviewId: string; evidence: string }
+type PlanResult = { ok: true; text: string } | Extract<SubmitResult, { ok: false }>;
+
 /**
  * One independent, read-only review of a finished implementation run's committed head (spec 35 G-01..G-10).
  * A throwaway detached worktree at head is always removed, also when the call fails, is cancelled or throws.
  * A ledger line is written only when every check after the call passed and the reply carries a verdict.
  */
-export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
+export function submitReview(o: SubmitOptions): Promise<SubmitResult> {
+  return invokeReview(o);
+}
+
+/** A planning call shares the read-only review boundary. It never supersedes a verdict. */
+export function reassessPlan(o: SubmitOptions, plan: PlanInput): Promise<PlanResult> {
+  return invokeReview(o, plan);
+}
+
+function invokeReview(o: SubmitOptions): Promise<SubmitResult>;
+function invokeReview(o: SubmitOptions, plan: PlanInput): Promise<PlanResult>;
+async function invokeReview(o: SubmitOptions, plan?: PlanInput): Promise<SubmitResult | PlanResult> {
   const say = o.say ?? ((s: string) => console.error(s));
   let skillIssue: string | undefined;
   const no = (reason: Extract<SubmitResult, { ok: false }>["reason"], detail: string): SubmitResult => ({ ok: false, reason, detail, ...(skillIssue ? { skillIssue } : {}) });
@@ -121,7 +136,11 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
   if (c.implAgents.includes(o.reviewer)) {
     return no("reviewer-is-implementer", `${o.reviewer} worked on run ${run.id} (its agents: ${c.implAgents.join(", ")}), so its review would not be independent. Pick a reviewer that did not work on the run.`);
   }
-  const ready = reviewPreflight(c, run, ledgerPath(o.home, o.project), o.busyRetry);
+  if (plan && (!c.target || !c.base || run.branchTip !== c.head || c.facts.ledger.corrupt ||
+      c.facts.solo?.error || c.facts.solo?.reviewId !== plan.reviewId))
+    return no("invalid-evidence", "Plan review target changed");
+  const ready = plan ? { ok: true as const, head: c.head!, base: c.base!, changesRequested: 2, workflow: undefined }
+    : reviewPreflight(c, run, ledgerPath(o.home, o.project), o.busyRetry);
   if (!ready.ok) return no(ready.reason, ready.detail);
   const { head, base, changesRequested, workflow } = ready;
   const solo = c.facts.solo;
@@ -160,14 +179,14 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
     };
     if (solo || session) {
       if (!/^[\w-][\w.-]*$/.test(reviewId) || c.facts.ledger.entries.some(e => e.review_id === reviewId)) return no("voided", "invalid or reused review ID");
-      if (solo) atomicWrite(path.join(c.runDir, "review-attempt"), reviewId);
+      if (solo && !plan) atomicWrite(path.join(c.runDir, "review-attempt"), reviewId);
     }
     git(repo, ["worktree", "add", "--detach", "--quiet", checkout, head]);
     const refsBefore = refMap(repo);
     // The same parts the digest was computed from (collectFacts), so the reviewer sees exactly what input_digest names.
     // From where the run's own work starts: commits that came in with a merge of the base branch are not what is under review.
     const from = c.patchBase ?? base;
-    const required = { response: c.response, parts: requirements, base: from, head, diffStat: git(repo, ["diff", "--stat", from, head]),
+    const required = { reassessment: plan && { instructions: planInstructions, evidence: plan.evidence }, response: c.response, parts: requirements, base: from, head, diffStat: git(repo, ["diff", "--stat", from, head]),
       diff: isolated ? c.isolatedDiff : diffOrUndefined(repo, from, head), digest, structured };
     const promptBytes = (context: string) => {
       const { system, user } = buildReviewPrompt({ ...required, context });
@@ -221,7 +240,7 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
       atomicWrite(path.join(c.runDir, `review-context-${reviewId}.json`), JSON.stringify(manifest, null, 2));
     }
     const prompt = buildReviewPrompt({ ...required, context });
-    if (c.target) prompt.system += "\n" + instructions(c.target, reviewId, c.state!.verify!.at(-1)!);
+    if (!plan && c.target) prompt.system += "\n" + instructions(c.target, reviewId, c.state!.verify!.at(-1)!);
     let seen = false;
     if (workflow) prompt.user += workflow.prompt;
     const screenshotDir = config.screenshots ? screenshotDirectory(c.runDir) : undefined;
@@ -236,6 +255,7 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
     const repoFiles = wake?.sources.filter((s) => s.kind === "instructions") ?? [];
     const sources: CallSource[] = [
       wholeSource("review:instructions", "rules", prompt.system),
+      ...(plan ? [wholeSource("review:plan", "evidence", plan.evidence)] : []),
       wholeSource("review:checkout", "protocol", where),
       ...requirements.map((p) => {
         const text = p.bytes.toString("utf8");
@@ -255,7 +275,8 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
     ];
     let attempt = 0;
     // Wrap the adapter inside recovery, which installs its own prompt observer.
-    const adapter: Invoker = workflow || c.response ? input => {
+    const adapter: Invoker = workflow || c.response || plan ? input => {
+      if (plan && !input.userPrompt.includes(prompt.user)) throw new Error("Incomplete planning prompt");
       seen = false;
       return (o.invoker ?? realInvoker)({ ...input, observePrompt(system, user) {
         seen = workflow ? user.includes(workflow.prompt) : user.includes(prompt.user);
@@ -321,6 +342,16 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
         return no("call-failed", issue);
       }
       if (loaded.length) say("  已載入 Skill " + loaded.join(", "));
+    }
+    if (plan) {
+      checkIntent();
+      const fresh = collectFacts(o);
+      if (!r.used || (fresh.policy.crossRuntimeRequired && fresh.implRuntimes.includes(r.used.runtime)) ||
+          fresh.implAgents.includes(o.reviewer) || fresh.facts.solo?.reviewId !== plan.reviewId ||
+          fresh.facts.solo.error || fresh.facts.ledger.corrupt || fresh.facts.run?.branchTip !== head ||
+          JSON.stringify(fresh.target) !== JSON.stringify(c.target)) return no("voided", "Plan review superseded");
+      if (pending && pending.runtime === r.used.runtime) closeIntentCall(c.runDir, pending);
+      return { ok: true, text: r.text };
     }
     const verdict = parseVerdict(r.text);
     if (!verdict) return no("no-verdict", "The reviewer's reply has no valid `REVIEW_VERDICT: pass|changes_requested|fail` line. Nothing was recorded; submit again.");

@@ -1,3 +1,4 @@
+import { reviewLimit } from "./solo-plan.js";
 import { resolveCallAgent } from "./call.js";
 import { loadProjectRaw, type ResolvedProject } from "./config.js";
 import { implRuntimesOf } from "./review-facts.js";
@@ -41,7 +42,7 @@ export function reviewPreflight(p: ResolvedProject, dir: string, state: RunState
   if (error) problems.push(error);
   const legacy = delivery ? "" : "Legacy run without reliable delivery boundaries. Sharing the run-wide review budget. ";
   const entries = deliveryEntries(ledger.entries, state.run_id, delivery);
-  const remaining = Math.max(0, Math.min(2, p.pipeline.maxReviewRounds) - entries.length);
+  const remaining = Math.max(0, reviewLimit(state, entries, p.pipeline.maxReviewRounds) - entries.length);
   if (!remaining) problems.push("review budget exhausted");
   if (!p.verify?.commands.length) problems.push("missing required verification commands");
   const history = implRuntimesOf(state, p, dir);

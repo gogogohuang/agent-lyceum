@@ -468,7 +468,7 @@ function pipelineReviewPending(pr: ResolvedProject, state: RunState, dir: string
 
 /**
  * Solo pipeline: review a finished solo run with the project's `solo.pipeline.reviewer`, and reopen it with the reviewer's
- * findings when changes are requested (at most `max_review_rounds` reviews). Anything else is returned as it was.
+ * findings when changes are requested, reassessing the plan after two returns. Anything else is returned as it was.
  */
 async function reviewSoloRun(pr: ResolvedProject, runDir: string, first: RunSummary): Promise<RunSummary> {
   const reviewer = pr.pipeline.reviewer;
@@ -487,7 +487,7 @@ async function reviewSoloRun(pr: ResolvedProject, runDir: string, first: RunSumm
     if (state.end_reason !== "done" || !pipelineReviewPending(pr, state, runDir)) return first;
     detachChild?.started(first.runId); // a resume that only has the review left to do
     if (state.review) console.log("Recovering independent review only. No implementation or verification rerun.");
-    console.log(`\nReviewing the delivery with ${reviewer} (up to ${pr.pipeline.maxReviewRounds} rounds)...`);
+    console.log(`\nReviewing the delivery with ${reviewer} (up to ${pr.pipeline.maxReviewRounds} initial rounds)...`);
     const result = await runPipelineReview({
       home: home(),
       project: pr.name,
@@ -512,6 +512,8 @@ async function reviewSoloRun(pr: ResolvedProject, runDir: string, first: RunSumm
     console.log(`implementation=${summary.outcome} verification=${verification ? verification.passed ? "pass" : "fail" : "unknown"} history=${history.join(",") || "none"} gate=${gate.ok ? "passed" : "rejected(" + gate.reason + ")"} human=${result.needsHumanReview || !gate.ok}`);
     if (result.review === "skipped" && eligibleReviewRecovery(pr, loadRunState(runDir), runDir)?.cause === "busy")
       console.log(`Review blocked. After the reviewer is free, with consent run: agent-lyceum resume ${first.runId} -p ${pr.name} (no follow-up).`);
+    else if (result.reason?.startsWith("plan-decision:"))
+      console.log("Decision required. Which option do you approve? You may also propose another approach. No further changes until confirmed.");
     else if (result.needsHumanReview || !gate.ok) console.log("This delivery needs a human review before it is merged.");
   } finally {
     cancel.dispose();

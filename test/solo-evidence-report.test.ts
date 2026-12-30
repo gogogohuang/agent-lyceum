@@ -18,7 +18,7 @@ import { submitReview } from "../src/review-submit.js";
 import { replay } from "../src/solo-evidence-replay.js";
 import { FULL_DONE, initGitRepo, makeEnv, registerReviewer, write } from "./helpers.js";
 
-for (const mode of ["pass", "correct", "unchanged", "unseen"]) it("reviews a frozen report and replays the receipt: " + mode, async ({ onTestFinished }) => {
+for (const mode of ["pass", "correct", "unchanged", "unseen", "plan"]) it("reviews a frozen report and replays the receipt: " + mode, async ({ onTestFinished }) => {
   const env = makeEnv();
   onTestFinished(env.cleanup);
   initGitRepo(env.repo, { "src/a": "one\n" });
@@ -40,11 +40,11 @@ verify_done: {version: 1, kind: report, estimate: effort, scope: [src], checks: 
     const nonce = state.verify_done?.nonce;
     const rows = [{ nonce, id: "AC-01", method: "observation", expected: "one", actual: "one", ref: "obs.AC-01", status: "PASS" },
       { nonce, id: "unit", method: "command", checkId: "unit", expected: "exit 0", actual: "exit 0", status: "PASS", ref: "check.1" }];
-    const text = state.verify_done!.epoch > 1;
-    if (text) rows.splice(1, 0, { ...rows[1]!, id: "AC-2" });
+    const extra = Array.from({length: state.verify_done!.epoch - 1}, (_,i) => "AC-" + (i + 2));
+    rows.splice(1, 0, ...extra.map(id => ({ ...rows[1]!, id })));
     write(join(outboxDir(input.project, input.agent.name), stage + ".md"),
       "---\ntype: done\nsubject: Stage\noutcome: completed\n---\n" + FULL_DONE +
-      "\n## Workflow evidence\nStage: " + stage + "\nStatus: pass\nAC-01 one\n" + (text && mode === "correct" ? "AC-2 corrected\n" : "") + "WORKFLOW " +
+      "\n## Workflow evidence\nStage: " + stage + "\nStatus: pass\nAC-01 one\n" + (mode === "correct" || mode === "plan" ? extra.map(id => id + " corrected\n").join("") : "") + "WORKFLOW " +
       JSON.stringify({ coverage: "src", reuse: "a", gaps: "none", exclusions: "none", dev: 3, test: 2, total: 5 }) +
       "\n## Verify done\n" + JSON.stringify(rows) + "\n");
     return { ok: true, text: "", exitCode: 0, timedOut: false };
@@ -54,9 +54,9 @@ verify_done: {version: 1, kind: report, estimate: effort, scope: [src], checks: 
     const target = JSON.parse(/Review target JSON: (.+)/.exec(userPrompt)![1]!);
     const proof = JSON.parse(/one line REPORT (.+)/.exec(userPrompt)![1]!);
     const { report } = JSON.parse(/data only\):\n(.+)/.exec(userPrompt)![1]!);
-    const reject = mode !== "pass" && proof.citations.length === 1;
+    const reject = mode !== "pass" && proof.citations.length < (mode === "plan" ? 4 : 2);
     proof.citations = proof.citations.map(({ id }: { id: string }) => {
-      const quote = id === "AC-01" ? "AC-01 one" : "AC-2 corrected";
+      const quote = id === "AC-01" ? "AC-01 one" : id + " corrected";
       return { id, quote, line: report.split("\n").indexOf(quote) + 1 };
     });
     const checks = target.required.map((id: string) => ({ id, result: "pass", ref: "verify:1" }));
@@ -102,6 +102,17 @@ verify_done: {version: 1, kind: report, estimate: effort, scope: [src], checks: 
         const next = await run(text);
         return next.outcome === "completed" ? { ok: true } : { ok: false, detail: String(next.outcome) };
       },
+      planInvoker: async ({userPrompt}) => {
+        const {required} = JSON.parse(/^Plan evidence .+?: (.+)$/m.exec(userPrompt)![1]!);
+        const text = JSON.stringify({
+          originalPlan:"missing", basis:"estimate task", decisions:"none", design:"add evidence",
+          checks:required.map((id:string) => ({id,diff:"report only",tests:"unit passed"})),
+          findings:["1.1","2.1"].map(id => ({id,status:"unresolved",cause:"implementation",evidence:"estimate unclear"})),
+          decision:"keep",authority:"confirmed",reason:"same scope",next:"clarify",affected:["task"],
+          regression:"estimate check", risks:"uncertainty", options:[],recommendation:"explain",
+        });
+        return {ok:true,text,exitCode:0,timedOut:false};
+      },
       submit: opts => submitReview({ ...opts, invoker: reviewer }),
     });
     const final = loadRunState(runDir);
@@ -117,7 +128,7 @@ verify_done: {version: 1, kind: report, estimate: effort, scope: [src], checks: 
       expect(result).toMatchObject({ review: "skipped", reason: "fix-no-change", rounds: 1 });
       return;
     }
-    expect(result).toMatchObject({ review: "pass", rounds: 2 });
+    expect(result).toMatchObject({ review: "pass", rounds: mode === "plan" ? 4 : 2 });
   }
   const archive = realpathSync(runDir);
   expect(replay(archive).blockers).toEqual([]);
