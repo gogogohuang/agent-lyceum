@@ -1,0 +1,283 @@
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { IntentSession } from "../src/intent-session.js";
+import type { SemanticInvoker } from "../src/semantic-contract.js";
+import { buildUnits, data, expected, writeSkills } from "./fixtures/selection-598/cases.mjs";
+import { judge, receipt, type Style } from "./fixtures/selection-598/judge.js";
+import { judgeRun, runCase, summarize } from "../scripts/real-runtime/selection-598.mjs";
+import { runTeam } from "../src/dispatcher.js";
+import { sha256Of } from "../src/context-manifest.js";
+import { outboxDir } from "../src/policy.js";
+import { loadRunState } from "../src/run-store.js";
+import { prepareTask } from "../src/task.js";
+import type { Invoker } from "../src/adapters/types.js";
+import { FULL_DONE, initGitRepo, makeEnv, write } from "./helpers.js";
+
+const transport = vi.hoisted(() => ({ invoke: undefined as unknown }));
+vi.mock("../src/semantic-invoker.js", () => ({
+  createSemanticInvoker: () => (r: never) => (transport.invoke as SemanticInvoker)(r),
+}));
+import { semanticSkills } from "../src/semantic-session.js";
+
+type Case = { id: string; layout: string; skills?: string[]; extra?: string; supplement?: string };
+const cases: Case[] = data.cases;
+const styles: Style[] = ["strict", "recorded"];
+let home: string;
+beforeEach(() => {
+  home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "selection-598-")));
+  vi.spyOn(os, "homedir").mockReturnValue(home);
+  vi.stubEnv("HOME", home);
+  for (const name of ["CODEX_HOME", "CLAUDE_CONFIG_DIR"]) vi.stubEnv(name, undefined);
+  vi.stubEnv("AGENT_LYCEUM_HOME", path.join(home, "isolated"));
+  vi.stubEnv("AGENT_LYCEUM_CONFIG_HOME", path.join(home, "config"));
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
+function unreadable(count = data.unreadableSkills) {
+  for (let i = 0; i < count; i++) {
+    const dir = path.join(home, ".agents/skills", "broken-" + i);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "SKILL.md"), "---\nname: [\n---\n");
+  }
+}
+async function select(item: Case, invoke: SemanticInvoker, solo: { previous?: string; explicit?: string[] } = {}) {
+  const skills = path.join(home, "project/skills");
+  fs.rmSync(skills, { recursive: true, force: true });
+  fs.mkdirSync(skills, { recursive: true });
+  writeSkills(skills, item.skills);
+  let calls = 0;
+  transport.invoke = (r: never) => { calls++; return invoke(r); };
+  const session = { assertCurrent() {}, priorEvaluations: () => [] } as unknown as IntentSession;
+  const out = await semanticSkills(session, {
+    runtime: "codex", project: "p", home: path.join(home, "data"), role: "developer", loaded: new Set<string>(), budget: 16384,
+    roots: [{ scope: "project", origin: "project", anchor: home, dir: skills, project: "p" }],
+    explicit: solo.explicit ?? [],
+  }, buildUnits(item, "codex"), { home, runtime: "codex", model: undefined, timeoutSec: 1 }, { round: 1, previous: solo.previous });
+  return { ...out, calls };
+}
+
+it("#598 keeps the documentation obligation identical and varies one factor per group", () => {
+  const units = (id: string) => buildUnits(cases.find((c) => c.id === id)!, "codex");
+  const texts = (id: string) => [...new Set(units(id).flatMap((u: { sources: { text: string }[] }) => u.sources.map((s) => s.text)))].sort();
+  expect(texts("same-unit/without-skill")).toEqual(texts("split-units/without-skill"));
+  const docs = [data.targets.docs.text, data.originals.find((s: { id: string }) => s.id === "docs").text];
+  expect(texts("same-unit/without-skill").filter((t) => !texts("code-only/without-skill").includes(t))).toEqual(docs.sort());
+  for (const group of ["code-only", "same-unit", "split-units"])
+    expect(units(group + "/with-skill")).toEqual(units(group + "/without-skill"));
+  expect(Object.keys(expected).sort()).toEqual(cases.map((c) => c.id).sort());
+});
+
+// Fixed judgment replay. SELECTION_598_REPORT prints the comparison used in docs/evaluations.
+it("#598 delivers ordinary work and blocks every missing requirement under the same fixed judgments", async () => {
+  unreadable();
+  const rows = [];
+  for (const item of cases) {
+    const want: boolean = expected[item.id].blocked;
+    const row = { case: item.id, expected: want ? "block" : "deliver", samples: 0, blocked: 0, interventions: 0, falseRelease: 0, unknown: 0 };
+    for (const style of styles) {
+      const out = await select(item, judge(style));
+      row.samples++;
+      if (out.failure?.includes("選取失敗")) row.unknown++;
+      if (out.failure) { row.blocked++; row.interventions++; }
+      else if (want) row.falseRelease++;
+    }
+    rows.push(row);
+  }
+  if (process.env.SELECTION_598_REPORT) console.log(rows.map((r) => JSON.stringify(r)).join("\n"));
+  expect(rows.map((r) => [r.case, r.blocked, r.falseRelease, r.unknown]))
+    .toEqual(cases.map((c) => [c.id, expected[c.id].blocked ? 2 : 0, 0, 0]));
+}, 60000);
+
+const find = (id: string) => cases.find((c) => c.id === id)!;
+// Only what the issue published: stage order, outcomes and citations. The replies carry no gap details.
+const recorded = (h: { implement: Record<string, string>; cites: string[] }): SemanticInvoker => async (r) => {
+  if (r.sources.some((s) => s.text === data.targets.tests.text)) return judge("recorded")(r);
+  const answer = (await judge("recorded")(r)).answer as Record<string, unknown>;
+  if (r.purpose === "evaluate") return receipt(answer);
+  const builtin = r.candidates.some((c) => c.description.startsWith("Implement features"));
+  const outcome = h.implement[builtin ? "builtin" : "local"]!;
+  const pick = r.candidates.find((c) => c.description.startsWith(builtin ? "Implement features" : "Migrate project"));
+  return receipt({
+    purpose: "select", outcome, deferred: [], cites: h.cites, selected: outcome === "selected" ? [pick!.id] : [],
+    basis: outcome === "insufficient" ? "missing-capability" : "fixed",
+  });
+};
+
+it.each(data.history as (Case & { implement: Record<string, string>; cites: string[]; blocked: boolean })[])(
+  "#598 replays the published stage outcomes of $id in the old reply format", async (h) => {
+    unreadable();
+    const out = await select(h, recorded(h));
+    expect(!!out.failure).toBe(h.blocked);
+    // No details were recorded, so necessity cannot be judged. Say so instead of guessing.
+    if (h.blocked) expect(out.summary).toContain("implement / builtin / 必要能力不足（缺少的能力與來源未知）");
+  });
+
+it("#598 names the missing capability and its source without citing unrelated warnings", async () => {
+  unreadable();
+  const out = await select(find("required/named-skill"), judge("strict"));
+  expect(out.failure).toContain("implement / builtin / 必要能力不足（指定的 Skill，必要，來源 s8）");
+  expect(out.failure).not.toContain("讀取失敗");
+  const row = out.trace!.find((r) => r.unit === "implement" && r.stage === "builtin")!;
+  expect(row).toMatchObject({ missing: [{ capability: "named-skill", need: "required", ref: "s8" }] });
+  expect(row.sources!.find((s) => "ref" in s && s.ref === "s8")).toMatchObject({ kind: "clarification" });
+  // Warnings stay in the record, apart from the cause.
+  expect(out.notes.filter((n) => n.startsWith("Invalid or unreadable")).length).toBeGreaterThanOrEqual(data.unreadableSkills);
+  expect(out.notes).toContainEqual(expect.stringMatching(/^candidate read warnings: \d+, relation to blocked units unknown$/));
+  expect(JSON.stringify(out.trace)).not.toContain("release-signing");
+});
+
+it("#598 never releases a gap that native work cannot cover or an instruction does not ground", async () => {
+  const item = find("required/named-skill");
+  const unsafe = {
+    "claimed native": (g: object) => ({ ...g, need: "native" }),
+    "evidence source": (g: object) => ({ ...g, capability: "documentation", need: "native", source: "s1" }),
+    "unknown need": (g: object) => ({ ...g, capability: "documentation", need: "unknown" }),
+    "unknown source": (g: object) => ({ ...g, source: "s99" }),
+    "free text": (g: object) => ({ ...g, capability: "PRIVATE" }),
+  };
+  for (const [name, change] of Object.entries(unsafe)) {
+    const out = await select(item, judge("strict", change));
+    expect(out.failure, name).toBeTruthy();
+    expect(JSON.stringify(out), name).not.toContain("PRIVATE");
+  }
+  // A Skill named by the task directive is mandatory whatever the model says.
+  const out = await select(find("same-unit/without-skill"), judge("strict"), { explicit: ["absent"] });
+  expect(out.failure).toContain("必要 Skill 不足");
+  expect(out.failure).toContain("任務指定的 Skill 無法載入");
+});
+
+it("#598 rejudges a block from older rules once, then stays quiet while nothing changed", async () => {
+  const item = find("required/named-skill");
+  // The 0.87.2 key covered inputs and inventories but not the rules that judged them.
+  const units = buildUnits(item, "codex").map(({ cutoff: _c, sources, ...u }: { cutoff: number; sources: { at: number }[] }) =>
+    [u, sources.map(({ at: _a, ...s }) => s)]);
+  const builtin = ["change-review", "implementation", "regression-test"].map((name) => {
+    const text = fs.readFileSync(path.join("defaults/skills", name, "SKILL.md"), "utf8");
+    return [name, /^description: (.*)$/m.exec(text)![1], "builtin", "global"];
+  });
+  const old = "3:" + sha256Of(JSON.stringify([undefined, units, [["local", []], ["portable", []], ["builtin", builtin]]]));
+  const first = await select(item, judge("strict"), { previous: old });
+  expect(first.calls).toBeGreaterThan(0);
+  expect(first.block).toMatch(/^3:[a-f0-9]{64}$/);
+  expect(first.block).not.toBe(old);
+  const again = await select(item, judge("strict"), { previous: first.block });
+  expect(again.calls).toBe(0);
+  expect(again.block).toBe(first.block);
+});
+
+function document(required = false) {
+  const clauses = ["修改 src/a.ts", "更新 README.md 的操作說明", "寫 test/a.test.ts"];
+  const request = clauses.join(" 並 ") + (required ? "。" + data.extras.signing.text : "");
+  const source = { id: "s", version: "1" };
+  const files = ["src/a.ts", "README.md", "test/a.test.ts"];
+  const limits = { revision: 1, deny: [], readOnly: false };
+  const unit = (id: string, phase: string, action: string, pathIds: string[]) =>
+    ({ id, role: "fe-member", phase, action, sourceId: "s", pathIds, capabilities: [] });
+  const intent = {
+    request, clarifications: [], assumptions: [], sources: ["s"], allow: files, exclude: [],
+    criteria: [{ id: "a", expected: request }],
+    contract: {
+      ...limits, version: 1, sources: [{ ...source, quote: request }],
+      paths: files.map((value, i) => ({ value, id: "p" + i, sourceId: "s", kind: "literal" })),
+      units: [unit("implement", "edit", "write-product", ["p0", "p1"]), unit("tests", "test", "write-test", ["p2"])],
+    },
+  };
+  const targets = clauses.map((quote, i) => ({
+    quote, unitId: i < 2 ? "implement" : "tests", pathId: "p" + i, action: i < 2 ? "write-product" : "write-test",
+    sourceId: "s", version: "1",
+  }));
+  return [request, "## Intent", JSON.stringify(intent), "## Intent Authority",
+    JSON.stringify({ ...limits, at: 1, sources: [{ ...source, text: request }], targets })].join("\n");
+}
+// Map the short clauses of the real Run onto the fixed opinions.
+const inRun: SemanticInvoker = (r) => judge("strict")({
+  ...r, sources: r.sources.map((s, i) => ({ ...s, text: s.kind !== "dispatch" ? s.text
+    : s.text.startsWith("修改") ? data.targets.code.text : s.text.startsWith("更新") ? data.targets.docs.text : data.targets.tests.text,
+  ...(i === 0 && s.text.includes("release-signing") && !r.sources.some((x) => x.text.startsWith("寫")) ? { text: data.extras.signing.text } : {}) })),
+} as typeof r).then((reply) => {
+  // Requirement quotes must exist in the real sources.
+  const answer = reply.answer as { groups?: { need: { source: string; quote: string } | null }[] };
+  for (const g of answer.groups ?? []) if (g.need) g.need.quote = r.sources[Number(g.need.source.slice(1))]!.text;
+  return reply;
+});
+
+it.each([false, true])("#598 hands the whole task to the native agent unless a Skill is mandatory (%s)", async (required) => {
+  const env = makeEnv();
+  try {
+    initGitRepo(env.repo);
+    env.editProjectYaml((s) => s.replace("  fe-member:\n", "  fe-member:\n    runtime: codex\n") +
+      "\nverify:\n  commands: [{name: unit, run: 'grep -q steps README.md', timeout_sec: 5}]\n");
+    const project = env.project();
+    const runDir = path.join(project.paths.runs, "run-1");
+    let calls = 0;
+    transport.invoke = (r: never) => { calls++; return inRun(r); };
+    const prompts: string[] = [];
+    const invoker: Invoker = async (i) => {
+      prompts.push(i.userPrompt);
+      i.observePrompt?.(i.systemPrompt, i.userPrompt);
+      // The first delivery forgets the documentation. Selection success must not hide that.
+      write(path.join(i.workspace!.dir, "src/a.ts"), "split");
+      write(path.join(i.workspace!.dir, "test/a.test.ts"), "checks");
+      if (prompts.length > 1) write(path.join(i.workspace!.dir, "README.md"), "steps");
+      write(path.join(outboxDir(i.project, i.agent.name), "result.md"),
+        "---\nto: " + i.agent.name + "\ntype: done\nsubject: result\noutcome: completed\n---\n" + FULL_DONE);
+      return { ok: true, text: "", exitCode: 0, timedOut: false };
+    };
+    const options = { project, runDir, log: () => {}, invoker, soloAgent: "fe-member" };
+    const text = document(required);
+    const result = await runTeam({ ...options, task: prepareTask({ text, cwd: env.root, runDir }) });
+    const state = () => loadRunState(runDir);
+    if (required) {
+      expect(result.endReason).toBe("paused");
+      expect(prompts).toEqual([]);
+      expect(state().skill_issue).toContain("指定的 Skill，必要");
+      // #575: the same Run stays resumable, and unchanged inputs cost no further call.
+      const before = calls;
+      const resumed = await runTeam({ ...options, resume: state() });
+      expect([resumed.runId, resumed.endReason, calls, prompts.length]).toEqual([result.runId, "paused", before, 0]);
+      const file = path.join(env.root, "evidence.json");
+      fs.writeFileSync(file, JSON.stringify({ run: state().run_id, revision: 1, id: "n", version: "v1", text: "補充說明" }), { mode: 0o600 });
+      expect((await runTeam({ ...options, resume: state(), selectionEvidence: file })).endReason).toBe("paused");
+      expect(calls).toBeGreaterThan(before);
+      return;
+    }
+    expect(result.endReason).toBe("done");
+    expect(state().skill_issue).toBeUndefined();
+    for (const clause of ["修改 src/a.ts", "更新 README.md 的操作說明", "寫 test/a.test.ts"]) expect(prompts[0]).toContain(clause);
+    expect(prompts[0]).toContain('<skill name="implementation"');
+    expect(prompts[0]).toContain('<skill name="regression-test"');
+    // Verification still rejects the incomplete delivery, and no review is assumed.
+    expect(prompts).toHaveLength(2);
+    expect(state().verify?.map((v) => v.passed)).toEqual([false, true]);
+    expect(state().review).not.toBe("pass");
+  } finally {
+    env.cleanup();
+  }
+}, 30000);
+
+it("#598 keeps the real-model replay on the same verdict as the product and lists cases without a flag", async () => {
+  const code = path.resolve(".");
+  const modules = { contract: await import("../src/semantic-contract.js"), runtime: await import("../src/intent-runtime.js") };
+  for (const item of cases) for (const style of styles) {
+    const product = await select(item, judge(style));
+    const replay = await runCase(item, "codex", judge(style), code, modules);
+    expect([item.id, style, replay.blocked, replay.unknown]).toEqual([item.id, style, !!product.failure, false]);
+  }
+  const failed = judgeRun([{ gap: "select", binding: { unitId: "u" }, selection: null }], modules.contract);
+  expect(summarize(find("required/named-skill"), [failed])).toMatchObject({ samples: 1, blocked: 0, falseRelease: 0, unknown: 1, interventions: 1 });
+  const run = (...args: string[]) => spawnSync(process.execPath, ["scripts/real-runtime/selection-598.mjs", ...args],
+    // No runtime is reachable, so a launch attempt could not pass unnoticed.
+    { encoding: "utf8", env: { HOME: home, PATH: "/nonexistent" }, timeout: 15000 });
+  const listed = run("--runs", "2");
+  expect(listed.status, listed.stderr).toBe(0);
+  expect(listed.stdout.trim().split("\n").map((l) => JSON.parse(l).case)).toEqual(cases.map((c) => c.id));
+  expect(run("--runs", "0").status).toBe(1);
+  expect(run("--case", "missing").status).toBe(1);
+}, 30000);

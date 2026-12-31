@@ -11,6 +11,7 @@ import { requireRuntimeAccess } from "./runtime-access.js";
 import {
   evaluationReply,
   evaluationRequest,
+  selectionAnswer,
   selectionReply,
   selectionRequest,
   semanticModel,
@@ -44,7 +45,13 @@ function instructions(purpose: SemanticRequest["purpose"]) {
         "For replace use a fresh ID and the prior being replaced only for an actual change justified by a citation from that record’s newEvidence. Never replace for an alternative method. " +
         "For uncertain identity use uncertain with fresh id and null prior. For nonrequired groups set requirement null. " +
         "Use need null when no passage states it and for every other mode. Only need.quote may quote content. Otherwise one ID per group: prohibited for explicit exclusions or unauthorized use, unrelated for methods outside this unit without a prohibition (even if all are unrelated, use classified), never use legacy forbidden, optional for helpful but unnecessary, deferred pending later evidence, unknown if indeterminate. If all unknown or no_match return empty groups and corresponding outcome."
-      : "Select only clearly useful skills now, one per equivalent set. Defer ambiguous or premature candidates. Return disjoint selected and deferred IDs. If any necessary capability is missing, even with a partial match, return insufficient with both arrays empty. After expansion reconsider the entire cumulative list and select all needed skills again. Use selected only when sufficient, deferred when waiting. For other outcomes leave both arrays empty.",
+      : "Select only clearly useful skills now, one per equivalent set. Defer ambiguous or premature candidates. Return disjoint selected and deferred IDs. " +
+        "The assigned agent already reads and edits any authorized file, including code, tests, configuration and documentation, investigates, reviews and runs checks. " +
+        "Skills only add methods. Work the agent can do itself needs no skill, whatever its file type or how it is split into units, so the lack of a matching skill for it is not a missing capability. " +
+        "A capability is missing only when an instruction makes a particular skill, method, tool, access or qualification mandatory and no candidate supplies it, or when you cannot tell whether one is mandatory. " +
+        "List each in missing with capability (implementation, testing, documentation, verification, investigation, review, named-skill for a mandated skill or method, external-access, domain-expertise, other), " +
+        "source (the instruction stating it, not evidence) and need: required if mandatory, unknown if you cannot tell, native only if the agent can do it itself. Never call mandated or uncertain work native. " +
+        "If any missing entry is required or unknown, even with a partial match, return insufficient with deferred empty and matching IDs in selected. Otherwise native entries never justify insufficient. Use an empty missing array when nothing is missing. After expansion reconsider the entire cumulative list and select all needed skills again. Use the selected outcome only when sufficient, deferred when waiting. For no_match and unknown leave both ID arrays empty.",
   ].join("\n");
 }
 
@@ -141,7 +148,7 @@ function decode(stdout: string, model: SemanticReceipt["model"], purpose: Semant
       raw = result.structured_output;
     }
   }
-  const schema = purpose === "evaluate" ? evaluationReply : selectionReply;
+  const schema = purpose === "evaluate" ? evaluationReply : selectionAnswer;
   return { ...receipt, answer: schema.safeParse(raw).data ?? null };
 }
 

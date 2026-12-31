@@ -1,4 +1,4 @@
-import { decideSemantics, type SemanticResult, type SemanticSnapshot, type SemanticInvoker } from "./semantic-contract.js";
+import { decideSemantics, selectionOutcome, SELECTION_RULES, type SemanticResult, type SemanticSnapshot, type SemanticInvoker } from "./semantic-contract.js";
 import { sha256Of } from "./context-manifest.js";
 import { scopeApproved } from "./intent-session.js";
 import path from "node:path";
@@ -235,7 +235,7 @@ export async function prepareSemanticMethods(
   // exhausts them, while an unknown decision can stop at an earlier stage.
   const order = ["local", "portable", "builtin"] as const;
   const fingerprint = () => inventories.size + ":" + sha256Of(JSON.stringify([
-    retry?.model, units.map(({ cutoff: _time, sources, ...u }) => [u, sources.map(({at: _at, ...source}) => source)]),
+    SELECTION_RULES, retry?.model, units.map(({ cutoff: _time, sources, ...u }) => [u, sources.map(({at: _at, ...source}) => source)]),
     [...inventories].map(([stage, headers]) => [stage, headers.map(h => [h.name, h.summary, h.origin, h.scope])]),
   ]));
   if (retry?.previous) {
@@ -248,6 +248,7 @@ export async function prepareSemanticMethods(
   for (const unit of units) {
     const history = [...prior];
     let previousSize = -1;
+    let picks: [string, { header: ResolvedSkill; version: string | null }][] = [];
     for (const stage of order) {
       const headers = inventory(stage);
       // Skip repeated judgments when expansion adds no candidates.
@@ -276,20 +277,19 @@ export async function prepareSemanticMethods(
       plans.push(plan);
       results.push(result);
       const choice = result.selection;
-      notes.push([unit.unitId, stage, choice?.outcome ?? result.gap].join(" / "));
+      const outcome = selectionOutcome(result);
+      notes.push([unit.unitId, stage, outcome ?? result.gap].join(" / "));
       // No match applies only to this inventory. A partial match also needs
       // another stage, but deferral and uncertainty must not widen discovery.
-      if (choice?.outcome === "no_match" || choice?.outcome === "insufficient") continue;
-      for (const id of choice?.selected ?? []) {
+      // Work the agent covers itself still deserves a look at every method.
+      picks = outcome === "insufficient" ? [] : (choice?.selected ?? []).map((id) => {
         const index = Number(id.slice(1));
         const header = headers[index]!;
-        chosen.set(header.name, {
-          header,
-          version: candidates[index]!.version,
-        });
-      }
-      break;
+        return [header.name, { header, version: candidates[index]!.version }];
+      });
+      if (outcome !== "no_match" && outcome !== "insufficient" && choice?.outcome !== "insufficient") break;
     }
+    for (const [name, pick] of picks) chosen.set(name, pick);
   }
   if (retry && inventories.size) retry.key = fingerprint();
   return { results, plans, stages, roots, chosen };

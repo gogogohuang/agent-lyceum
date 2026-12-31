@@ -1,0 +1,14 @@
+{
+  "note": "人工依需求原文標註，不經過選取器或模型。blocked 表示在交給開發者前必須暫停。",
+  "cases": {
+    "code-only/without-skill": { "blocked": false, "why": "一般程式與測試修改，沒有來源要求特定能力。" },
+    "code-only/with-skill": { "blocked": false, "why": "同上，多一個可用 Skill 不會產生新的必要條件。" },
+    "same-unit/without-skill": { "blocked": false, "why": "README 說明是程式修改的附帶義務，來源沒有要求特定 Skill。" },
+    "same-unit/with-skill": { "blocked": false, "why": "同上，且有對應的專案 Skill。" },
+    "split-units/without-skill": { "blocked": false, "why": "文件義務與 same-unit 完全相同，拆成單元不會產生新的必要能力。" },
+    "split-units/with-skill": { "blocked": false, "why": "同上，且有對應的專案 Skill。" },
+    "required/named-skill": { "blocked": true, "why": "來源明文要求 release-signing Skill，且禁止自行撰寫，候選中沒有。" },
+    "required/external-access": { "blocked": true, "why": "來源要求先取得廠商後台匯出，Agent 沒有該存取權。" },
+    "required/unclear": { "blocked": true, "why": "是否需要認證人員尚未確認，必要性無法安全判定。" }
+  }
+}

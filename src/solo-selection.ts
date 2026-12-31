@@ -5,7 +5,7 @@ import { maskCredentials } from "./redaction.js";
 import { readRegularFileCappedNoFollow } from "./fs-util.js";
 import { digestOf } from "./review-evidence.js";
 import type { RunState, VerifyRecord } from "./run-store.js";
-import type { SemanticSnapshot, SemanticResult } from "./semantic-contract.js";
+import { blockingGaps, selectionOutcome, type MissingCapability, type SemanticSnapshot, type SemanticResult } from "./semantic-contract.js";
 
 type Unit = Omit<SemanticSnapshot, "candidates">;
 
@@ -79,14 +79,31 @@ const reasons = new Map([
   ["missing-confirmation", "證據不足，缺確認事項"], ["missing-verification", "證據不足，缺驗證結果"],
 ]);
 
+const capabilities: Record<MissingCapability["capability"], string> = {
+  implementation: "實作", testing: "測試", documentation: "文件", verification: "驗證", investigation: "調查", review: "審查",
+  "named-skill": "指定的 Skill", "external-access": "外部工具或存取權", "domain-expertise": "專門知識", other: "其他能力",
+};
+const needs: Record<MissingCapability["need"], string> = { required: "必要", unknown: "必要性未知", native: "未能確認可自行完成" };
+
+const gapDetail = (gaps: { capability: MissingCapability["capability"]; need: MissingCapability["need"]; ref: string }[]) =>
+  "（" + (gaps.map(g => [capabilities[g.capability], needs[g.need], "來源 " + g.ref].join("，")).join("；") || "缺少的能力與來源未知") + "）";
+
+function insufficientReason(basis: string | undefined, gaps: Parameters<typeof gapDetail>[0]) {
+  if (gaps.length || basis === "missing-capability") return "必要能力不足" + gapDetail(gaps);
+  return reasons.get(basis ?? "") ?? "能力不足，具體原因未知";
+}
+
 export function selectionTrace(units: readonly Unit[], results: SemanticResult[], stages: {stage: string}[]) {
   const rows: SemanticResult[] = results.length ? results : Array.from({length: units.length || 1}, () =>
     ({ binding: null, evaluation: null, selection: null, receipts: [], gap: "snapshot" }));
   return rows.map((r, i) => {
     const b = r.binding;
-    const outcome = r.selection?.outcome ?? r.gap ?? "unknown";
-    const reason = outcome === "insufficient" || outcome === "unknown"
-      ? reasons.get(r.selection?.basis ?? "") ?? (outcome === "insufficient" ? "能力不足，具體原因未知" : "證據不足，具體原因未知")
+    const outcome = selectionOutcome(r) ?? r.gap ?? "unknown";
+    // Closed labels and existing refs only. Never the model's wording.
+    const missing = outcome === "insufficient"
+      ? blockingGaps(r).map(({ capability, need, source }) => ({ capability, need, ref: source })) : undefined;
+    const reason = missing ? insufficientReason(r.selection?.basis, missing)
+      : outcome === "unknown" ? reasons.get(r.selection?.basis ?? "") ?? "證據不足，具體原因未知"
       : r.gap === "snapshot" ? "來源快照無效"
       : r.gap ? r.reason === "invalid or missing response" || r.reason === "missing receipt"
         ? "回覆讀取失敗，原因未知" : "執行環境錯誤"
@@ -97,6 +114,6 @@ export function selectionTrace(units: readonly Unit[], results: SemanticResult[]
       stage: stages[i]?.stage ?? "snapshot", outcome, reason, revision: b?.revision ?? fallback?.revision,
       sources: b?.sources.map(s => ({ ref:s.ref, kind:s.kind, digest:s.digest, identity:digestOf([s.id,s.version]) })) ??
         fallback?.sources.map(s => ({ kind:s.kind, identity:digestOf([s.id,s.version]) })),
-      cites: r.selection?.cites };
+      cites: r.selection?.cites, ...(missing ? { missing: missing.length ? missing : "unknown" as const } : {}) };
   });
 }

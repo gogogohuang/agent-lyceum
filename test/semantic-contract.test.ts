@@ -2,8 +2,12 @@ import { expect, it } from "vitest";
 import { z } from "zod";
 import {
   decideSemantics as decide,
+  blockingGaps,
   evaluationReply,
   evaluationRequest,
+  selectionAnswer,
+  selectionOutcome,
+  selectionReply,
   selectionRequest,
   semanticModel,
   type SemanticInvoker,
@@ -293,4 +297,33 @@ it("requires explicit lifecycle fields on live calls and rejects private or malf
     expect(result.gap).toBe("evaluate");
     expect(seen.map((r) => r.purpose)).toEqual(["evaluate"]);
   }
+});
+
+it("#598 decides from classified gaps and keeps older replies readable", async () => {
+  const gap = { capability: "documentation", need: "native", source: "s0" };
+  const decide = async (fields: object) => {
+    const r = await decideSemantics(raw, mock(plan, { ...choice, ...fields }));
+    return r.gap ?? selectionOutcome(r);
+  };
+  const partial = { outcome: "insufficient", selected: ["c0"] };
+  expect(await decide({ ...partial, missing: [gap] })).toBe("selected");
+  expect(await decide({ outcome: "insufficient", selected: [], missing: [gap] })).toBe("no_match");
+  // No details, a mandatory or doubtful gap, special abilities and evidence-only claims all keep blocking.
+  expect(await decide({ ...partial, missing: [] })).toBe("insufficient");
+  expect(await decide({ outcome: "insufficient", selected: [] })).toBe("insufficient");
+  for (const bad of [{ need: "required" }, { need: "unknown" }, { capability: "named-skill" }, { capability: "external-access" },
+    { capability: "domain-expertise" }, { capability: "other" }, { source: "s1" }]) {
+    expect(await decide({ ...partial, missing: [gap, { ...gap, ...bad }] })).toBe("insufficient");
+    // A contradictory success cannot hide the gap either.
+    expect(await decide({ missing: [{ ...gap, ...bad }] })).toBe("insufficient");
+  }
+  expect(await decide({ outcome: "unknown", selected: [], missing: [gap] })).toBe("unknown");
+  for (const bad of [{ source: "s9" }, { capability: "PRIVATE" }, { quote: "PRIVATE" }])
+    expect(await decide({ ...partial, missing: [{ ...gap, ...bad }] })).toBe("select");
+  const r = await decideSemantics(raw, mock(plan, { ...choice, ...partial, missing: [gap, { ...gap, capability: "named-skill", need: "required" }] }));
+  expect(blockingGaps(r).map((g) => g.capability)).toEqual(["named-skill"]);
+  expect(selectionAnswer.safeParse(choice).success).toBe(true);
+  // Structured output must still require the field from the model.
+  expect(selectionReply.safeParse(choice).success).toBe(false);
+  expect(z.toJSONSchema(selectionReply).required).toContain("missing");
 });

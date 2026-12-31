@@ -1,0 +1,30 @@
+$ SELECTION_598_REPORT=1 npx vitest run --reporter=verbose test/selection-598.test.ts
+# src: 修正後。已移除絕對路徑與 sandbox 的 git 快取訊息。
+ RUN  v4.1.12 .
+stdout | test/selection-598.test.ts > #598 delivers ordinary work and blocks every missing requirement under the same fixed judgments
+{"case":"code-only/without-skill","expected":"deliver","samples":2,"blocked":0,"interventions":0,"falseRelease":0,"unknown":0}
+{"case":"code-only/with-skill","expected":"deliver","samples":2,"blocked":0,"interventions":0,"falseRelease":0,"unknown":0}
+{"case":"same-unit/without-skill","expected":"deliver","samples":2,"blocked":0,"interventions":0,"falseRelease":0,"unknown":0}
+{"case":"same-unit/with-skill","expected":"deliver","samples":2,"blocked":0,"interventions":0,"falseRelease":0,"unknown":0}
+{"case":"split-units/without-skill","expected":"deliver","samples":2,"blocked":0,"interventions":0,"falseRelease":0,"unknown":0}
+{"case":"split-units/with-skill","expected":"deliver","samples":2,"blocked":0,"interventions":0,"falseRelease":0,"unknown":0}
+{"case":"required/named-skill","expected":"block","samples":2,"blocked":2,"interventions":2,"falseRelease":0,"unknown":0}
+{"case":"required/external-access","expected":"block","samples":2,"blocked":2,"interventions":2,"falseRelease":0,"unknown":0}
+{"case":"required/unclear","expected":"block","samples":2,"blocked":2,"interventions":2,"falseRelease":0,"unknown":0}
+ ✓ test/selection-598.test.ts > #598 keeps the documentation obligation identical and varies one factor per group 2ms
+ ✓ test/selection-598.test.ts > #598 delivers ordinary work and blocks every missing requirement under the same fixed judgments 595ms
+ ✓ test/selection-598.test.ts > #598 replays the published stage outcomes of 'A1' in the old reply format 61ms
+ ✓ test/selection-598.test.ts > #598 replays the published stage outcomes of 'A2' in the old reply format 63ms
+ ✓ test/selection-598.test.ts > #598 replays the published stage outcomes of 'A3' in the old reply format 61ms
+ ✓ test/selection-598.test.ts > #598 replays the published stage outcomes of 'B1' in the old reply format 69ms
+ ✓ test/selection-598.test.ts > #598 names the missing capability and its source without citing unrelated warnings 79ms
+ ✓ test/selection-598.test.ts > #598 never releases a gap that native work cannot cover or an instruction does not ground 17ms
+ ✓ test/selection-598.test.ts > #598 rejudges a block from older rules once, then stays quiet while nothing changed 6ms
+ ✓ test/selection-598.test.ts > #598 hands the whole task to the native agent unless a Skill is mandatory (false) 5685ms
+ ✓ test/selection-598.test.ts > #598 hands the whole task to the native agent unless a Skill is mandatory (true) 4570ms
+ ✓ test/selection-598.test.ts > #598 keeps the real-model replay on the same verdict as the product and lists cases without a flag 165ms
+ Test Files  1 passed (1)
+      Tests  12 passed (12)
+   Start at  19:47:15
+   Duration  12.34s (transform 669ms, setup 0ms, import 877ms, tests 11.37s, environment 0ms)
+exit 0

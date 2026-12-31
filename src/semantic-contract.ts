@@ -177,24 +177,37 @@ export const evaluationReply = legacyReply
     groups: z.array(legacyGroup.safeExtend({ requirement: requirement.nullable() })).max(256),
   })
   .refine((r) => r.groups.every((g) => g.mode === "required" || (!g.need && !g.requirement)));
-export const selectionReply = z
-  .strictObject({
-    purpose: z.literal("select"),
-    outcome: z.enum(["selected", "deferred", "no_match", "insufficient", "unknown"]),
-    selected: ids,
-    deferred: ids,
-    basis,
-    cites,
-  })
-  .refine(
-    (r) =>
-      bounded(r) &&
-      unique([...r.selected, ...r.deferred]) &&
-      (r.outcome === "selected" ? r.selected.length > 0 : !r.selected.length) &&
-      (!r.deferred.length || r.outcome === "selected" || r.outcome === "deferred"),
-  );
+/** Bump when the select instructions or selectionOutcome change what blocks. A block
+ * recorded under other rules is then judged again instead of being replayed. */
+export const SELECTION_RULES = 2;
+const nativeWork = ["implementation", "testing", "documentation", "verification", "investigation", "review"] as const;
+/** A closed vocabulary. Diagnostics may persist it, unlike the model's explanation. */
+export const missingCapability = z.strictObject({
+  capability: z.enum([...nativeWork, "named-skill", "external-access", "domain-expertise", "other"]),
+  need: z.enum(["required", "unknown", "native"]),
+  source: sourceId,
+});
+export type MissingCapability = z.infer<typeof missingCapability>;
+const selectionFields = z.strictObject({
+  purpose: z.literal("select"),
+  outcome: z.enum(["selected", "deferred", "no_match", "insufficient", "unknown"]),
+  selected: ids,
+  deferred: ids,
+  basis,
+  cites,
+});
+const consistent = (r: z.infer<typeof selectionFields>, partial: boolean) =>
+  bounded(r) &&
+  unique([...r.selected, ...r.deferred]) &&
+  (r.outcome === "selected" ? r.selected.length > 0 : !r.selected.length || (partial && r.outcome === "insufficient")) &&
+  (!r.deferred.length || r.outcome === "selected" || r.outcome === "deferred");
+export const selectionReply = selectionFields
+  .extend({ missing: z.array(missingCapability).max(32) })
+  .refine((r) => consistent(r, true));
+/** Replies recorded before missing existed stay readable, with the gap unknown. */
+export const selectionAnswer = z.union([selectionReply, selectionFields.refine((r) => consistent(r, false))]);
 export type SemanticEvaluation = z.infer<typeof legacyReply> | z.infer<typeof evaluationReply>;
-export type SemanticSelection = z.infer<typeof selectionReply>;
+export type SemanticSelection = z.infer<typeof selectionAnswer>;
 
 export const semanticModel = z.enum(["gpt-6.3-astra", "claude-opus-5-6"]);
 export const semanticUsage = z.strictObject({
@@ -269,6 +282,32 @@ export type SemanticResult = {
   gap: "snapshot" | "evaluate" | "select" | null;
 };
 
+// Undefined when the reply gave no details, which is not the same as no gap.
+function missingCapabilities(s: SemanticSelection | null): readonly MissingCapability[] | undefined {
+  return s && "missing" in s ? s.missing : undefined;
+}
+// The agent covers a gap itself only for ordinary work that an instruction asks for.
+// A named method, outside access or an ungrounded claim is never native.
+function coveredNatively(gap: MissingCapability, binding: SemanticBinding | null) {
+  const source = binding?.sources.find((s) => s.ref === gap.source);
+  return gap.need === "native" && nativeWork.some((name) => name === gap.capability) && !!source && source.kind !== "evidence";
+}
+/** Gaps that the agent cannot be shown to cover itself. */
+export function blockingGaps({ selection, binding }: Pick<SemanticResult, "selection" | "binding">) {
+  return (missingCapabilities(selection) ?? []).filter((gap) => !coveredNatively(gap, binding));
+}
+/** The outcome that decides expansion, delivery and blocking. The model classifies each gap,
+ * this rule decides. Without details an insufficient reply stays insufficient. */
+export function selectionOutcome(
+  result: Pick<SemanticResult, "selection" | "binding">,
+): SemanticSelection["outcome"] | undefined {
+  const s = result.selection;
+  if (!s || !missingCapabilities(s)?.length || s.outcome === "unknown") return s?.outcome;
+  if (blockingGaps(result).length) return "insufficient";
+  if (s.outcome !== "insufficient") return s.outcome;
+  return s.selected.length ? "selected" : "no_match";
+}
+
 /** One invocation per unit and decision point. Null means no usable answer,
  * never permission to fall back to inferred facts or widen discovery. */
 export async function decideSemantics(
@@ -325,9 +364,9 @@ export async function decideSemantics(
     }
     evaluation = freeze(expected);
     gap = "select";
-    const choice = selectionReply.parse(await ask(selectionRequest.parse({ ...view, purpose: "select" })));
+    const choice = selectionAnswer.parse(await ask(selectionRequest.parse({ ...view, purpose: "select" })));
     if (
-      !choice.cites.every((id) => evidence.has(id)) ||
+      ![...choice.cites, ...(missingCapabilities(choice) ?? []).map((gap) => gap.source)].every((id) => evidence.has(id)) ||
       ![...choice.selected, ...choice.deferred].every((id) => known.has(id))
     )
       throw Error("invalid choice");

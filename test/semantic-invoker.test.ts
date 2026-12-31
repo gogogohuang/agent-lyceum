@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
@@ -7,7 +8,7 @@ import { withPrivateLibrary } from "../src/config.js";
 import { runInvocation } from "../src/process-runner.js";
 import { TRUSTED } from "../src/schema.js";
 import { executable, loginLaunch } from "../src/semantic-auth.js";
-import type { SemanticRequest } from "../src/semantic-contract.js";
+import { SELECTION_RULES, type SemanticRequest } from "../src/semantic-contract.js";
 import { createSemanticInvoker } from "../src/semantic-invoker.js";
 import { trustedLaunch } from "../src/semantic-trusted.js";
 
@@ -182,7 +183,13 @@ it.each([options, claude])(
         expect(system).toContain("cumulative");
         expect(system.includes("need.quote")).toBe(!index);
         if (!index) expect(schema.properties.groups.items.required).toContain("need");
-        if (index) expect(system).toContain("insufficient with both arrays empty");
+        if (index) {
+          expect(system).toContain("needs no skill, whatever its file type");
+          expect(system).toContain("If any missing entry is required or unknown, even with a partial match, return insufficient");
+          expect(schema.required).toContain("missing");
+          // Changing these instructions requires bumping SELECTION_RULES, then this pair.
+          expect([SELECTION_RULES, createHash("sha256").update(system).digest("hex")]).toEqual([2, "6a33023902b45c08b5904afc39e1b14db72ad334e1e7389a2d4d83bc32ccd61a"]);
+        }
         expect(system).not.toContain("SESSION_SECRET");
         expect(system).not.toContain("private assessment");
         if (codex) {
