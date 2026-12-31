@@ -95,7 +95,7 @@ node scripts/real-runtime/selection-598.mjs --runtime codex --runs 5 --allow-mod
 SELECTION_598_REPORT=1 npx vitest run test/selection-598.test.ts
 ```
 
-`before.txt` 是修改 `src` 前的輸出（11 項中 7 項失敗），`after.txt` 是目前版本的輸出（31 項通過）。首次修正後曾以當時的測試檔在 9c36dd14 重跑，逐組次數與 `before.txt` 相同。之後判定者、案例與預期值都沒有修改。
+`before.txt` 是修改 `src` 前的輸出（11 項中 7 項失敗），`after.txt` 是目前版本的輸出（32 項通過）。首次修正後曾以當時的測試檔在 9c36dd14 重跑，逐組次數與 `before.txt` 相同。之後判定者、案例與預期值都沒有修改。
 
 ## 獨審第 1 輪修正
 
@@ -139,7 +139,17 @@ SELECTION_598_REPORT=1 npx vitest run test/selection-598.test.ts
 - 修前腳本只看選取結果，部分匹配漏選必要方法、超出預算與指定 Skill 未送達都誤計為放行。現在改為呼叫產品入口。
 - `replay-sides.txt` 以固定判定者對 9c36dd14 與目前版本執行同一個腳本。兩側逐組次數與上方「固定判定回放」的表格相同。
 
+## 大型來源的修正
+
+`review-5-before.txt` 是補測後、尚未修改 `src` 時的輸出。修正後逐組次數不變。
+
+- 實作前的必要群組檢查原本讀取保存用的計畫。計畫上限為 64 KiB，來源筆數多時，加上摘要就會超過，必要群組隨之被替換為 unknown，已選到但沒有載入的方法因此放行。
+- 現在直接核對已通過驗證的原始 evaluation，不受計畫大小影響。能力與來源的診斷也取自同一份資料。
+- 測試使用 256 筆短來源，先確認計畫中已沒有必要群組，再驗證預算不足與放行時漏選都會阻擋、輸入不變的續跑不呼叫模型，以及方法已送達時照常放行。
+
 ## 已知限制
+
+來源大到計畫無法保存必要群組時，執行後的送達檢查與腳本的 `omittedRequired` 仍讀取計畫，因此看不到被一般回覆略過的必要方法。這是 9c36dd14 的既有行為，計畫的大小規則在授權範圍外的 `src/intent-expectation.ts`。目前九組案例的來源都遠小於上限。
 
 evaluation 判為 required 的方法，若被一般的 `selected`、`no_match` 或 `deferred` 回覆略過，Solo 仍會進入實作，執行後才由送達檢查標為未完成。這是 9c36dd14 的既有行為，由授權範圍外的 `test/semantic-integration.test.ts` 與 `test/intent-blind.test.ts` 固定。
 

@@ -25,7 +25,7 @@ vi.mock("../src/semantic-invoker.js", () => ({
 }));
 import { semanticSkills, skillDelivery } from "../src/semantic-session.js";
 
-type Case = { id: string; layout: string; skills?: string[]; extra?: string; supplement?: string };
+type Case = { id: string; layout: string; skills?: string[]; extra?: string; supplement?: string; records?: number };
 const cases: Case[] = data.cases;
 const styles: Style[] = ["strict", "recorded"];
 let home: string;
@@ -366,6 +366,34 @@ it("#598 accepts an equivalent method and blocks a required one that a released 
   expect(omitted.failure).toContain("implement / delivery / 必要 Skill 未載入（實作，未被選取，來源 s6）");
   // One blocked unit is enough, and the delivered one is not blamed.
   expect(omitted.failure).not.toContain("tests / delivery");
+});
+
+it("#598 still blocks an undelivered required method when the sources outgrow the stored plan", async () => {
+  const base = find("same-unit/without-skill");
+  const most = Math.max(...buildUnits(base, "codex").map((u) => u.sources.length));
+  const item = { ...base, records: 256 - most };
+  const required = (out: Awaited<ReturnType<typeof select>>) => out.plans!.flatMap((p) => p.groups).filter((g) => g.mode === "required");
+  // The premise: a valid snapshot whose plan no longer holds what the evaluation requires.
+  const fits = await select(item, judge("strict"));
+  expect(fits.failure).toBeUndefined();
+  expect(required(fits)).toEqual([]);
+  expect(required(await select(base, judge("strict")))).not.toEqual([]);
+  expect(fits.sources.map((s) => s.id).sort()).toEqual(["skill:implementation", "skill:regression-test"]);
+  // A chosen method that did not load blocks for a released reply and for a plain one, with the same details as a small unit.
+  for (const invoke of [judge("strict"), answer(/^(Implement features|Write regression)/)]) {
+    const small = await select(item, invoke, { budget: 1 });
+    expect(small.failure).toContain("implement / delivery / 必要 Skill 未載入（實作，載入失敗，來源 s6）");
+    expect(small.failure).toContain("tests / delivery / 必要 Skill 未載入（測試，載入失敗，來源 s6）");
+    const again = await select(item, invoke, { budget: 1, previous: small.block });
+    expect([again.calls, again.block]).toEqual([0, small.block]);
+    expect((await select(item, invoke, { previous: small.block })).failure).toBeUndefined();
+    expect((await select(item, invoke, { budget: 1, loaded: ["implementation", "regression-test"] })).failure).toBeUndefined();
+    expect((await select(item, invoke, { budget: 1, deny: ["write-product", "write-test"] })).failure).toBeUndefined();
+  }
+  // So does a required method that a released reply leaves out. The replay counts both.
+  expect((await select(item, omits)).failure).toContain("implement / delivery / 必要 Skill 未載入（實作，未被選取，來源 s6）");
+  expect(await replay({ ...item, budget: 1 }, judge("strict"))).toMatchObject({ blocked: true, unknown: false });
+  expect(await replay(item, omits)).toMatchObject({ blocked: true, unknown: false });
 });
 
 it("#598 rejudges a load failure when the chosen method is repaired", async () => {

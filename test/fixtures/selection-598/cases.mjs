@@ -22,6 +22,8 @@ export function buildUnits(item, runtime, now = 1000) {
       // An extra condition belongs to the product work, never to the separate test unit.
       ...(item.extra && unitId !== "tests" ? [source(item.extra, data.extras[item.extra])] : []),
       ...(item.supplement ? [{ kind: "evidence", id: "supplement:order", version: "v1", at: now - 1, text: item.supplement }] : []),
+      // Many short records. Each is small, but its stored provenance is not.
+      ...Array.from({ length: item.records ?? 0 }, (_, i) => source("record:" + i, { kind: "evidence", text: "r" + i })),
     ],
   }));
 }

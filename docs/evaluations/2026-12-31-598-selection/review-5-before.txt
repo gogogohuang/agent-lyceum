@@ -1,0 +1,20 @@
+$ npx vitest run test/selection-598.test.ts -t 'outgrow|did not fit the budget|equivalent method'
+# src：0db1ec7e，大型來源的獨審意見修正前。已移除絕對路徑與 sandbox 的 git 快取訊息。
+ RUN  v4.1.12 .
+ ❯ test/selection-598.test.ts (32 tests | 1 failed | 29 skipped) 87ms
+   × #598 still blocks an undelivered required method when the sources outgrow the stored plan 32ms
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+ FAIL  test/selection-598.test.ts > #598 still blocks an undelivered required method when the sources outgrow the stored plan
+AssertionError: the given combination of arguments (undefined and string) is invalid for this assertion. You can use an array, a map, an object, a set, a string, or a weakset instead of a string
+ ❯ test/selection-598.test.ts:385:27
+    383|   for (const invoke of [judge("strict"), answer(/^(Implement features|…
+    384|     const small = await select(item, invoke, { budget: 1 });
+    385|     expect(small.failure).toContain("implement / delivery / 必要 Skill 未…
+       |                           ^
+    386|     expect(small.failure).toContain("tests / delivery / 必要 Skill 未載入（測…
+    387|     const again = await select(item, invoke, { budget: 1, previous: sm…
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+ Test Files  1 failed (1)
+      Tests  1 failed | 2 passed | 29 skipped (32)
+   Start at  22:20:33
+   Duration  837ms (transform 520ms, setup 0ms, import 683ms, tests 87ms, environment 0ms)

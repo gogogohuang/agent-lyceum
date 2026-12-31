@@ -48,17 +48,18 @@ export async function semanticSkills(
   // The same holds for a method that the evaluation requires, by the rule of skillDelivery. An
   // equivalent in the group is enough. A unit held by another gap never tried its methods. A plain
   // reply that omits one stays with the check after the call, a released insufficient does not.
+  // Read the validated evaluation itself. Its plan is a size-limited record that can lose the groups.
   const present = new Set([...input.loaded, ...auto.sources.map(s => s.id.slice(6))].map(name => "skill:" + name));
   const required = !solo ? [] : [...final.values()].flatMap(r => {
     const outcome = outcomeOf(r);
-    const plan = plans[auto.results.indexOf(r)];
-    if (r.gap || !plan || outcome === "insufficient" || outcome === "unknown") return [];
-    const picked = new Set(r.selection?.selected.map(id => "skill:" + r.binding?.candidates[Number(id.slice(1))]?.name));
-    return plan.groups.flatMap((group, i) => {
-      if (!unmet(group, present) || group.ids.every(id => denied(id.slice(6), r.binding?.candidates.find(c => "skill:" + c.name === id)?.scope))) return [];
-      const failed = group.ids.some(id => picked.has(id));
+    if (r.gap || outcome === "insufficient" || outcome === "unknown") return [];
+    const candidate = (id: string) => r.binding?.candidates[Number(id.slice(1))];
+    return (r.evaluation?.groups ?? []).flatMap(({ mode, ids }, i) => {
+      if (!unmet({ mode, ids: ids.map(id => "skill:" + candidate(id)?.name) }, present) ||
+        ids.every(id => denied(candidate(id)?.name ?? "", candidate(id)?.scope))) return [];
+      const failed = ids.some(id => r.selection?.selected.includes(id));
       return failed || r.selection?.outcome === "insufficient"
-        ? [{ failed, gap: requiredGap(r.binding?.unitId ?? "", failed ? "failed" : "unselected", plan.semantic?.needs?.[i]) }] : [];
+        ? [{ failed, gap: requiredGap(r.binding?.unitId ?? "", failed ? "failed" : "unselected", r.needs?.[i]) }] : [];
     });
   });
   const undelivered = absent.some(name => attempted.has(name)) || required.some(r => r.failed);
@@ -94,7 +95,7 @@ export async function semanticSkills(
   };
 }
 
-const unmet = (group: ReturnType<typeof semanticExpectation>["groups"][number], loaded: ReadonlySet<string>) =>
+const unmet = (group: Pick<ReturnType<typeof semanticExpectation>["groups"][number], "mode" | "ids">, loaded: ReadonlySet<string>) =>
   group.mode === "required" && !group.ids.some(id => loaded.has(id));
 
 // Check what reached the adapter, including substitutions within a required group.
