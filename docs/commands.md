@@ -51,7 +51,7 @@ With `--preset simple` it registers a ready-to-run Solo project instead. The opt
 
 Start a Solo or Team run using the project default. If an agent asks you something the run pauses; see [Answering questions](#answering-questions).
 
-**Solo dependency check.** With `verify.commands` configured, a writable Solo run checks its verification worktree before the first wake. Even with a matching lockfile, a package such as `web` can be missing a declared dependency such as `react`. Missing dependencies, a missing executable or a confirmed pnpm lockfile mismatch give `outcome: blocked` and `end_reason: paused`, with zero wakes. Run `status` for the missing items and suggested install directories relative to that worktree (`.` or, for example, `web`). An ancestor lockfile alone does not change the suggested install directory. Tools that may come from `PATH` (including `tsc` or `eslint` without evidence of a local provider), Yarn Plug'n'Play and unrelated checks such as `cargo test` produce warnings. If verification first prepares dependencies, as in `node -v && CI=1 npm ci && npm test` or `yarn --frozen-lockfile && yarn test`, the scanner warns that the resulting installation is unknown. An install after the test cannot clear an earlier blocker. A warning alone allows the run to proceed. Read-only runs and runs without verification commands skip the check.
+**Solo dependency check.** With `verify.commands` configured, a writable Solo run checks its verification worktree before the first wake. Even with a matching lockfile, a package such as `web` can be missing a declared dependency such as `react`. After any authorized repair, remaining missing dependencies, a missing executable or a confirmed pnpm lockfile mismatch give `outcome: blocked` and `end_reason: paused`, with zero wakes. Run `status` for the missing items and suggested install directories relative to that worktree (`.` or, for example, `web`). An ancestor lockfile alone does not change the suggested install directory. Tools that may come from `PATH` (including `tsc` or `eslint` without evidence of a local provider), Yarn Plug'n'Play and unrelated checks such as `cargo test` produce warnings. If verification first prepares dependencies, as in `node -v && CI=1 npm ci && npm test` or `yarn --frozen-lockfile && yarn test`, the scanner warns that the resulting installation is unknown. An install after the test cannot clear an earlier blocker. A warning alone allows the run to proceed. Read-only runs and runs without verification commands skip the check.
 
 If verification may install dependencies before use, even conditionally (for example, `test -d node_modules || npm ci; npm test`), the check warns and lets the run continue unless it finds another blocker. This includes possible installs through launchers, updates such as `pnpm up`, and links such as `ln -sfn -t . ../shared/node_modules`. The scanner also considers installs in `pretest` or `precheck` for npm, Yarn, pnpm and Bun. Whether the hook runs can depend on the version and settings. An install limited to `web` (`npm ci --prefix web`) leaves root dependencies subject to the check.
 
@@ -121,9 +121,19 @@ The agent's final reply is printed on stdout; everything else (progress, the cal
 
 If the agent has a `fallback` chain ([Fallback models](configuration.md#fallback-models)), a call falls back too, with the same kinds of failure as a run, but as a single shot: no retry on the same model, no wait, and its cooldowns end with the call. A failed call lists the models it tried in `result.md`.
 
+## status --dependencies
+
+These Skill options are documented here and omitted from general help. The read-only preview returns a `dependency-consent/1` response bound to the project and full run ID.
+
+When a Solo run pauses for installation, inspect `status --dependencies --task-id <run-id> -p <project> --json` using its full ID. Review the complete manager, version, registry and directory list. Only after explicit consent run `resume <run-id> -p <project> --approve-dependencies <token>`. A project grant lets later runs automatically repair missing locked packages before the first wake using `npm ci --ignore-scripts` or `pnpm install --frozen-lockfile --ignore-scripts`. Complete installations are left alone.
+
+For a dependency edit, inspect the direct and transitive changes and lock digests. A lock-only preview can resolve versions in private storage. Approve each proposal separately, including packages named in the task. Changed inputs invalidate the token. The dispatcher writes the approved lock and installs before processing pending completion on the original run.
+
+Check each directory’s `action` and `install` fields. Removing a package directory or editing an unmanaged fixture requires change consent only. A null policy grants no installation rights. If verification needs a new install root, approve its project scope first and review the separate change request next. To decline, leave the run paused. Restoring the original manifests and locks invalidates the proposal on resume. The dispatcher first reconciles any partial writes.
+
 ## resume
 
-For a dependency block, repair the installation manually in the retained verification worktree. Use `resume <run-id>` to check it again and continue the original task. Lyceum does not install dependencies.
+After a dependency block, use the same run ID to recheck the retained worktree.
 
 Set `dispatcher.quota_resume: { enabled: true }` in project.yaml to opt in. If every attempt failed with quota or rate limiting and a reset time is known (`resets 4pm (Asia/Taipei)` or `try again at 11:14 PM`, local time without a zone), the CLI waits until one minute after reset, up to six hours. The round limit still applies. Each run gets one pending retry in state.json. A manual resume takes it immediately.
 

@@ -28,6 +28,7 @@ import { realInvoker, type Invoker, type WakeResult } from "./adapters/index.js"
 import { projectForRun, resolveMemoryRetrievalSettings, type ResolvedAgent, type ResolvedProject } from "./config.js";
 import { agentForCandidate, candidatesFor, Cooldowns, defaultSleep, deferredAttempts, planAttempts, runWithFallback, type Candidate, type Tried } from "./fallback.js";
 import type { DispatcherSettings, VerifySettings } from "./schema.js";
+import { dependencyGate, reviewRepairInputs, verificationGap, repairNote, recheckProduct, type MissingProduct } from "./dependency-install.js";
 import { dependencyPreflight } from "./dependency-preflight.js";
 import { compareWithLastRejection, repeatAction, repeatStopNote, stoppedInSegment, withRepeatLabel } from "./repeat-detect.js";
 import { collectRequirements, inputDigest } from "./review-input.js";
@@ -392,7 +393,12 @@ export class RunSession {
   private readonly instanceCheck: (role: string, k: number) => string | undefined;
   private readonly log: ReturnType<typeof createRunLog>;
   private readonly guard: ProtectedGuard;
-  private readonly state: RunState;
+  // RunState preserves extension fields. Keep artifact failures outside verify
+  // so neither repeat detection nor rejection budgets see them.
+  private readonly state: RunState & {
+    dependency_checks?: { run: string; done: string; gap: MissingProduct; record: VerifyRecord }[];
+    pending_repair?: number;
+  };
   private endReason: EndReason | undefined;
   private doneMessage: RunSummary["doneMessage"];
   /** The lead's done file; it leaves the outbox only after the result and end state are stored. */
@@ -2571,8 +2577,41 @@ export class RunSession {
   }
 
 
+  private dependencyBlock?: string;
+  private dependenciesChecked = false;
+
+  private verificationTree() {
+    const { project, leadSpace, runDir } = this;
+    return {
+      cwd: must(leadSpace, "dependency worktree").dir, workspace: leadSpace,
+      home: runDir, repo: project.dir, projectRoot: project.paths.root,
+    };
+  }
+
+  private pendingRepair() {
+    const { state } = this;
+    return state.pending_repair === undefined ? undefined :
+      must(state.dependency_checks?.[state.pending_repair], "pending dependency verification");
+  }
+
+  private checkDependencies(initial: boolean) {
+    const { project, state, leadSpace, runDir } = this;
+    if (!leadSpace || this.wsMode !== "worktree" || project.solo !== "run" || state.review_target ||
+        this.intent?.root.intent.contract.readOnly || state.workflow?.name === "investigate" || this.evidence) return;
+    this.dependenciesChecked = true;
+    return dependencyGate({ ...this.verificationTree(),
+      repairing: !!this.pendingRepair(),
+      output: listAttempts(runDir).filter(a => a.status === "output_ready")
+        .flatMap(a => {
+          // Recovery can commit the claim while its attempt still says output_ready.
+          const claim = loadClaim(runDir, a.claim_id);
+          return claim.status === "output_ready" ? [a.id, ...claim.message_ids] : [];
+        }),
+      commands: project.verify?.commands.map(c => c.run) ?? [] }, initial);
+  }
+
   /** After a batch (or, on resume, before the first one): revert guarded edits, route mail, detect done / lead failure. */
-  private async settle(batch: ResolvedAgent[], results: WakeOutcome[]): Promise<void> {
+  private async settle(batch: ResolvedAgent[], results: WakeOutcome[], commitRecovered?: () => void): Promise<void> {
     const { say, runDir, project, log, state, guard, claims, attempts } = this;
     const violations = guard.check(batch);
     for (const v of violations) {
@@ -2608,10 +2647,34 @@ export class RunSession {
       }
       if (ws && results[i]?.ok) this.integrateMember(a, ws, id ?? `${a.name}-${state.rounds}`);
     });
+    // Keep output_ready intact. Recovery routes this exact batch only after
+    // the approved lock is installed and the retained worktree passes preflight.
+    if (state.rounds > 0 && !this.opts.signal?.aborted) {
+      const repair = this.pendingRepair();
+      if (repair && (!this.leadSpace || repair.run !== state.run_id || this.evidence || !project.verify?.commands.length)) {
+        this.dependencyBlock = "Pending dependency verification changed. Restore the approved checks or obtain fresh verification approval.";
+        this.endReason = "paused";
+        return;
+      }
+      this.dependencyBlock = this.checkDependencies(false);
+      if (this.dependencyBlock) {
+        say(this.dependencyBlock);
+        this.endReason = "paused";
+        return;
+      }
+    }
+    if (project.solo === "run" && state.rounds > 0) fault("dependencies:before-route");
     // Verdict-only correction is only for a never-reopened isolated run layout (stale-review-credit).
     const verdictRevisions = (state.reopened?.length ?? 0) === 0 && project.run?.layout === "run";
     this.intent?.assertCurrent();
     const route = routeOutboxes(project, this.routing(), verdictRevisions, this.intent?.root, this.intent?.pinTask);
+    const pending = this.pendingRepair();
+    if (pending && (!route.done || pending.done !== route.done.mailDigest ||
+        pending.record.source !== sourceIdOf(route.done.from, route.done.file))) {
+      this.dependencyBlock = "Pending dependency report changed. Restore the original report before resume.";
+      this.endReason = "paused";
+      return;
+    }
     if (this.intent) for (const d of route.delivered) {
       const claim = claims.get(d.from);
       if (claim && d.type === "reply" && d.to === project.lead) this.intent.link(d.id, claim.id, d.from);
@@ -2759,7 +2822,11 @@ export class RunSession {
     if (gate?.record) verified = { record: gate.record, cwd: this.leadSpace?.dir ?? project.dir };
     else if (route.done && completed && project.verify && project.verify.commands.length > 0) {
       const v = await this.verifyDone(route.done, project.verify);
-      if (v.kind === "cancelled") {
+      if (v.kind === "repair") {
+        this.dependencyBlock = v.note;
+        this.endReason = "paused";
+        say(v.note);
+      } else if (v.kind === "cancelled") {
         // No verdict: the done stays in the outbox (routed again on resume); the rest of this settle still runs.
         route.done = undefined;
         contract = undefined;
@@ -2780,6 +2847,10 @@ export class RunSession {
     const handedOff = (from: string, t: SentTopic) => {
       const w = [...state.wakes].reverse().find((x) => x.agent === from);
       if (w) {
+        // A recovered Solo wake may already have saved its done topic before
+        // claim archival was interrupted. Keep verification live on replay.
+        if (!batch.length && this.dependenciesChecked && t.type === "done" &&
+            w.sent?.some(sent => sent.type === t.type && sent.to === t.to && sent.subject === t.subject)) return;
         w.sent ??= [];
         w.sent.push(t);
       }
@@ -2818,6 +2889,10 @@ export class RunSession {
       log("rejected", r);
     }
     if (route.done) {
+      // Like a live batch, consume the checked input before publishing the
+      // final report. A stop while archiving it leaves the done file intact.
+      if (this.dependenciesChecked) commitRecovered?.();
+      if (this.dependencyBlock) return;
       const handoffIdx = sharedIndex(project);
       const nowShared = handoffIdx && this.sharedAtStart !== undefined ? readIndex(handoffIdx) : undefined;
       if (nowShared !== undefined && nowShared === this.sharedAtStart) {
@@ -2999,7 +3074,7 @@ export class RunSession {
    * `rejected`: sent back to the lead (the done file is set aside); `cancelled`: no verdict, the done file stays in the outbox.
    * The commands are `project.verify` as loaded when this process started (project.yaml is not read again during a run).
    */
-  private async verifyDone(done: NonNullable<RouteResult["done"]>, verify: VerifySettings): Promise<{ kind: "cancelled" } | { kind: "rejected" } | { kind: "passed" | "exhausted"; record: VerifyRecord; cwd: string; failure?: { note: string } }> {
+  private async verifyDone(done: NonNullable<RouteResult["done"]>, verify: VerifySettings): Promise<{ kind: "repair"; note: string } | { kind: "cancelled" } | { kind: "rejected" } | { kind: "passed" | "exhausted"; record: VerifyRecord; cwd: string; failure?: { note: string } }> {
     const { say, runDir, project, log, state } = this;
     const cwd = this.leadSpace?.dir ?? project.dir;
     const source = sourceIdOf(done.from, done.file);
@@ -3012,6 +3087,20 @@ export class RunSession {
       } catch (error) {
         say(`  cannot bind verification to requirements: ${String(error)}`);
       }
+    }
+    const pending = this.pendingRepair();
+    if (pending) {
+      assertDoneMail(done, pending.done);
+      const status = recheckProduct(this.verificationTree(), pending.gap);
+      if (!diffHash) return { kind: "repair", note: "Cannot verify the pending worktree identity." };
+      const before = evidenceDigest([pending.record.diff_hash, pending.record.input_digest, pending.record.commands_digest]);
+      const after = evidenceDigest([diffHash, input_digest, evidenceDigest(verify.commands)]);
+      if (status === "changed") {
+        return { kind: "repair", note: "Dependency verification inputs changed. Restore the locked package, target and project approval before resume." };
+      }
+      const note = reviewRepairInputs(this.verificationTree(), pending.gap, before, after, status === "missing");
+      if (note) return { kind: "repair", note };
+      if (status === "missing") return { kind: "repair", note: repairNote(pending.gap) };
     }
     say(`  verifying ${project.lead}'s done: ${verify.commands.map((c) => c.name).join(", ")}`);
     if (this.evidence) assertDoneMail(done);
@@ -3048,6 +3137,29 @@ export class RunSession {
       ...(!state.solo_agent || input_digest ? { commands_digest: evidenceDigest(verify.commands) } : {}),
       ...(input_digest ? { input_digest } : {}),
     };
+    const failedCheck = out.failed;
+    if (this.dependenciesChecked && diffHash && state.solo_agent && !out.passed && failedCheck &&
+        failedCheck.exit !== null && failedCheck.exit !== 0 && !failedCheck.timed_out && !failedCheck.error) {
+      const gap = verificationGap(this.verificationTree(), out.tails[failedCheck.name] ?? "");
+      if (gap) {
+        assertDoneMail(done);
+        record.commands_digest = evidenceDigest(verify.commands);
+        this.state.dependency_checks ??= [];
+        const checks = this.state.dependency_checks;
+        this.state.pending_repair = checks.push({ run: state.run_id, done: done.mailDigest, gap, record }) - 1;
+        fault("dependencies:before-repair");
+        this.saveState();
+        fault("dependencies:after-repair");
+        return { kind: "repair", note: repairNote(gap) };
+      }
+    }
+    if (pending && out.passed) {
+      assertDoneMail(done, pending.done);
+      const checked = recheckProduct(this.verificationTree(), pending.gap);
+      if (checked === "missing" || checked === "changed" || diffHash !== await workingTreeHash(project, this.leadSpace))
+        return { kind: "repair", note: "Dependency verification inputs changed during verification. Recheck and resume." };
+    }
+    delete this.state.pending_repair;
     if (state.solo_agent && !out.passed && out.failed) {
       const signal = failureSignal(out.tails[out.failed.name] ?? "");
       if (signal) record.selection_signal = signal;
@@ -3378,10 +3490,21 @@ export class RunSession {
       if ([...this.unresolvedEffects.values()].some(p => p.claim.id === c.id)) continue;
       say(`  ${c.agent}'s unfinished wake-up is redone: its ${c.message_ids.length} message(s) stay unread`);
     }
-    await this.settle([], []);
+    let consumed = false;
+    const consume = () => {
+      if (consumed) return;
+      this.consumeRecovered(rec.ready);
+      consumed = true;
+    };
+    await this.settle([], [], consume);
+    if (!this.dependencyBlock) consume();
+  }
+
+  private consumeRecovered(ready: ClaimRecord[]) {
+    const { runDir, project, runId, log } = this;
     // Wake-ups that had finished before the crash: their output is routed now, so their input is consumed.
     // Skip append is after commitClaim completes (spec 33 T6): a kill between committed and append leaves a gap.
-    commitReadyBatch(runDir, rec.ready, project.paths.inboxRoot, c => {
+    commitReadyBatch(runDir, ready, project.paths.inboxRoot, c => {
       emitWakeSkipBestEffort({
         runDir,
         build: () =>
@@ -3407,11 +3530,14 @@ export class RunSession {
 
     const { say, runId, runDir, wsMode, log, state, opts } = this;
     let project = this.project;
-    let dependencyBlock: string | undefined;
-    if (project.solo === "run" && state.rounds === 0 && project.verify?.commands.length &&
+    let dependencyBlock = this.dependencyBlock;
+    if (project.solo === "run" && state.rounds === 0 &&
         !this.intent?.root.intent.contract.readOnly && !state.review_target && state.workflow?.name !== "investigate" &&
         !opts.signal?.aborted && !this.endReason) {
-      const check = dependencyPreflight(this.leadSpace?.dir ?? project.dir, project.verify.commands.map(c => c.run));
+      const problem = this.checkDependencies(!!project.verify?.commands.length);
+      const check = project.verify?.commands.length
+        ? dependencyPreflight(this.leadSpace?.dir ?? project.dir, project.verify.commands.map(c => c.run)) : { block: undefined, warning: undefined };
+      if (problem) check.block = [check.block, problem].filter(Boolean).join(" ");
       if (check.warning) this.note(check.warning);
       if (check.block) {
         dependencyBlock = check.block;
@@ -3483,6 +3609,14 @@ export class RunSession {
         this.endReason = "wake_limit";
         break;
       }
+      if (state.rounds > 0) {
+        dependencyBlock = this.checkDependencies(false);
+        if (dependencyBlock) {
+          say(dependencyBlock);
+          this.endReason = "paused";
+          break;
+        }
+      }
       this.batchSpaces = {};
       const members = batch.filter((a) => a.name !== project.lead);
       if (wsMode === "worktree" && members.length) {
@@ -3525,6 +3659,7 @@ export class RunSession {
       leadWasLast = awake.some((a) => a.name === project.lead);
       if (awake.some((a) => a.name !== project.lead)) nudged = false;
       await this.settle(awake, results);
+      dependencyBlock = this.dependencyBlock;
       if (!this.endReason && opts.signal?.aborted) this.endReason = "cancelled";
     }
 

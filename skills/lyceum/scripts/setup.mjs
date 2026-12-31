@@ -7,7 +7,7 @@ import { defaultHome, guardOuter, invocation, resolveCli } from "./cli-bootstrap
 import { checkedPath, Refusal } from "./project.mjs";
 
 const [op, ...args] = process.argv.slice(2);
-const result = { schema: "lyceum-skill/1", ok: false, op: op === "detect" ? "setup.detect" : "setup.apply", home: null, project: null, run_id: null, name: null, cli: null };
+const result = { schema: "lyceum-skill/1", ok: false, op: op === "dependencies" ? "setup.dependencies" : op === "detect" ? "setup.detect" : "setup.apply", home: null, project: null, run_id: null, name: null, cli: null };
 const guidance = {
   usage: "Check setup options and supply a trusted absolute CLI argv or use the default source.",
   inside_worker: "Use setup from the outer Host outside worker directories.",
@@ -26,7 +26,8 @@ function fail(code) {
 
 function init(handle, argv) {
   const flags = new Set([...handle.help.matchAll(/^\s*(?:-\w, )?(--[a-z-]+)\b/gm)].map(m => m[1]));
-  if (argv.some(a => a.startsWith("--") && !flags.has(a))) fail("unsupported_cli");
+  // The internal preview is negotiated by its response schema, outside public help.
+  if (argv.some(a => a.startsWith("--") && !flags.has(a) && !(op === "dependencies" && a === "--dependencies"))) fail("unsupported_cli");
   const { file, args, cwd, env } = invocation(handle, argv);
   const reply = spawnSync(file, args, {
     cwd, env, shell: false, encoding: "utf8", timeout: 60000, killSignal: "SIGKILL", stdio: ["ignore", "pipe", "ignore"],
@@ -42,10 +43,10 @@ function init(handle, argv) {
 
 async function setup() {
   guardOuter();
-  if (!["detect", "apply"].includes(op)) fail("usage");
+  if (!["detect", "apply", "dependencies"].includes(op)) fail("usage");
   const str = { type: "string" };
   const { values: v } = parseArgs({ args, options: {
-    home: str, dir: str, name: str, project: str, developer: str, reviewer: str,
+    home: str, dir: str, run: str, name: str, project: str, developer: str, reviewer: str,
     "cli-json": str, "approve-local-commit": str, "accept-runtime-access": { type: "boolean" },
   } });
   const home = v.home || defaultHome();
@@ -61,6 +62,31 @@ async function setup() {
   const dir = checkedPath(v.dir ?? process.cwd());
   const raw = v["cli-json"] ?? process.env.LYCEUM_CLI_JSON;
   const command = raw === undefined ? undefined : JSON.parse(raw);
+  if (op === "dependencies") {
+    if (!result.project || !v.run || v.run.startsWith("-") || pin || acceptRuntimeAccess) fail("usage");
+    const handle = await resolveCli({ cwd: dir, home: result.home, command, help: ["status"] });
+    try {
+      result.cli = handle.cli;
+      result.run_id = v.run;
+      const preview = init(handle, ["status", "--dependencies", "--task-id", v.run, "--project", result.project, "--json"]);
+      const policy = preview.policy;
+      const reviewOnly = preview.kind === "change" && policy === null &&
+        Array.isArray(preview.changes) && preview.changes.length > 0 && preview.changes.every(c => c?.install === false);
+      if (preview.schema !== "dependency-consent/1" || preview.project !== result.project || preview.run_id !== v.run ||
+          preview.approved !== false || !/^[a-f0-9]{64}$/.test(preview.token) ||
+          (!reviewOnly && (!["npm", "pnpm"].includes(policy?.manager) ||
+          (policy.pin !== undefined && (typeof policy.pin !== "string" ||
+            policy.pin.split("+")[0] !== policy.manager + "@" + policy.version ||
+            !/^[a-z]+@\d+\.\d+\.\d+(?:\+sha(?:224\.[a-f0-9]{56}|256\.[a-f0-9]{64}|384\.[a-f0-9]{96}|512\.[a-f0-9]{128}))?$/.test(policy.pin))) ||
+          !/^\d+\.\d+\.\d+$/.test(policy.version) || policy.registry !== "https://registry.npmjs.org/" ||
+          !Array.isArray(policy.directories) || !policy.directories.length ||
+          !policy.directories.every(dir => typeof dir === "string" && /^(?:\.|[\w-]+(?:\/[\w-]+)*)$/.test(dir)))) ||
+          !["project", "change"].includes(preview.kind) || !Array.isArray(preview.changes)) fail("unsupported_cli");
+      result.data = preview;
+    } finally { handle.close(); }
+    return;
+  }
+  if (v.run !== undefined) fail("usage");
   const argv = ["init","--preset","managed","--dir",dir,"--json"];
   if (result.project !== null) argv.push("--name",result.project);
   for (const key of ["developer","reviewer"]) if (v[key] !== undefined) argv.push("--"+key,v[key]);

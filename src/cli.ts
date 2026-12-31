@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { dependencyConsent } from "./dependency-install.js";
 import { requestPause } from "./run-pause.js";
 import { withRecoveredModels } from "./recovery-models.js";
 import { previewDrafts } from "./draft-preview.js";
@@ -389,7 +390,7 @@ function reportRun(summary: RunSummary, runDir: string): never {
 const firstLine = (t: string): string => t.trim().split("\n")[0]!.trim();
 
 /** Take the lock and continue a run; the lock is released when it stops (also when it stops because it waits for answers). */
-async function continueRun(pr: ResolvedProject, dir: string, runId: string, followup?: { text: string }, reviewLease?: ProjectLease, expected?: RunState, allowWakes?: { agent: string; extra: number; reason: string }, maxRounds?: MaxRoundsRequest, localReceipt?: string, selectionEvidence?: string): Promise<RunSummary> {
+async function continueRun(pr: ResolvedProject, dir: string, runId: string, followup?: { text: string }, reviewLease?: ProjectLease, expected?: RunState, allowWakes?: { agent: string; extra: number; reason: string }, maxRounds?: MaxRoundsRequest, localReceipt?: string, selectionEvidence?: string, approveDependencies?: string): Promise<RunSummary> {
   const planned = loadRunState(dir);
   // Where the run works is decided (from its state) before the lock is taken, and handed to the session as is.
   const plan = planWorkspace(pr, planned);
@@ -408,6 +409,13 @@ async function continueRun(pr: ResolvedProject, dir: string, runId: string, foll
     }
     // Under the lock, so the starter that may still hold it is never raced: an unsent start is taken back here, a started run must still be on its branch.
     if (state.workspace_mode === "checkout") assertCheckoutResumable(pr.dir, dir, state);
+    if (approveDependencies !== undefined) {
+      try {
+        dependencyConsent(dir, pr.paths.root, pr.dir, approveDependencies);
+      } catch {
+        throw new Error("No matching dependency request. Inspect the paused run again.");
+      }
+    }
     console.log(`Project ${pr.name} — repo ${pr.dir}`);
     if (followup) console.log(`Reopening run ${runLabel(state)} (follow-up ${(state.reopened?.length ?? 0) + 1}): ${firstLine(followup.text)}`);
     else console.log(`Resuming run ${runLabel(state)} (${state.end_reason ?? "interrupted"}) at round ${roundsLabel(state.rounds, maxRounds?.value ?? roundLimit(state, pr.dispatcher.max_rounds))}: ${state.task_summary}`);
@@ -692,7 +700,7 @@ async function waitQuota(pr: ResolvedProject, dir: string, ticket: QuotaTicket, 
   return resumeCommand(ticket.runId, undefined, { project: pr.name, due: ticket.dueAt, assumeDefaults });
 }
 
-const resumeCommand = async (runArg: string | undefined, textArg: string | undefined, opts: { selectionEvidence?: string; localReceipt?: string; project?: string; taskFile?: string; answer?: boolean; edit?: boolean; assumeDefaults?: boolean; waitQuota?: boolean; cancelQuota?: boolean; due?: string; allowWakes?: string; maxRounds?: string; reason?: string; detach?: boolean; json?: boolean }): Promise<never> => {
+const resumeCommand = async (runArg: string | undefined, textArg: string | undefined, opts: { approveDependencies?: string; selectionEvidence?: string; localReceipt?: string; project?: string; taskFile?: string; answer?: boolean; edit?: boolean; assumeDefaults?: boolean; waitQuota?: boolean; cancelQuota?: boolean; due?: string; allowWakes?: string; maxRounds?: string; reason?: string; detach?: boolean; json?: boolean }): Promise<never> => {
     try {
       await detachIfAsked("resume", opts, runArg);
       const maxRounds = parseMaxRounds(opts.maxRounds, opts.reason);
@@ -726,6 +734,9 @@ const resumeCommand = async (runArg: string | undefined, textArg: string | undef
         if (!found) fail("No unfinished run to resume. Start one with: agent-lyceum run \"<task>\"", 1, { code: "run_not_found" });
       }
       const { dir, state } = found!;
+      if (opts.approveDependencies !== undefined && (query !== state.run_id || text !== undefined || !opts.project ||
+          !state.solo_agent || state.end_reason !== "paused" || opts.selectionEvidence || opts.localReceipt || opts.answer || opts.waitQuota || opts.cancelQuota))
+        fail("Dependency approval requires the project and full paused Solo run ID without a follow-up.");
       if (opts.selectionEvidence !== undefined && (query !== state.run_id || text !== undefined || !state.skill_issue ||
           !state.solo_agent || state.end_reason !== "paused" || opts.localReceipt || opts.answer || opts.waitQuota || opts.cancelQuota))
         fail("Selection evidence requires the exact paused Solo run with a Skill issue, without a follow-up.");
@@ -819,7 +830,7 @@ const resumeCommand = async (runArg: string | undefined, textArg: string | undef
             process.exit(3);
           }
         }
-        const summary = await continueRun(pr, dir, state.run_id, reopen ? { text: text! } : undefined, undefined, state, allowWakes, maxRounds, opts.localReceipt, opts.selectionEvidence);
+        const summary = await continueRun(pr, dir, state.run_id, reopen ? { text: text! } : undefined, undefined, state, allowWakes, maxRounds, opts.localReceipt, opts.selectionEvidence, opts.approveDependencies);
         return await driveRun(pr, dir, summary, !!opts.assumeDefaults);
       });
     } catch (e) {
@@ -840,6 +851,8 @@ program
   .option("--assume-defaults", "if the run waits for answers, use the suggested answer for every unanswered question that has one")
   .option("--wait-quota", "restore a pending one-shot quota wait after restart")
   .option("--cancel-quota", "cancel a pending quota resume")
+  // Skill protocol. The versioned status preview advertises support for this option.
+  .addOption(new Option("--approve-dependencies <token>").hideHelp())
   .option("--selection-evidence <file>", "provide a private versioned source for blocked Solo selection only")
   .option("--local-receipt <receipt>", "verify an independently reconciled local Solo result without replay")
   .option("--allow-wakes <agent=n>", "approve n more dispatches for an agent that reached its wake limit (needs --reason)")
@@ -1441,6 +1454,7 @@ program
   .description("Show agents, unread mail and the last run")
   .option("-p, --project <name>")
   .option("--task-list [project]", "list every task (run) of the project with its id and state")
+  .addOption(new Option("--dependencies").hideHelp())
   .option("--draft-preview <who>", "read agent drafts with exact --task-id and --json")
   .option("--task-id <id>", "show everything about one task (run): every wake and its result")
   .option("--monitor", "keep the page open and refresh it (Ctrl-C to quit)")
@@ -1454,8 +1468,20 @@ program
   .option("--no-open", "with --web: do not open a browser")
   .option("--exit-with-parent", "with --web: stop when the launching process goes away (parent exit, closed stdout) and print the URL as the first stdout line")
   .option("--allow-host <name>", "with --web on a loopback address: also accept this Host name (repeatable)", (value: string, previous: string[]) => [...previous, value], [] as string[])
-  .action(async (opts: { project?: string; taskList?: string | boolean; taskId?: string; draftPreview?: string; monitor?: boolean; interval: string; json?: boolean; watch?: boolean; heartbeat: string; web?: boolean; port: string; host: string; open?: boolean; exitWithParent?: boolean; allowHost: string[] }) => {
+  .action(async (opts: { project?: string; taskList?: string | boolean; taskId?: string; dependencies?: boolean; draftPreview?: string; monitor?: boolean; interval: string; json?: boolean; watch?: boolean; heartbeat: string; web?: boolean; port: string; host: string; open?: boolean; exitWithParent?: boolean; allowHost: string[] }) => {
     try {
+      if (opts.dependencies) {
+        if (!opts.project || !opts.taskId || !opts.json || opts.taskList || opts.draftPreview !== undefined || opts.watch || opts.web || opts.monitor)
+          return fail("Dependency inspection requires --project, --task-id <full-id> and --json without other status modes.");
+        const pr = loadProject(opts.project);
+        const { dir, state } = findRun(pr, opts.taskId);
+        if (opts.taskId !== state.run_id || !state.solo_agent || state.end_reason !== "paused") fail("Expected the full paused Solo run ID.");
+        console.log(JSON.stringify({
+          schema: "dependency-consent/1", project: pr.name, run_id: state.run_id,
+          ...dependencyConsent(dir, pr.paths.root, pr.dir),
+        }));
+        return;
+      }
       if (opts.draftPreview !== undefined) {
         if (!opts.taskId || !opts.json || opts.taskList || opts.watch || opts.web || opts.monitor || opts.exitWithParent || opts.open === false) {
           return fail("Local draft preview requires --task-id <full-id> --json without other status modes.");

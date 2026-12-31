@@ -476,3 +476,19 @@ It is not a token or money budget and guarantees no spending cap: the cost of a 
 
 - `claude --advisor`: `claude --help` of the local claude 2.1.310 lists no such flag.
 - "JEV": not found in the repo or the CLI, so it cannot be verified.
+
+## Worktree installation approval
+
+A writable Solo run can request a separate grant in the project's Data directory, `dependency-install.json`. It binds the registered checkout, manager (npm or pnpm), exact version, registry (`https://registry.npmjs.org/`) and relative directories such as `.` and `web`. Inspect the request with `status --dependencies` before approving. A verification pin or runtime consent grants no installation rights. A changed manager, version or expanded scope requires a new grant.
+
+Use independent npm v2/v3 or pnpm v9 lockfiles and Git-ignored, untracked, unlinked `node_modules`. Custom registry configuration, workspaces with shared lockfiles, non-registry sources, Yarn and Bun are unsupported. Installation stages a private copy of the inputs with lifecycle scripts disabled. Only the resulting modules and explicitly approved lock updates go into the run worktree. The run's `install.jsonl` records fixed argument arrays, exit codes and elapsed milliseconds. An incomplete installation is retried on resume.
+
+An explicit `packageManager` pin is part of the grant. Keep the full Corepack hash suffix. A hashed install needs the matching Corepack cache entry on the host. Corepack downloads are disabled. Changing the policy, pin, registry or directory scope invalidates a pending plan. A shared-lock child can be reviewed without installing there. Automatic installation requires an independent supported lock at the actual install root.
+
+The run saves proposals and per-directory progress in `dependency-progress.json`. Directories marked `pending` or `installing` still need installation. For older `manual` and `checking` records, resume checks the grant, inputs, lock, links and saved package identities before repeating preflight. Old diagnostics cannot establish success or trigger a reinstall over a manual repair.
+
+1. **Installed** means the manager succeeded, the manifest and lock agree, and the managed worktree passed dependency preflight. Required tools and entries come only from #543 or an approved preflight. The installer does not traverse the installed dependency graph or infer script requirements from package names, entry declarations or native file formats.
+2. **Verified** covers only approved commands that actually passed for the given versions and inputs. Without verification, untested behavior stays **unknown**. Installation never loads packages or runs extra probes.
+3. A failed authorized verification can identify a missing package-local tool or module. The dispatcher checks the installed entry, physical path, package version and lock before reporting a gap. The check matches pnpm peer directories against the exact lock snapshot and resolves root `exports` in Node condition order. Ambiguous errors and paths it cannot corroborate, such as a destructured `join(...)` or `__dirname + "/bin/tool"`, follow ordinary verification handling. No new commands are inferred from output.
+
+For a confirmed gap, repair the named relative file in the same locked installation, then resume the original run. The pending report stays in place. Repeated resumes while the file is absent spend no verification retries. After repair, the approved checks run again from the beginning. Ordinary failures still count toward the rejection limit. Changed inputs require reassessment. A review-only `recheck` cannot authorize installation or verification.

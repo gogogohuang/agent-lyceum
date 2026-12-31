@@ -524,6 +524,16 @@ async function resume(ctx, opts) {
   const file = path.join(dir, "followup.md");
   if (deliver) args.push("--task-file", file);
   const moved = (r) => r.run_id === id && (r.state !== before.state || r.ended_at !== before.ended_at || r.rounds !== before.rounds || (retryReview && r.review !== before.review));
+  const approval = opts["approve-dependencies"];
+  if (approval !== undefined) {
+    if (!/^[0-9a-f]{64}$/.test(approval) || !opts["confirm-recover"] || follow || !before.solo_agent ||
+        before.end_reason !== "paused" || opts.run !== id) refuse("usage", "Dependency approval requires the full paused Solo run ID without follow-up.");
+    const preview = await cliJson(ctx, ["status", "--dependencies", "--task-id", id, "-p", ctx.project, "--json"]);
+    if (preview?.schema !== "dependency-consent/1" || preview.project !== ctx.project || preview.run_id !== id ||
+        preview.approved !== false || preview.token !== approval)
+      refuse("usage", "Inspect the current dependency request again before approval.");
+    args.push("--approve-dependencies", approval);
+  }
   const spec = { sub: "resume", args, file, input: deliver ? follow : undefined, core: has.has("--detach") && has.has("--json"), dir, lead, record: { op: "resume", name: ctx.name ?? id }, matches: moved };
   const data = await start(ctx, spec, opts);
   const next = follow && !deliver ? ["The follow-up was NOT delivered: this only continues the unfinished work. When the run has ended with done, send the same resume command again without --confirm-recover."] : [];
@@ -610,7 +620,7 @@ const waiting = { "wait-ms": text, "poll-ms": text };
 if (isMain(import.meta.url)) {
   await main("launch", {
     run: { options: { "task-file": text, agent: text, team: flag, "allow-team": flag, "new-run": flag, ...waiting }, action: run },
-    resume: { options: { run: text, "allow-team": flag, "task-file": text, "confirm-recover": flag, "local-receipt": text, "selection-evidence": text, "new-run": flag, ...waiting }, action: resume },
+    resume: { options: { run: text, "approve-dependencies": text, "allow-team": flag, "task-file": text, "confirm-recover": flag, "local-receipt": text, "selection-evidence": text, "new-run": flag, ...waiting }, action: resume },
     match: { options: { run: text, query: text, "query-file": text }, action: match },
     reconcile: { options: { name: text }, action: reconcile },
     source: { options: { issue: text }, local: true, action: source },
