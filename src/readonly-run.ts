@@ -30,7 +30,9 @@ export function runAccess(s: RunState): Access {
   return "read_only";
 }
 
-export const checkWorkspace: (git: (args: string[]) => string, base?: string) =>
+export const ignoredSnapshot: (git: (args: string[]) => string) => string = intentScope.ignoredSnapshot;
+
+export const checkWorkspace: (git: (args: string[]) => string, base?: string, baseline?: string) =>
   "unknown" | "clean" | "changed" = intentScope.checkWorkspace;
 
 export function checkVersion(s: RunState, cwd: string) {

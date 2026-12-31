@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it, expect } from "vitest";
+import { hostSnapshot } from "../skills/lyceum/scripts/intent-scope.mjs";
 import { assess, contractFingerprint, verify } from "../skills/lyceum/scripts/intent.mjs";
 const spec = {
   request: "Preserve email",
@@ -208,7 +209,21 @@ it("REQ6 verifies the unchanged checkout and preserves actual changed paths", ()
     git("init", "-q", "-b", "main");
     git("commit", "-qm", "base", "--allow-empty");
     const base = git("rev-parse", "HEAD");
-    const check = (head: string) => verify(dir, intent, { ...report, base, head, contractFingerprint: contractFingerprint(intent) }, base, head);
+    let ignoredBaseline = hostSnapshot(dir);
+    const check = (head: string) => verify(dir, intent, { ...report, ignoredBaseline, base, head, contractFingerprint: contractFingerprint(intent) }, base, head);
+    git("remote", "add", "origin", join(dir, "local.git"));
+    writeFileSync(join(dir, ".git/info/exclude"), "dist/\n");
+    mkdirSync(join(dir, "dist"));
+    writeFileSync(join(dir, "dist/existing"), "old");
+    expect(check(base).verdict).toBe("fail");
+    ignoredBaseline = hostSnapshot(dir);
+    expect(check(base).verdict).toBe("pass");
+    writeFileSync(join(dir, "dist/existing"), "updated");
+    expect(check(base).verdict).toBe("fail");
+    ignoredBaseline = hostSnapshot(dir);
+    rmSync(join(dir, "dist/existing"));
+    expect(check(base).verdict).toBe("fail");
+    ignoredBaseline = hostSnapshot(dir);
     expect(check(base).verdict).toBe("pass");
     writeFileSync(join(dir, "left.txt"), "x");
     expect(check(base).verdict).toBe("fail");

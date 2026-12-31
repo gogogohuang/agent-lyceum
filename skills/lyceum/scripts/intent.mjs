@@ -65,7 +65,7 @@ export function verify(cwd, contract, report, base, head) {
   const readOnly = contract.contract?.readOnly === true;
   let changes;
   try {
-    changes = committedChanges(cwd, base, head, readOnly);
+    changes = committedChanges(cwd, base, head, readOnly, report.ignoredBaseline);
   } catch {
     refuse("source_unreadable", "Cannot verify committed changes. Keep delivery unknown.");
   }

@@ -28,7 +28,7 @@ function task() {
   return ["# Review", "## Intent", JSON.stringify(intent), "## Intent Authority", JSON.stringify(authority)].join("\n");
 }
 
-it.each(["pass", "changes_requested", "drift", "dirty", "ignored", "unresolved", "frontmatter"])("AC1 AC2 AC5 SAFE2-6 Skill to Core PR %s", async mode => {
+it.each(["borrowed", "borrowed-new", "borrowed-edit", "pass", "changes_requested", "drift", "dirty", "ignored", "unresolved", "frontmatter"])("AC1 AC2 AC5 SAFE2-6 Skill to Core PR %s", async mode => {
   const box = sandbox({ values: { "team.lead": "fe-member", "agents.fe-member.runtime": "claude-code" } });
   const env = makeEnv();
   try {
@@ -40,11 +40,18 @@ it.each(["pass", "changes_requested", "drift", "dirty", "ignored", "unresolved",
     const head = git("commit-tree", git("write-tree"), "-p", base, "-m", "review");
     expect(git("diff", "--name-only", base, head).split("\n")).toHaveLength(20);
     git("read-tree", "--reset", "-u", "HEAD");
+    if (mode.startsWith("borrowed")) {
+      git("remote", "add", "origin", path.join(env.root, "local.git"));
+      git("update-ref", "refs/remotes/origin/main", base);
+      fs.appendFileSync(path.join(env.repo, ".git/info/exclude"), "\ndist/\n");
+      write(path.join(env.repo, "dist/existing"), "old");
+    }
     const mock = (sha: string) => fs.writeFileSync(path.join(box.dir, "gh"),
       `#!/bin/sh\n[ "$*" = "pr view ${url} --json baseRefOid,headRefOid" ] || exit 1\necho '{"baseRefOid":"${base}","headRefOid":"${sha}"}'\n`, { mode: 0o755 });
     mock(mode === "unresolved" ? "bad" : head);
     vi.stubEnv("PATH", box.dir + ":" + process.env.PATH);
-    const launch = box.sh("launch", ["run", "--task-file", box.file("input.md", task())], { env: { PATH: process.env.PATH! } }).json;
+    box.configure({ projects: [{ name: "demo", dir: env.repo }] });
+    const launch = box.sh("launch", ["run", "--task-file", box.file("input.md", task())], { cwd: env.repo, env: { PATH: process.env.PATH! } }).json;
     if (mode === "unresolved") {
       expect(launch.ok).toBe(false);
       expect(box.starts()).toEqual([]);
@@ -62,7 +69,9 @@ it.each(["pass", "changes_requested", "drift", "dirty", "ignored", "unresolved",
       task: prepareTask({ text, cwd: env.root, runDir }), log: () => {},
       invoker: async input => {
         calls++;
-        workspace = input.workspace!.root;
+        workspace = input.workspace?.root ?? input.project.dir;
+        if (mode === "borrowed-edit") write(path.join(workspace, "dist/existing"), "updated");
+        if (mode === "borrowed-new") write(path.join(workspace, "dist/new"), "x");
         expect(fs.existsSync(path.join(input.workspace?.root ?? input.project.dir, "node_modules"))).toBe(false);
         if (mode === "dirty") write(path.join(input.workspace?.root ?? input.project.dir, "left.txt"), "x");
         if (mode === "ignored") write(path.join(input.workspace?.root ?? input.project.dir, "ignored.log"), "x");
@@ -73,6 +82,11 @@ it.each(["pass", "changes_requested", "drift", "dirty", "ignored", "unresolved",
         return { ok: true, text: "", exitCode: 0, timedOut: false };
       } });
     const state = loadRunState(runDir);
+    if (mode.startsWith("borrowed")) {
+      expect(workspace).toBe(project.dir);
+      expect(state.ignored_baseline).toMatch(/^[a-f0-9]{64}$/);
+      expect(launch.data?.ignoredBaseline).toBe(state.ignored_baseline);
+    }
     expect(state.review_target).toMatchObject({ base, head });
     expect(calls, JSON.stringify(state.last_wake)).toBe(1);
     const run = buildRunReport({ dir: runDir, state }, project);
@@ -82,7 +96,7 @@ it.each(["pass", "changes_requested", "drift", "dirty", "ignored", "unresolved",
       expect(state.outcome).not.toBe("completed");
       expect(delivery.report).toMatchObject({ complete: false, version: "changed", changes: "unknown" });
       expect(state.reviews ?? []).toEqual([]);
-    } else if (["dirty", "ignored", "frontmatter"].includes(mode)) {
+    } else if (["dirty", "ignored", "borrowed-new", "borrowed-edit", "frontmatter"].includes(mode)) {
       expect(state.outcome).not.toBe("completed");
       expect(state.verify?.[0]?.passed).toBe(false);
       expect(taskKind(state)).toBe("task");
@@ -91,13 +105,13 @@ it.each(["pass", "changes_requested", "drift", "dirty", "ignored", "unresolved",
     } else {
       expect(taskKind(state)).toBe("review");
       expect(gate).toMatchObject({ ok: false, reason: "not-required" });
-      expect(delivery.report).toMatchObject({ complete: true, head, changes: mode === "pass" ? "passed" : "rejected", tests: "not_run" });
+      expect(delivery.report).toMatchObject({ complete: true, head, changes: mode !== "changes_requested" ? "passed" : "rejected", tests: "not_run" });
       expect(delivery.evidence.verification).not.toBe("passed");
       expect(state.outcome).toBe("completed");
       expect(state.verify ?? []).toEqual([]);
       expect(git("-C", workspace, "rev-parse", "HEAD")).toBe(base);
       expect(state.result_branch).toBeUndefined();
-      expect(state.reviews?.at(-1)).toMatchObject({ head, verdict: mode });
+      expect(state.reviews?.at(-1)).toMatchObject({ head, verdict: mode === "changes_requested" ? mode : "pass" });
       expect(fs.readFileSync(run.result_path!, "utf8")).toContain(base + ".." + head);
       const answer = JSON.parse(execFileSync(process.execPath, ["--import", "tsx", path.join(root, "src/cli.ts"),
         "--home", env.home, "review", "gate", "pr", "-p", "demo", "--json"], { encoding: "utf8" }));

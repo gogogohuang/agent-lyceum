@@ -1,4 +1,4 @@
-import { checkVersion, checkWorkspace, hasReadOnlyAuthority, recordAuthority, runAccess } from "./readonly-run.js";
+import { checkVersion, checkWorkspace, ignoredSnapshot, hasReadOnlyAuthority, recordAuthority, runAccess } from "./readonly-run.js";
 import { currentPlan } from "./solo-plan.js";
 import { revisionProblem, revisionQuestion } from "./revision-workflow.js";
 import { askChoice, readChoice, saveChoice, type InstanceChoice } from "./instance-choice.js";
@@ -921,7 +921,8 @@ export class RunSession {
     if (hasReadOnlyAuthority(this.state)) {
       const wake = [...this.state.wakes].reverse().find(w => w.agent === agent.name);
       if (wake?.workspace_check === "clean") {
-        const check = checkWorkspace(args => ws ? agentGit(ws, args) : git(project.dir, args), snap?.head);
+        const check = checkWorkspace(args => ws ? agentGit(ws, args) : git(project.dir, args), snap?.head,
+          ws ? undefined : this.state.ignored_baseline);
         if (check !== "clean") {
           wake.workspace_check = check;
           this.saveState();
@@ -1677,6 +1678,11 @@ export class RunSession {
           setClaimReadOnly(runDir, claim.id, snap.head, snap.dirty);
         } else {
           const snap = snapshotCheckout(project.dir);
+          // Retain the first borrowed checkout baseline across retries and resumes.
+          if (snap && hasReadOnlyAuthority(state) && !state.ignored_baseline) {
+            state.ignored_baseline = ignoredSnapshot(args => git(project.dir, args));
+            this.saveState();
+          }
           if (snap) {
             this.roSnaps.set(agent.name, snap);
             setClaimReadOnly(runDir, claim.id, snap.head, snap.dirty);
@@ -2251,7 +2257,7 @@ export class RunSession {
           ...(readOnly ? { read_only: true as const } : {}),
           ...(readOnly && state.readonly_epochs ? {
             workspace_check: checkWorkspace(args => ws ? agentGit(ws, args) : git(project.dir, args),
-              ws?.base ?? state.base_sha ?? this.roSnaps.get(agent.name)?.head),
+              ws?.base ?? state.base_sha ?? this.roSnaps.get(agent.name)?.head, ws ? undefined : state.ignored_baseline),
           } : {}),
           ...(verifyOnly ? { timeout_result: savedHead } : {}),
           ...(continued ? { session: "resumed" as const } : {}),

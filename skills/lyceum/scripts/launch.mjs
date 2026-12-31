@@ -193,7 +193,7 @@ async function hostTask(input, file, ctx, place, members, agent) {
     const text = await pinReview(ctx, root);
     const content = Buffer.from(text);
     if (content.length > TASK_MAX) throw Error("Task too large");
-    return { text, content };
+    return { text, content, readOnly: root.authority.readOnly };
   } catch (error) {
     if (error instanceof Refusal) throw error;
     refuse("task_incomplete", "Cannot verify Intent and Intent Authority against the original scope.", {
@@ -511,7 +511,17 @@ async function run(ctx, opts) {
     sub: "run", args: ["-p", ctx.project, "--task-file", file, "--name", name, ...who], core: has.has("--detach") && has.has("--json"),
     dir, lead, file, input: task, record: { op: "run", name }, matches: (r) => r.name === name,
   };
-  return { ...(await start(ctx, spec, opts)), task_file: file, warnings };
+  let ignoredBaseline;
+  if (task.readOnly) {
+    const { hostSnapshot } = await import("./intent-scope.mjs");
+    try {
+      ignoredBaseline = hostSnapshot(ctx.cwd);
+    } catch {
+      ignoredBaseline = null;
+      warnings.push("No ignored-file baseline. Keep read-only delivery unknown.");
+    }
+  }
+  return { ...(await start(ctx, spec, opts)), task_file: file, warnings, ignoredBaseline };
 }
 const hash = (content) => crypto.createHash("sha256").update(content).digest("hex");
 

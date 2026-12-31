@@ -225,6 +225,8 @@ export interface RunState {
   lead_workspace?: true;
   /** Reviews given in this run (a reply's `verdict:`), oldest first; written into the lead's commit as `Reviewed-by`. */
   reviews?: ReviewRecord[];
+  /** Ignored-file metadata before the first borrowed read-only wake. */
+  ignored_baseline?: string;
   /** Consecutive verified read-only Host documents, starting at the original task. */
   readonly_epochs?: number;
   write_authorized?: boolean;
@@ -359,6 +361,7 @@ const WireState = z
     project: z.string().optional(),
     task_source: z.enum(["text", "file"]).optional(),
     task_path: z.string().optional(),
+    ignored_baseline: z.string().optional(),
     readonly_epochs: z.number().int().positive().optional(),
     write_authorized: z.boolean().optional(),
     review_url: z.string().min(1).optional(),
