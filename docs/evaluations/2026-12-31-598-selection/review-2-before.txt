@@ -1,0 +1,66 @@
+$ npx vitest run test/selection-598.test.ts
+# src: 04223026，獨審第 2 輪意見修正前。已移除絕對路徑與 sandbox 的 git 快取訊息。
+ RUN  v4.1.12 .
+ ❯ test/selection-598.test.ts (20 tests | 6 failed) 16296ms
+   × #598 blocks an absent directive Skill even when the model answers selected without gaps 15ms
+   × #598 blocks an absent directive Skill even when the model answers no_match without gaps 10ms
+   × #598 blocks an offered directive Skill that a selected answer leaves out 4ms
+   × #598 blocks an offered directive Skill that a no_match answer leaves out 3ms
+   × #598 blocks an offered directive Skill that a deferred answer leaves out 10ms
+   × #598 keeps one block when a chosen directive Skill waits on another missing capability 3ms
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 6 ⎯⎯⎯⎯⎯⎯⎯
+ FAIL  test/selection-598.test.ts > #598 blocks an absent directive Skill even when the model answers selected without gaps
+ FAIL  test/selection-598.test.ts > #598 blocks an absent directive Skill even when the model answers no_match without gaps
+AssertionError: expected '未載入 Skill（必要 Skill 不足） · 第 1 輪 · 任務指定…' to contain '任務指定的 Skill 未載入（載入失敗）'
+Expected: "任務指定的 Skill 未載入（載入失敗）"
+Received: "未載入 Skill（必要 Skill 不足） · 第 1 輪 · 任務指定的 Skill 未載入"
+ ❯ test/selection-598.test.ts:182:31
+    180|   const undelivered = await select(item, invoke, { explicit: ["absent"…
+    181|   expect(undelivered.calls).toBeGreaterThan(0);
+    182|   expect(undelivered.failure).toContain("任務指定的 Skill 未載入（載入失敗）");
+       |                               ^
+    183|   const still = await select(item, invoke, { explicit: ["absent"], pre…
+    184|   expect([still.calls, still.block]).toEqual([0, undelivered.block]);
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/6]⎯
+ FAIL  test/selection-598.test.ts > #598 blocks an offered directive Skill that a selected answer leaves out
+ FAIL  test/selection-598.test.ts > #598 blocks an offered directive Skill that a no_match answer leaves out
+AssertionError: the given combination of arguments (undefined and string) is invalid for this assertion. You can use an array, a map, an object, a set, a string, or a weakset instead of a string
+ ❯ test/selection-598.test.ts:214:23
+    212|   const explicit = ["regression-test"];
+    213|   const out = await select(item, invoke, { explicit });
+    214|   expect(out.failure).toContain("任務指定的 Skill 未載入");
+       |                       ^
+    215|   // The same inputs reuse the block. New evidence is judged again.
+    216|   const again = await select(item, invoke, { explicit, previous: out.b…
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/6]⎯
+ FAIL  test/selection-598.test.ts > #598 blocks an offered directive Skill that a deferred answer leaves out
+AssertionError: expected '未載入 Skill（必要 Skill 不足） · 第 1 輪 · 任務指定…' to be undefined
+- Expected:
+undefined
++ Received:
+"未載入 Skill（必要 Skill 不足） · 第 1 輪 · 任務指定的 Skill 未載入"
+ ❯ test/selection-598.test.ts:221:84
+    219|   // Already in the prompt, or prohibited by the contract itself. Anot…
+    220|   expect((await select(item, invoke, { explicit, loaded: explicit })).…
+    221|   expect((await select(item, invoke, { explicit, deny: ["write-test"] …
+       |                                                                                    ^
+    222|   expect((await select(item, invoke, { explicit, deny: ["write-product…
+    223|   // The bundled method is what the contract action describes, not any…
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/6]⎯
+ FAIL  test/selection-598.test.ts > #598 keeps one block when a chosen directive Skill waits on another missing capability
+AssertionError: expected '未載入 Skill（必要 Skill 不足） · 第 1 輪 · impl…' not to contain '任務指定的 Skill'
+Expected: "任務指定的 Skill"
+Received: "未載入 Skill（必要 Skill 不足） · 第 1 輪 · implement / builtin / 必要能力不足（外部工具或存取權，必要，來源 s8）、任務指定的 Skill 未載入"
+ ❯ test/selection-598.test.ts:238:27
+    236|   expect(out.failure).toContain("外部工具或存取權，必要，來源 s8");
+    237|   // It was never loaded because of that gap, so it is no cause of its…
+    238|   expect(out.failure).not.toContain("任務指定的 Skill");
+       |                           ^
+    239|   expect(out.block).toMatch(/^3:[a-f0-9]{64}$/);
+    240|   const again = await select(item, judge("strict"), { explicit, previo…
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/6]⎯
+ Test Files  1 failed (1)
+      Tests  6 failed | 14 passed (20)
+   Start at  20:35:35
+   Duration  17.00s (transform 476ms, setup 0ms, import 638ms, tests 16.30s, environment 0ms)
+exit 1

@@ -47,19 +47,21 @@ function unreadable(count = data.unreadableSkills) {
     fs.writeFileSync(path.join(dir, "SKILL.md"), "---\nname: [\n---\n");
   }
 }
-async function select(item: Case, invoke: SemanticInvoker, solo: { previous?: string; explicit?: string[] } = {}) {
+async function select(item: Case, invoke: SemanticInvoker, solo: { previous?: string; explicit?: string[]; loaded?: string[]; budget?: number; deny?: string[]; team?: boolean } = {}) {
   const skills = path.join(home, "project/skills");
   fs.rmSync(skills, { recursive: true, force: true });
   fs.mkdirSync(skills, { recursive: true });
   writeSkills(skills, item.skills);
   let calls = 0;
   transport.invoke = (r: never) => { calls++; return invoke(r); };
-  const session = { assertCurrent() {}, priorEvaluations: () => [] } as unknown as IntentSession;
+  const session = { assertCurrent() {}, priorEvaluations: () => [],
+    root: { intent: { contract: { deny: solo.deny ?? [] } } } } as unknown as IntentSession;
   const out = await semanticSkills(session, {
-    runtime: "codex", project: "p", home: path.join(home, "data"), role: "developer", loaded: new Set<string>(), budget: 16384,
+    runtime: "codex", project: "p", home: path.join(home, "data"), role: "developer", loaded: new Set(solo.loaded), budget: solo.budget ?? 16384,
     roots: [{ scope: "project", origin: "project", anchor: home, dir: skills, project: "p" }],
     explicit: solo.explicit ?? [],
-  }, buildUnits(item, "codex"), { home, runtime: "codex", model: undefined, timeoutSec: 1 }, { round: 1, previous: solo.previous });
+  }, buildUnits(item, "codex"), { home, runtime: "codex", model: undefined, timeoutSec: 1 },
+  solo.team ? undefined : { round: 1, previous: solo.previous });
   return { ...out, calls };
 }
 
@@ -173,32 +175,72 @@ it.each(["selected", "no_match"] as const)("#598 blocks an absent directive Skil
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, "SKILL.md");
   const text = "---\nname: absent\ndescription: mandatory method\nlyceum: {portable: true}\n---\n";
-  // Chosen but undeliverable: the body can change without changing the inventory, so never pin this block.
+  // Chosen but undeliverable. The block stays quiet until the file that failed is repaired.
   fs.writeFileSync(file, text + "execute scripts/check\n");
   const undelivered = await select(item, invoke, { explicit: ["absent"], previous: blocked.block });
   expect(undelivered.calls).toBeGreaterThan(0);
-  expect(undelivered.failure).toContain("任務指定的 Skill 未載入");
-  expect(undelivered.block).toBeUndefined();
+  expect(undelivered.failure).toContain("任務指定的 Skill 未載入（載入失敗）");
+  const still = await select(item, invoke, { explicit: ["absent"], previous: undelivered.block });
+  expect([still.calls, still.block]).toEqual([0, undelivered.block]);
   fs.writeFileSync(file, text + "Follow the method.\n");
-  const delivered = await select(item, invoke, { explicit: ["absent"] });
+  const small = await select(item, invoke, { explicit: ["absent"], previous: undelivered.block, budget: 1 });
+  expect(small.calls).toBeGreaterThan(0);
+  expect(small.failure).toContain("任務指定的 Skill 未載入（載入失敗）");
+  expect((await select(item, invoke, { explicit: ["absent"], previous: small.block, budget: 1 })).calls).toBe(0);
+  const delivered = await select(item, invoke, { explicit: ["absent"], previous: small.block });
   expect(delivered.failure).toBeUndefined();
   expect(delivered.sources.map((s) => s.id)).toContain("skill:absent");
 });
 
-it("#598 offers a directive Skill from a later inventory and leaves an inapplicable one to the delivery check", async () => {
-  const item = find("same-unit/with-skill");
-  const pick = (match: RegExp): SemanticInvoker => async (r) => {
-    if (r.purpose === "evaluate") return judge("strict")(r);
-    const ids = r.candidates.filter((c) => match.test(c.description)).map((c) => c.id);
-    return receipt({ purpose: "select", outcome: ids.length ? "selected" : "no_match", selected: ids, deferred: [], basis: "fixed", cites: ["s0"], missing: [] });
-  };
+const answer = (match: RegExp, empty: "no_match" | "deferred" = "no_match"): SemanticInvoker => async (r) => {
+  if (r.purpose === "evaluate") return judge("strict")(r);
+  const ids = r.candidates.filter((c) => match.test(c.description)).map((c) => c.id);
+  return receipt({ purpose: "select", outcome: ids.length ? "selected" : empty, selected: ids, deferred: [], basis: "fixed", cites: ["s0"], missing: [] });
+};
+
+it("#598 offers a directive Skill from a later inventory before settling on a local one", async () => {
   // The project Skill satisfies the local stage before the bundled one is seen.
-  const found = await select(item, pick(/^(Migrate project|Write regression)/), { explicit: ["regression-test"] });
+  const found = await select(find("same-unit/with-skill"), answer(/^(Migrate project|Write regression)/), { explicit: ["regression-test"] });
   expect(found.failure).toBeUndefined();
   expect(found.sources.map((s) => s.id).sort()).toEqual(["skill:config-migration-docs", "skill:regression-test"]);
-  const declined = await select(item, pick(/^Migrate project/), { explicit: ["regression-test"] });
-  expect(declined.failure).toBeUndefined();
-  expect(declined.notes).toContain("required skill unavailable: regression-test");
+});
+
+it.each([
+  ["selected", answer(/^Implement features/)], ["no_match", answer(/^$/)], ["deferred", answer(/^$/, "deferred")],
+] as const)("#598 blocks an offered directive Skill that a %s answer leaves out", async (_name, invoke) => {
+  const item = find("same-unit/without-skill");
+  const explicit = ["regression-test"];
+  const out = await select(item, invoke, { explicit });
+  expect(out.failure).toContain("任務指定的 Skill 未載入");
+  // The same inputs reuse the block. New evidence is judged again.
+  const again = await select(item, invoke, { explicit, previous: out.block });
+  expect([again.calls, again.block]).toEqual([0, out.block]);
+  expect((await select({ ...item, supplement: "補充說明" }, invoke, { explicit, previous: out.block })).calls).toBeGreaterThan(0);
+  // Already in the prompt, or prohibited by the contract itself. Another denied action proves nothing.
+  expect((await select(item, invoke, { explicit, loaded: explicit })).failure).toBeUndefined();
+  expect((await select(item, invoke, { explicit, deny: ["write-test"] })).failure).toBeUndefined();
+  expect((await select(item, invoke, { explicit, deny: ["write-product"] })).failure).toBeTruthy();
+  // The bundled method is what the contract action describes, not any Skill of that name.
+  const custom = path.join(home, ".agents/skills/regression-test");
+  fs.mkdirSync(custom, { recursive: true });
+  fs.writeFileSync(path.join(custom, "SKILL.md"), "---\nname: regression-test\ndescription: house rules\n---\nbody\n");
+  expect((await select(item, invoke, { explicit, deny: ["write-test"] })).failure).toBeTruthy();
+  // Team roles share directives, so their existing handling stays.
+  expect((await select(item, invoke, { explicit, team: true })).failure).toBeUndefined();
+});
+
+it("#598 keeps one block when a chosen directive Skill waits on another missing capability", async () => {
+  const item = find("required/external-access");
+  const explicit = ["implementation"];
+  const out = await select(item, judge("strict"), { explicit });
+  expect(out.failure).toContain("外部工具或存取權，必要，來源 s8");
+  // It was never loaded because of that gap, so it is no cause of its own.
+  expect(out.failure).not.toContain("任務指定的 Skill");
+  expect(out.block).toMatch(/^3:[a-f0-9]{64}$/);
+  const again = await select(item, judge("strict"), { explicit, previous: out.block });
+  expect([again.calls, again.block]).toEqual([0, out.block]);
+  const evidence = await select({ ...item, supplement: "已取得匯出檔" }, judge("strict"), { explicit, previous: out.block });
+  expect(evidence.calls).toBeGreaterThan(0);
 });
 
 it("#598 rejudges a block from older rules once, then stays quiet while nothing changed", async () => {
@@ -256,7 +298,7 @@ const inRun: SemanticInvoker = (r) => judge("strict")({
   return reply;
 });
 
-it.each([false, true])("#598 hands the whole task to the native agent unless a Skill is mandatory (%s)", async (required) => {
+it.each(["ordinary", "mandatory", "directive"])("#598 hands the whole task to the native agent unless a Skill is mandatory (%s)", async (mode) => {
   const env = makeEnv();
   try {
     initGitRepo(env.repo);
@@ -279,13 +321,13 @@ it.each([false, true])("#598 hands the whole task to the native agent unless a S
       return { ok: true, text: "", exitCode: 0, timedOut: false };
     };
     const options = { project, runDir, log: () => {}, invoker, soloAgent: "fe-member" };
-    const text = document(required);
+    const text = (mode === "directive" ? "---\nskills: [change-review]\n---\n" : "") + document(mode === "mandatory");
     const result = await runTeam({ ...options, task: prepareTask({ text, cwd: env.root, runDir }) });
     const state = () => loadRunState(runDir);
-    if (required) {
+    if (mode !== "ordinary") {
       expect(result.endReason).toBe("paused");
       expect(prompts).toEqual([]);
-      expect(state().skill_issue).toContain("指定的 Skill，必要");
+      expect(state().skill_issue).toContain(mode === "mandatory" ? "指定的 Skill，必要" : "任務指定的 Skill 未載入");
       // #575: the same Run stays resumable, and unchanged inputs cost no further call.
       const before = calls;
       const resumed = await runTeam({ ...options, resume: state() });

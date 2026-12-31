@@ -1,4 +1,5 @@
 import { directiveGap, selectionTrace } from "./solo-selection.js";
+import { writeAction, type SelectionRetry } from "./intent-runtime.js";
 import type { IntentSession } from "./intent-session.js";
 import { selectionOutcome, type SemanticSnapshot } from "./semantic-contract.js";
 import { createSemanticInvoker } from "./semantic-invoker.js";
@@ -11,9 +12,9 @@ export async function semanticSkills(
   units: readonly Omit<SemanticSnapshot, "candidates">[],
   options: Parameters<typeof createSemanticInvoker>[0],
   solo?: { round: number; previous?: string; issue?: string },
-): Promise<ReturnType<typeof runtimeSkills> & { failure?: string; summary: string; block?: string; trace?: (ReturnType<typeof selectionTrace>[number] | typeof directiveGap)[] }> {
+): Promise<ReturnType<typeof runtimeSkills> & { failure?: string; summary: string; block?: string; trace?: (ReturnType<typeof selectionTrace>[number] | ReturnType<typeof directiveGap>)[] }> {
   session.assertCurrent();
-  const retry = solo ? { previous: solo.previous, model: options.model, key: undefined as string | undefined } : undefined;
+  const retry: SelectionRetry | undefined = solo && { previous: solo.previous, model: options.model, budget: input.budget };
   const auto = await semanticRuntimeSkills(input, units, createSemanticInvoker(options), session.priorEvaluations(), retry);
   session.assertCurrent();
   if (retry?.key && retry.previous === retry.key && !auto.results.length) {
@@ -28,15 +29,22 @@ export async function semanticSkills(
     : undefined;
   // Only the final cumulative inventory for each unit determines sufficiency.
   const final = new Map(auto.results.map(r => [JSON.stringify([r.binding?.taskId, r.binding?.unitId]), r]));
-  // Solo cannot start without a directive Skill that no inventory offers or that failed delivery,
-  // whatever the model answers. One offered but judged inapplicable is left to the delivery check.
+  // Solo cannot start before every directive Skill has loaded, whatever the model answers. Being
+  // offered or chosen is not enough. Only a contract that denies the bundled method's action waives it.
   // A Team shares directives with roles that may not use the Skill, so there only a waived gap blocks.
   const absent = auto.notes.flatMap(n => /^required skill unavailable: (.+)$/s.exec(n)?.[1] ?? []);
-  const offered = new Set([...final.values()].flatMap(r => r.binding?.candidates.map(c => c.name) ?? []));
-  // A chosen Skill that failed delivery can be repaired without changing any judged input.
-  const undelivered = [...final.values()].some(r => r.selection?.selected.some(id =>
-    absent.includes(r.binding?.candidates[Number(id.slice(1))]?.name ?? "")));
-  const mandated = (!!solo && (undelivered || absent.some(name => !offered.has(name)))) || (absent.length > 0 &&
+  const chosen = (outcome: string) => new Set([...final.values()].filter(r => selectionOutcome(r) === outcome)
+    .flatMap(r => r.selection?.selected.flatMap(id => r.binding?.candidates[Number(id.slice(1))]?.name ?? []) ?? []));
+  const attempted = chosen("selected"), held = chosen("insufficient");
+  const waived = (name: string) => {
+    const action = writeAction(name);
+    return !!action && retry?.directives?.get(name) === "builtin" && session.root.intent.contract.deny.includes(action);
+  };
+  const undelivered = absent.some(name => attempted.has(name));
+  // A Skill held back by another gap was never tried. That gap is the cause, not the Skill.
+  const directives = [...new Set(!solo || !auto.results.length ? [] : absent.filter(name => !waived(name) && (attempted.has(name) || !held.has(name)))
+    .map(name => attempted.has(name) ? "failed" as const : retry?.directives?.has(name) ? "unselected" as const : "missing" as const))].map(directiveGap);
+  const mandated = directives.length > 0 || (!solo && absent.length > 0 &&
     [...final.values()].some(r => r.selection?.outcome === "insufficient" && selectionOutcome(r) !== "insufficient"));
   const insufficient = mandated || [...final.values()].some(r => selectionOutcome(r) === "insufficient");
   let summary = failure ?? (insufficient ? "未載入 Skill（必要 Skill 不足）"
@@ -49,11 +57,11 @@ export async function semanticSkills(
   if (solo && trace) {
     const blocked = trace.filter((row, i) => row.reason && (row.outcome !== "insufficient" || [...final.values()].includes(auto.results[i]!)));
     summary += " · 第 " + solo.round + " 輪 · " + ([...blocked.map(row =>
-      [row.unit, row.stage, row.reason].join(" / ")), ...(mandated ? [directiveGap.reason] : [])].join("、") || "來源快照缺失或無效");
+      [row.unit, row.stage, row.reason].join(" / ")), ...directives.map(d => d.reason)].join("、") || "來源快照缺失或無效");
   }
   return {
-    trace: trace && mandated ? [...trace, directiveGap] : trace,
-    block: !undelivered && !auto.results.some(r => r.gap) && (insufficient || gap) ? retry?.key : undefined,
+    trace: trace && [...trace, ...directives],
+    block: !auto.results.some(r => r.gap) && (insufficient || gap) ? undelivered ? retry?.deliveryKey : retry?.key : undefined,
     failure: failure || insufficient ? summary : undefined, summary,
     sources: auto.sources,
     roots: auto.roots,

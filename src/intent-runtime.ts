@@ -2,6 +2,7 @@ import { decideSemantics, selectionOutcome, SELECTION_RULES, type SemanticResult
 import { sha256Of } from "./context-manifest.js";
 import { scopeApproved } from "./intent-session.js";
 import path from "node:path";
+import { readRegularFileCappedNoFollow } from "./fs-util.js";
 import type { IntentRoot, IntentFacts } from "./intent-contract.js";
 import {
   semanticExpectation,
@@ -39,6 +40,24 @@ const release = new Map([
   ],
 ]);
 
+/** The contract action a bundled method performs. */
+export function writeAction(name: string) {
+  if (name === "implementation") return "write-product";
+  if (name === "regression-test") return "write-test";
+}
+
+/** Solo recovery state for one selection. key pins the judged inputs. deliveryKey also pins what
+ * decides whether a chosen directive Skill loads, so a repair is new evidence. directives maps
+ * each directive Skill that some inventory offers to its origin. */
+export interface SelectionRetry {
+  previous?: string;
+  model?: string;
+  budget: number;
+  key?: string;
+  deliveryKey?: string;
+  directives?: Map<string, string | undefined>;
+}
+
 export function prepareMethods(
   wake: StructuredWake,
   runtime: string,
@@ -63,10 +82,6 @@ export function prepareMethods(
   // edit/test writers. Never reconstruct a batch from task names or phases.
   const sharedWrite =
     facts.length > 1 && facts.every((f) => scopeApproved(f, wake));
-  function writeAction(name: string) {
-    if (name === "implementation") return "write-product";
-    if (name === "regression-test") return "write-test";
-  }
   const permitted = (name: string) => {
     const action = writeAction(name);
     if (sharedWrite && action)
@@ -193,7 +208,7 @@ export async function prepareSemanticMethods(
   gate: SkillGate,
   notes: string[],
   prior: readonly ReturnType<typeof semanticExpectation>[],
-  retry?: { previous?: string; model?: string; key?: string },
+  retry?: SelectionRetry,
 ) {
   const results: SemanticResult[] = [];
   const plans: ReturnType<typeof semanticExpectation>[] = [];
@@ -234,13 +249,19 @@ export async function prepareSemanticMethods(
   // Recheck only inventories reached before the pause. Insufficient always
   // exhausts them, while an unknown decision can stop at an earlier stage.
   const order = ["local", "portable", "builtin"] as const;
-  const fingerprint = () => inventories.size + ":" + sha256Of(JSON.stringify([
+  const fingerprint = (...repair: unknown[]) => inventories.size + ":" + sha256Of(JSON.stringify([
     SELECTION_RULES, retry?.model, units.map(({ cutoff: _time, sources, ...u }) => [u, sources.map(({at: _at, ...source}) => source)]),
     [...inventories].map(([stage, headers]) => [stage, headers.map(h => [h.name, h.summary, h.origin, h.scope])]),
+    ...repair,
   ]));
+  const deliveryFingerprint = () => fingerprint(retry?.budget, explicit.map((name) => {
+    const header = prefix.find((h) => h.name === name);
+    const read = header && readRegularFileCappedNoFollow(header.file, 1024 * 1024);
+    return [name, read?.ok ? sha256Of(read.buf.toString("latin1")) : null];
+  }));
   if (retry?.previous) {
     for (const stage of order.slice(0, Number(retry.previous.split(":")[0]))) inventory(stage);
-    if (retry.previous === fingerprint()) {
+    if (retry.previous === fingerprint() || (explicit.length && retry.previous === deliveryFingerprint())) {
       retry.key = retry.previous;
       return { results, plans, stages, roots, chosen };
     }
@@ -295,6 +316,10 @@ export async function prepareSemanticMethods(
   }
   // An absent directive Skill may be installed at any stage, so bind them all.
   if (retry && explicit.some((name) => !chosen.has(name))) order.forEach(inventory);
-  if (retry && inventories.size) retry.key = fingerprint();
+  if (retry && inventories.size) {
+    retry.key = fingerprint();
+    retry.deliveryKey = deliveryFingerprint();
+    retry.directives = new Map(prefix.filter((h) => explicit.includes(h.name)).map((h) => [h.name, h.origin]));
+  }
   return { results, plans, stages, roots, chosen };
 }

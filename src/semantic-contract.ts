@@ -179,7 +179,7 @@ export const evaluationReply = legacyReply
   .refine((r) => r.groups.every((g) => g.mode === "required" || (!g.need && !g.requirement)));
 /** Bump when the select instructions or selectionOutcome change what blocks. A block
  * recorded under other rules is then judged again instead of being replayed. */
-export const SELECTION_RULES = 3;
+export const SELECTION_RULES = 4;
 const nativeWork = ["implementation", "testing", "documentation", "verification", "investigation", "review"] as const;
 /** A closed vocabulary. Diagnostics may persist it, unlike the model's explanation. */
 export const missingCapability = z.strictObject({

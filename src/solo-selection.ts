@@ -95,10 +95,11 @@ function blockReason(unknown: boolean, basis = "", gaps: Parameters<typeof gapDe
 }
 
 /** A directive names its Skill outside the semantic sources, so it has no unit and no source ref. */
-export const directiveGap = {
-  unit: "task", stage: "delivery", outcome: "insufficient" as const, reason: "任務指定的 Skill 未載入",
+export const directiveGap = (cause: "missing" | "unselected" | "failed") => ({
+  unit: "task", stage: "delivery", outcome: "insufficient" as const,
+  reason: "任務指定的 Skill 未載入（" + { missing: "不在候選清單", unselected: "未被選取", failed: "載入失敗" }[cause] + "）",
   missing: [{ capability: "named-skill" as const, need: "required" as const, ref: "directive" }],
-};
+});
 
 export function selectionTrace(units: readonly Unit[], results: SemanticResult[], stages: {stage: string}[]) {
   const rows: SemanticResult[] = results.length ? results : Array.from({length: units.length || 1}, () =>
