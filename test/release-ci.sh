@@ -10,6 +10,10 @@ for key in $(compgen -A variable GIT_); do unset "$key"; done
 export box HOME="$box" TMPDIR="$box" RUNNER_TEMP="$box" GITHUB_OUTPUT="$box/output"
 export PATH="$box/bin:$PATH"
 mkdir "$box/bin" "$box/work"
+# macOS bash 3.2 in a UTF-8 locale reads bytes of a full-width character as part of the variable name.
+if LC_ALL=C grep -nE '\$[A-Za-z_][A-Za-z0-9_]*[^[:print:][:space:]]' "$scripts"/*.sh >&2; then
+  fail 'write ${name} before a non-ASCII character'
+fi
 cp -R scripts "$box/work/"
 cd "$box/work"
 mkdir -p skills/lyceum
