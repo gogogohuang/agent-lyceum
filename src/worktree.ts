@@ -1,3 +1,4 @@
+import { refreshLocalApproval } from "./simple-preset.js";
 import { checkLocalApproval } from "./local-verification.js";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
@@ -606,9 +607,10 @@ const hasOrigin = (dir: string): boolean =>
  * Where a run's agents work. A new run is isolated when the project dir can be (see `isolationBlocker`), otherwise it shares the
  * checkout. When the repo has a remote base and the project checkout is clean, sits exactly on it and nobody else holds it, the lead
  * borrows the checkout (`leadWorktree: false`, with `baseSha`); otherwise the lead gets its own worktree. A resumed run keeps what its
- * state recorded, whatever the repo looks like now. Decided once, before the run's lock is taken; it takes no lock itself.
+ * state recorded, whatever the repo looks like now. Planning precedes the run lock. Refreshing a pin takes a temporary exclusive project lock.
  */
 export function planWorkspace(project: ResolvedProject, resume?: RunState, opts: PlanOptions = {}): WorkspacePlan {
+  if (!resume && project.verify?.approval) refreshLocalApproval(project);
   const pin = (resume ? projectForRun(project, resume) : project).verify?.approval;
   if (project.verify && pin) {
     if (!resume) {

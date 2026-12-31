@@ -288,7 +288,9 @@ async function start(ctx, spec, opts) {
   };
   const failed = (code, message, next = []) => {
     release();
-    return refuse(code, message, { next: [...next, `Log: ${log}`] });
+    const renewal = spec.sub === "run" && /local (?:verification )?approval (?:required|changed)/i.test(message)
+      ? ["Use setup detect. Show previous and current commands and hooks, compare .npmrc privately and request explicit approval before retrying."] : [];
+    return refuse(code, message, { next: [...next, ...renewal, `Log: ${log}`] });
   };
 
   const deadline = Date.now() + wait;

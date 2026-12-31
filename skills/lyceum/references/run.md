@@ -4,6 +4,8 @@ Apply [original intent and scope](intent.md) to the task and every handoff. Use 
 
 For managed installations, launch.mjs checks for a stable update before new work. Report update warnings. Never run a separate update for status, resume, or a worker.
 
+A new run reuses a pinned local approval only when the verification commands, their main and pre/post scripts and the committed root `.npmrc` match exactly. Tests, configuration, called scripts and dependencies from the new commit can then run outside the sandbox without another prompt. This grants no install, network, extra write or PR permission. On a local approval refusal, follow [renewal](setup.md#renew-local-commit-approval). Show both command lists and hooks, explain npm configuration changes without exposing secrets and ask for explicit approval before retrying. Do not renew for resume.
+
 Use FILE for the absolute private input file and NAME for the confirmed launch name.
 
 Before choosing a mode, compare the requested outcomes, dependencies and stopping points with the available roles. A default member identifies the Solo worker. It does not decide the mode. Consider one worker for a cohesive change with shared context, even across several files. Consider coordination for independently verifiable deliverables that need separate progress or handoffs, even when each change is small. Keep overlapping writes with one owner. State the reason for your choice.

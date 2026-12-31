@@ -51,6 +51,8 @@ agents:
 
 `doctor` 會像其他 runtime 一樣 probe `agent`。Resume 傳入已存的 `session_id`；Cursor 的 session 可能以設定目錄（每次 run 的 `workDir`）為範圍，跨 run 的 resume 尚未驗證。sandbox 與 `allow_web` 行為見[寫入範圍](write-scope.zh-TW.md)。
 
+啟動新 run 時，只有驗證指令、主腳本與前後置腳本、根目錄已提交的 `.npmrc` 完全相同，才會沿用本機核准。新 commit 的測試、設定、被呼叫的腳本與依賴可能在沒有逐次確認下於沙箱外執行。沿用不會授予安裝、網路、額外寫入或開 PR 的權限。Core 會在專案鎖內原子替換 `registration.json`，建立新 commit 專屬的核准。`reuse.sourceCommit` 指向上一筆核准的 commit。原因、Node 與 npm 版本和依賴狀態只供查證。可調整 dispatcher 的逾時與實例數。若設定改變角色、驗證或權限，請檢查提示的欄位。請先提交或還原工作區的 `package.json` 變更。既有 run 維持原核准。
+
 並行不需要設定：在有 commit 的 git repo 裡，run 預設從 remote 的預設分支開出 `agent-lyceum/<run-id>/<lead>`，你留在專案資料夾，每個成員在自己的 worktree。目錄不乾淨、`HEAD` 不是那個分支的 commit、`HEAD` 已在 `agent-lyceum/*`，或已有 checkout run 佔著資料夾時，lead 改走 worktree，基準仍是那顆 commit；沒有 remote 基準則從你本地的 `HEAD` 開 worktree。run 結束後 `HEAD` 留在任務分支，`resume` 時你必須還在 `task_branch` 上。兩個專案共用一個 repo 沒有跨專案鎖。否則 run 直接在該資料夾工作、一次一個 agent。見[一次執行如何運作](how-it-works.zh-TW.md#同時執行多個-task)。
 
 ## 多成員專案預設使用 Solo

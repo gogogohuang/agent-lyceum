@@ -570,3 +570,84 @@ it("supports one explicitly selected runtime and model for all four managed role
   fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("reviewer: {", "reviewer: { allow_web: fetch,"));
   expect(() => applySimplePreset(retry)).toThrow(/preset permissions/);
 });
+
+async function approveHead() {
+  const d = await detect();
+  return applySimplePreset(planSimplePreset(d, { ...options, managed: true, approveLocalCommit: d.commit! }));
+}
+
+it("chains three new Run approvals, auditing dependency drift without granting permissions or moving the original Run", async () => {
+  const { config } = await approveHead();
+  const read = () => JSON.parse(fs.readFileSync(config, "utf8"));
+  const first = read();
+  const { approval, ...settings } = first;
+  const historical = { ...newRunState({ project: "demo", run_id: "old", workspace_mode: "worktree",
+    lead_workspace: true, base_sha: approval.commit, base_ref: approval.commit }), local_approval: approval.digest };
+  let previous = approval;
+  const receipt = fs.readFileSync(path.join(home, "access.json"));
+  const fetch = vi.fn();
+  for (const version of [1, 2, 3]) {
+    fs.writeFileSync(path.join(repo, "package.json"), JSON.stringify({ version, scripts: { test: "echo ok", typecheck: "tsc" },
+      dependencies: { fixture: String(version) } }));
+    commitManifest();
+    const project = resolveProject(home, "demo");
+    const { verify, ...before } = project;
+    const sha = execFileSync("git", ["-C", repo, "rev-parse", "HEAD"], { env, encoding: "utf8" }).trim();
+    expect(planWorkspace(project, undefined, { fetch }).baseSha).toBe(sha);
+    const { approval: next, reuse, ...rest } = read();
+    expect(rest).toEqual(settings);
+    expect(reuse).toEqual({ sourceCommit: previous.commit, reason: "unchanged_commands_hooks_npmrc",
+      node: process.version, npm: expect.any(String), dependencies: expect.stringMatching(/missing|unknown/) });
+    expect(next).toEqual(project.verify?.approval);
+    expect(next.digest).not.toBe(previous.digest);
+    expect(project).toEqual({ ...before, verify: { ...verify, approval: next,
+      commands: verify!.commands.map(c => ({ ...c, approvalDigest: next.digest })) } });
+    expect(planWorkspace(project, historical).baseSha).toBe(approval.commit);
+    expect((await approveHead()).reused).toBe(true);
+    previous = next;
+  }
+  expect(fetch).not.toHaveBeenCalled();
+  expect(fs.readFileSync(path.join(home, "access.json"))).toEqual(receipt);
+  expect(fs.existsSync(path.join(repo, "node_modules"))).toBe(false);
+}, 30000);
+
+it("requires consent for .npmrc addition, modification and deletion even with identical commands", async () => {
+  const { config } = await approveHead();
+  const file = path.join(repo, ".npmrc");
+  for (const content of ["", "ignore-scripts=true\n", null]) {
+    const before = fs.readFileSync(config, "utf8");
+    if (content === null) fs.unlinkSync(file);
+    else fs.writeFileSync(file, content);
+    commitManifest();
+    expect(() => planWorkspace(resolveProject(home, "demo"))).toThrow(/approval required.*npmrc.*Previous:.*npm test.*New:.*npm test/);
+    const preview = planSimplePreset(await detect(), { ...options, managed: true });
+    expect(preview.error?.code).toBe("consent_required");
+    expect(preview.previousCommands).toEqual(preview.commands);
+    expect(fs.readFileSync(config, "utf8")).toBe(before);
+    expect((await approveHead()).updated).toBe(true);
+  }
+}, 30000);
+
+it("blocks dirty manifests and refuses unreadable or revoked sources at launch", async () => {
+  const { config } = await approveHead();
+  const project = resolveProject(home, "demo");
+  const original = fs.readFileSync(config, "utf8");
+  fs.writeFileSync(path.join(repo, "file"), "new");
+  commitManifest();
+  const manifest = path.join(repo, "package.json");
+  const clean = fs.readFileSync(manifest);
+  fs.appendFileSync(manifest, " ");
+  expect(() => planWorkspace(project)).toThrow(/package.json/);
+  fs.writeFileSync(manifest, clean);
+  const broken = JSON.parse(original);
+  broken.approval.commit = "f".repeat(40);
+  fs.writeFileSync(config, JSON.stringify(broken));
+  expect(() => planWorkspace(resolveProject(home, "demo"))).toThrow(/source approval/);
+  fs.writeFileSync(config, original);
+  fs.renameSync(path.join(home, "access.json"), path.join(home, "revoked"));
+  expect(() => planWorkspace(project)).toThrow(/approval/);
+  expect(fs.readFileSync(config, "utf8")).toBe(original);
+  fs.unlinkSync(config);
+  expect(() => planWorkspace(project)).toThrow(/registration/);
+  expect(fs.existsSync(config)).toBe(false);
+});
