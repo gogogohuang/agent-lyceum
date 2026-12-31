@@ -15,7 +15,7 @@ export async function semanticSkills(
 ): Promise<ReturnType<typeof runtimeSkills> & { failure?: string; summary: string; block?: string; trace?: (ReturnType<typeof selectionTrace>[number] | ReturnType<typeof directiveGap> | ReturnType<typeof requiredGap>)[] }> {
   session.assertCurrent();
   const outcomeOf = (r: SemanticResult) => selectionOutcome(r, !!solo);
-  const retry: SelectionRetry | undefined = solo && { previous: solo.previous, model: options.model, budget: input.budget, loaded: input.loaded };
+  const retry: SelectionRetry | undefined = solo && { previous: solo.previous, model: options.model, budget: input.budget, loaded: input.loaded, injected: input.injectedTexts };
   const auto = await semanticRuntimeSkills(input, units, createSemanticInvoker({ ...options, solo: !!solo }), session.priorEvaluations(), retry);
   session.assertCurrent();
   if (retry?.key && retry.previous === retry.key && !auto.results.length) {
@@ -54,15 +54,19 @@ export async function semanticSkills(
     const outcome = outcomeOf(r);
     if (r.gap || outcome === "insufficient" || outcome === "unknown") return [];
     const candidate = (id: string) => r.binding?.candidates[Number(id.slice(1))];
+    const selected = (id: string) => !!r.selection?.selected.includes(id);
     return (r.evaluation?.groups ?? []).flatMap(({ mode, ids }, i) => {
       if (!unmet({ mode, ids: ids.map(id => "skill:" + candidate(id)?.name) }, present) ||
         ids.every(id => denied(candidate(id)?.name ?? "", candidate(id)?.scope))) return [];
-      const failed = ids.some(id => r.selection?.selected.includes(id));
+      const failed = ids.some(selected);
       return failed || r.selection?.outcome === "insufficient"
-        ? [{ failed, gap: requiredGap(r.binding?.unitId ?? "", failed ? "failed" : "unselected", r.needs?.[i]) }] : [];
+        ? [{ names: ids.filter(selected).flatMap(id => candidate(id)?.name ?? []), gap: requiredGap(r.binding?.unitId ?? "", failed ? "failed" : "unselected", r.needs?.[i]) }] : [];
     });
   });
-  const undelivered = absent.some(name => attempted.has(name)) || required.some(r => r.failed);
+  const undelivered = new Set([...absent.filter(name => attempted.has(name)), ...required.flatMap(r => r.names)]);
+  // A loaded Skill can be why another did not fit, so shrinking it is a repair as well.
+  const displaced = auto.notes.some(n => undelivered.has(/^(?:budget|already injected): (.+)$/s.exec(n)?.[1] ?? ""));
+  const failedFiles = () => new Set([...undelivered, ...(displaced ? auto.sources.map(s => s.id.slice(6)) : [])]);
   const deliveries = [...directives, ...required.map(r => r.gap)];
   const insufficient = deliveries.length > 0 || [...final.values()].some(r => outcomeOf(r) === "insufficient");
   let summary = failure ?? (insufficient ? "未載入 Skill（必要 Skill 不足）"
@@ -79,7 +83,7 @@ export async function semanticSkills(
   }
   return {
     trace: trace && [...trace, ...deliveries],
-    block: !auto.results.some(r => r.gap) && (insufficient || gap) ? undelivered ? retry?.deliveryKey : retry?.key : undefined,
+    block: !auto.results.some(r => r.gap) && (insufficient || gap) ? undelivered.size ? retry?.deliveryKey?.(failedFiles()) : retry?.key : undefined,
     failure: failure || insufficient ? summary : undefined, summary,
     sources: auto.sources,
     roots: auto.roots,

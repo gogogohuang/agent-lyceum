@@ -50,7 +50,7 @@ function unreadable(count = data.unreadableSkills) {
     fs.writeFileSync(path.join(dir, "SKILL.md"), "---\nname: [\n---\n");
   }
 }
-async function select(item: Case, invoke: SemanticInvoker, solo: { previous?: string; explicit?: string[]; loaded?: string[]; budget?: number; deny?: string[]; team?: boolean; role?: string } = {}) {
+async function select(item: Case, invoke: SemanticInvoker, solo: { previous?: string; explicit?: string[]; loaded?: string[]; budget?: number; deny?: string[]; team?: boolean; role?: string; injected?: string[] } = {}) {
   const skills = path.join(home, "project/skills");
   fs.rmSync(skills, { recursive: true, force: true });
   fs.mkdirSync(skills, { recursive: true });
@@ -62,7 +62,7 @@ async function select(item: Case, invoke: SemanticInvoker, solo: { previous?: st
   const out = await semanticSkills(session, {
     runtime: "codex", project: "p", home: path.join(home, "data"), role: solo.role ?? "developer", loaded: new Set(solo.loaded), budget: solo.budget ?? 16384,
     roots: [{ scope: "project", origin: "project", anchor: home, dir: skills, project: "p" }],
-    explicit: solo.explicit ?? [],
+    explicit: solo.explicit ?? [], injectedTexts: solo.injected,
   }, buildUnits(item, "codex").map((u) => ({ ...u, role: solo.role ?? u.role })), { home, runtime: "codex", model: undefined, timeoutSec: 1 },
   solo.team ? undefined : { round: 1, previous: solo.previous });
   return { ...out, calls };
@@ -411,6 +411,142 @@ it("#598 rejudges a load failure when the chosen method is repaired", async () =
   const repaired = await select(portable, judge("strict"), { previous: broken.block });
   expect(repaired.calls).toBeGreaterThan(0);
   expect(repaired.failure).toBeUndefined();
+});
+
+// A Skill outside the project, whose files stay as written between two selections.
+function hostSkill(root: ".agents" | ".claude", name: string, description: string, body: string) {
+  const dir = path.join(home, root, "skills", name);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "SKILL.md"), "---\nname: " + name + "\ndescription: " + description + "\nlyceum: {portable: true}\n---\n" + body + "\n");
+  return dir;
+}
+// Headers are read byte by byte, so any larger read of a SKILL.md opened its body.
+async function bodiesRead<T>(run: () => Promise<T>) {
+  const names = new Map<number, string>(), bodies = new Set<string>();
+  const open = fs.openSync, read = fs.readSync;
+  const opened = vi.spyOn(fs, "openSync").mockImplementation(((...args: Parameters<typeof open>) => {
+    const fd = open(...args);
+    names.set(fd, String(args[0]));
+    return fd;
+  }) as typeof open);
+  const reads = vi.spyOn(fs, "readSync").mockImplementation(((...args: Parameters<typeof read>) => {
+    const n = (read as (...a: unknown[]) => number)(...args);
+    const file = names.get(args[0])!;
+    if (n > 1 && file?.endsWith("SKILL.md")) bodies.add(path.basename(path.dirname(file)));
+    return n;
+  }) as typeof read);
+  try {
+    return { out: await run(), bodies: [...bodies].sort() };
+  } finally {
+    opened.mockRestore();
+    reads.mockRestore();
+  }
+}
+
+// AC9 and AC10. The two causes are a required group and a task directive.
+it.each([
+  ["required group", judge("strict"), undefined, ["implementation", "regression-test"]],
+  ["directive", answer(/^Implement features/), ["implementation"], ["implementation"]],
+] as const)("#598 keeps a load failure of a %s quiet when only an unrelated Skill changes", async (_name, invoke, names, chosen) => {
+  const item = find("same-unit/without-skill");
+  const explicit = names && [...names];
+  hostSkill(".agents", "unrelated-local", "house rules", "one");
+  const unrelated = hostSkill(".claude", "unrelated-portable", "more house rules", "one");
+  const small = await bodiesRead(() => select(item, invoke, { explicit, budget: 1 }));
+  expect(small.out.failure).toContain("載入失敗");
+  expect(small.out.block).toMatch(/^3:[a-f0-9]{64}$/);
+  expect.soft(small.bodies).toEqual(chosen);
+  hostSkill(".agents", "unrelated-local", "house rules", "two");
+  hostSkill(".claude", "unrelated-portable", "more house rules", "two");
+  fs.writeFileSync(path.join(unrelated, "notes.md"), "new");
+  const again = await bodiesRead(() => select(item, invoke, { explicit, budget: 1, previous: small.out.block }));
+  expect.soft([again.out.calls, again.out.block]).toEqual([0, small.out.block]);
+  expect.soft(again.bodies).toEqual(chosen);
+  // A budget that fits, or the methods already in the prompt, are judged again.
+  expect((await select(item, invoke, { explicit, previous: small.out.block })).calls).toBeGreaterThan(0);
+  expect((await select(item, invoke, { explicit, budget: 1, previous: small.out.block, loaded: [...chosen] })).calls).toBeGreaterThan(0);
+  // A key that no longer matches the inputs opens nothing before the new judgment.
+  const changed = await bodiesRead(() => select({ ...item, supplement: "補充說明" }, answer(/^$/), { budget: 1, previous: small.out.block }));
+  expect(changed.out.calls).toBeGreaterThan(0);
+  expect(changed.bodies).toEqual([]);
+});
+
+it("#598 opens no unselected body when every chosen method loads", async () => {
+  hostSkill(".agents", "unrelated-local", "house rules", "one");
+  const ok = await bodiesRead(() => select(find("same-unit/without-skill"), judge("strict")));
+  expect(ok.out.failure).toBeUndefined();
+  expect(ok.bodies).toEqual(["implementation", "regression-test"]);
+  // A gap that no load can close is keyed on the inputs alone.
+  const gap = await bodiesRead(() => select(find("required/external-access"), judge("strict")));
+  expect(gap.out.block).toBeTruthy();
+  expect(gap.bodies).toEqual(["regression-test"]);
+});
+
+it("#598 rejudges when any one of several failed methods or its dependency is repaired", async () => {
+  const item = find("same-unit/without-skill");
+  const broken = "execute scripts/check";
+  const write = (name: string, body: string) =>
+    hostSkill(".claude", name, name === "make" ? "Implement features here" : "Write regression here", body);
+  const dirs = [write("make", broken), write("prove", broken)];
+  const first = await select(item, judge("strict"));
+  expect(first.failure).toContain("implement / delivery / 必要 Skill 未載入（實作，載入失敗");
+  expect(first.failure).toContain("tests / delivery / 必要 Skill 未載入（測試，載入失敗");
+  let block = first.block;
+  expect((await select(item, judge("strict"), { previous: block })).calls).toBe(0);
+  for (const dir of dirs) {
+    fs.mkdirSync(path.join(dir, "scripts"));
+    for (const text of ["one", "two"]) {
+      fs.writeFileSync(path.join(dir, "scripts/check"), text);
+      const out = await select(item, judge("strict"), { previous: block });
+      expect(out.calls, text).toBeGreaterThan(0);
+      block = out.block;
+      expect((await select(item, judge("strict"), { previous: block })).calls).toBe(0);
+    }
+  }
+  write("prove", "Follow the method.");
+  const one = await select(item, judge("strict"), { previous: block });
+  expect(one.calls).toBeGreaterThan(0);
+  expect(one.failure).not.toContain("tests / delivery");
+  expect((await select(item, judge("strict"), { previous: one.block })).calls).toBe(0);
+  write("make", "Follow the other method.");
+  expect((await select(item, judge("strict"), { previous: one.block })).failure).toBeUndefined();
+  // A linked dependency, or too many of them, cannot be compared. Judge again instead of trusting the block.
+  write("make", broken);
+  const link = path.join(dirs[0]!, "scripts/link");
+  fs.symlinkSync(path.join(home, "elsewhere"), link);
+  const linked = await select(item, judge("strict"));
+  expect([!!linked.failure, linked.block]).toEqual([true, undefined]);
+  fs.rmSync(link);
+  expect((await select(item, judge("strict"))).block).toBeTruthy();
+  for (let i = 0; i < 130; i++) fs.writeFileSync(path.join(dirs[0]!, "scripts", "f" + i), "");
+  const many = await select(item, judge("strict"));
+  expect([!!many.failure, many.block]).toEqual([true, undefined]);
+});
+
+it("#598 rejudges when the text that displaced a required method changes", async () => {
+  const item = find("same-unit/without-skill");
+  // A delivered method used up the budget.
+  hostSkill(".agents", "make", "Implement features here", "Work in small steps. ".repeat(40));
+  const full = await select(item, judge("strict"), { budget: 1300 });
+  expect(full.sources.map((s) => s.id)).toEqual(["skill:make"]);
+  expect(full.failure).toContain("tests / delivery / 必要 Skill 未載入（測試，載入失敗");
+  expect((await select(item, judge("strict"), { budget: 1300, previous: full.block })).calls).toBe(0);
+  hostSkill(".agents", "make", "Implement features here", "Work in small steps.");
+  expect((await select(item, judge("strict"), { budget: 1300, previous: full.block })).failure).toBeUndefined();
+  // The same words were already in the prompt under another name.
+  const injected = ["---\nname: other\n---\nWork in small steps."];
+  const twice = await select(item, judge("strict"), { injected });
+  expect(twice.failure).toContain("implement / delivery");
+  expect((await select(item, judge("strict"), { injected: [...injected, "unrelated"], previous: twice.block })).calls).toBe(0);
+  expect((await select(item, judge("strict"), { previous: twice.block })).failure).toBeUndefined();
+});
+
+it("#598 judges again when the key cannot hold the position of the failed method", async () => {
+  for (let i = 0; i < 128; i++) hostSkill(".agents", "rule-" + i, "house rules " + i, "one");
+  hostSkill(".claude", "last", "mandatory method", "execute scripts/check");
+  const out = await select(find("same-unit/without-skill"), answer(/^mandatory method/), { explicit: ["last"] });
+  expect(out.failure).toContain("任務指定的 Skill 未載入（載入失敗，來源未知）");
+  expect(out.block).toBeUndefined();
 });
 
 it("#598 rejudges a block from older rules once, then stays quiet while nothing changed", async () => {

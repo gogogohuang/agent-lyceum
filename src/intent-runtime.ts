@@ -1,6 +1,7 @@
 import { decideSemantics, selectionOutcome, SELECTION_RULES, type SemanticResult, type SemanticSnapshot, type SemanticInvoker } from "./semantic-contract.js";
 import { sha256Of } from "./context-manifest.js";
 import { scopeApproved } from "./intent-session.js";
+import fs from "node:fs";
 import path from "node:path";
 import { readRegularFileCappedNoFollow } from "./fs-util.js";
 import type { IntentRoot, IntentFacts } from "./intent-contract.js";
@@ -46,17 +47,48 @@ export function writeAction(name: string) {
   if (name === "regression-test") return "write-test";
 }
 
-/** Solo recovery state for one selection. key pins the judged inputs. deliveryKey also pins what
- * decides whether a chosen Skill loads, so a repair is new evidence. loaded lists the Skills
- * already in the prompt. directives maps each directive Skill that some inventory offers to its origin. */
+/** Solo recovery state for one selection. key pins the judged inputs. deliveryKey also pins the files
+ * of the named Skills, whose repair is new evidence. It opens them, so call it only after a load
+ * failure. It is undefined when a later wake could not verify it. loaded lists the Skills already
+ * in the prompt and injected their texts. directives maps each directive Skill that some inventory offers to its origin. */
 export interface SelectionRetry {
   previous?: string;
   model?: string;
   budget: number;
   loaded?: ReadonlySet<string>;
+  injected?: readonly string[];
   key?: string;
-  deliveryKey?: string;
+  deliveryKey?: (names: ReadonlySet<string>) => string | undefined;
   directives?: Map<string, string | undefined>;
+}
+
+// What decides whether one chosen Skill loads. Undefined when it cannot be compared in full.
+function repairEvidence(header: ResolvedSkill, dependencies: boolean, injected: readonly string[]) {
+  const read = readRegularFileCappedNoFollow(header.file, 1024 * 1024, { singleLink: true });
+  if (!read.ok) return [read.reason];
+  const body = read.buf.toString("utf8").trim().replace(/^---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/, "").trim();
+  const files: unknown[] = [];
+  // Only a portable Skill is refused for its dependencies.
+  const pending = dependencies ? [header.dir] : [];
+  try {
+    for (let dir = pending.pop(); dir; dir = pending.pop()) {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+        const file = path.join(dir, entry.name);
+        if (file === header.file) continue;
+        if (files.length === 128) return; // Bounded, like links and large files below.
+        let state: string | null = null;
+        if (entry.isDirectory()) pending.push(file);
+        else if (!entry.isFile()) return;
+        else {
+          const content = readRegularFileCappedNoFollow(file, 1024 * 1024);
+          if (!content.ok || content.truncated) return;
+          state = sha256Of(content.buf.toString("latin1"));
+        }
+        files.push([path.relative(header.dir, file), state]);
+      }
+    }
+  } catch { return; }
+  return [read.size, sha256Of(read.buf.toString("latin1")), injected.some((text) => text.trim().endsWith(body)), files];
 }
 
 export function prepareMethods(
@@ -256,14 +288,31 @@ export async function prepareSemanticMethods(
     [...new Set([...explicit, ...prefix.map(h => h.name)])].filter(name => retry?.loaded?.has(name)).sort(),
     ...repair,
   ]));
-  // The choice is unknown on resume, so cover every offered file. Only a digest is kept.
-  const deliveryFingerprint = () => fingerprint(retry?.budget, explicit, prefix.map((header) => {
-    const read = readRegularFileCappedNoFollow(header.file, 1024 * 1024);
-    return [header.name, read.ok ? sha256Of(read.buf.toString("latin1")) : null];
-  }));
+  // A resume does not know which Skills failed, so the key carries their positions. After the stage
+  // count come 16 digits for the inputs, 32 for the positions and 16 for the files. The inputs also
+  // pin the order of the candidates. Until they match, the positions mean nothing and no file is opened.
+  const inputs = () => fingerprint(retry?.budget, explicit).slice(0, 18);
+  const deliveryKey = (names: ReadonlySet<string>) => {
+    let positions = 0n;
+    const files: unknown[] = [];
+    for (const [i, header] of prefix.entries()) {
+      if (!names.has(header.name)) continue;
+      const root = roots.find((r) => r.dir === path.dirname(header.dir));
+      const evidence = i < 128 && repairEvidence(header, !!root?.portableNames, retry?.injected ?? []);
+      if (!evidence) return;
+      positions |= 1n << BigInt(i);
+      files.push([header.name, evidence]);
+    }
+    return files.length ? inputs() + positions.toString(16).padStart(32, "0") + sha256Of(JSON.stringify(files)).slice(0, 16) : undefined;
+  };
+  const unrepaired = (previous: string) => {
+    if (!previous.startsWith(inputs())) return false;
+    const positions = BigInt("0x" + previous.slice(18, 50));
+    return previous === deliveryKey(new Set(prefix.filter((_, i) => positions >> BigInt(i) & 1n).map((h) => h.name)));
+  };
   if (retry?.previous) {
     for (const stage of order.slice(0, Number(retry.previous.split(":")[0]))) inventory(stage);
-    if (retry.previous === fingerprint() || retry.previous === deliveryFingerprint()) {
+    if (retry.previous === fingerprint() || unrepaired(retry.previous)) {
       retry.key = retry.previous;
       return { results, plans, stages, roots, chosen };
     }
@@ -320,7 +369,7 @@ export async function prepareSemanticMethods(
   if (retry && explicit.some((name) => !chosen.has(name))) order.forEach(inventory);
   if (retry && inventories.size) {
     retry.key = fingerprint();
-    retry.deliveryKey = deliveryFingerprint();
+    retry.deliveryKey = deliveryKey;
     retry.directives = new Map(prefix.filter((h) => explicit.includes(h.name)).map((h) => [h.name, h.origin]));
   }
   return { results, plans, stages, roots, chosen };
