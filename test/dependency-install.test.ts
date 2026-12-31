@@ -1742,3 +1742,58 @@ test("AC29 exact peer snapshots reject lookalikes and preserve distinct peer con
     "cli@1.0.01_peer@1.0.0", id + "_peer@1.0.0/node_modules/other"])
     expect(gap(folder)).toBeUndefined();
 });
+
+test.each([".", "./", "stale.js", "lib/"])("entry review resolves legacy main %s like Node", (main) => {
+  const f = installedAddon({ main, scripts: {} }, "", false);
+  if (main === "lib/") write(join(f.dir, "lib/index.js"), "module.exports = 1");
+  const resolved = execFileSync(process.execPath, ["-p", "require.resolve('child')"], { cwd: f.cwd });
+  expect(resolved.toString().trim()).toBe(fs.realpathSync(join(f.dir, main === "lib/" ? "lib/index.js" : "index.js")));
+  expect(f.check()).toBeUndefined();
+});
+
+test("entry review does not fall back to index.js for a missing export", () => {
+  expect(installedAddon({ exports: "./missing.js" }, "", false).check()).toContain("child");
+});
+
+test("entry review treats napi_versions alone as metadata", () => {
+  const f = installedAddon({ binary: { napi_versions: [9] }, scripts: { install: "node install.js" } }, "", false);
+  expect(f.check()).toBeUndefined();
+});
+
+test("entry review accepts only the matching optional native subpath after repair", () => {
+  const dep = "@img/child-darwin-" + process.arch;
+  const f = installedAddon({
+    binary: { napi_versions: [9] },
+    scripts: { install: "node-gyp-build" },
+    optionalDependencies: { [dep]: "1.0.0" },
+  }, "", false);
+  const base = "../" + dep + "/";
+  const target = "./lib/child-darwin-" + process.arch + ".node";
+  write(join(f.dir, base, "package.json"), JSON.stringify({
+    name: dep, version: "1.0.0", exports: { "./child.node": target, "./other.node": "./other.node" },
+  }));
+  f.put(base + "other.node");
+  expect(f.check()).toContain("child");
+  f.put(base + target, addonHeader("linux"));
+  expect(f.check()).toContain("child");
+  const file = f.put(base + target);
+  expect(f.check()).toBeUndefined();
+  fs.unlinkSync(file);
+  expect(f.check()).toContain("child");
+  expect(installs(f.home)).toBe(2);
+});
+
+test("entry review accepts a sharp-style metadata-only wrapper with a platform subpath", () => {
+  const dep = "@img/child-darwin-" + process.arch;
+  const f = installedAddon({
+    binary: { napi_versions: [9] },
+    optionalDependencies: { [dep]: "1.0.0" },
+    scripts: { install: "node install/check.js" },
+  }, "", false);
+  const target = "./lib/child-darwin-" + process.arch + ".node";
+  write(join(f.dir, "..", dep, "package.json"), JSON.stringify({
+    name: dep, version: "1.0.0", exports: { "./child.node": target },
+  }));
+  f.put("../" + dep + "/" + target);
+  expect(f.check()).toBeUndefined();
+});

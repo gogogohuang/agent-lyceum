@@ -879,7 +879,11 @@ function nativeEvidence(
           (meta.libc && !meta.libc.includes(libc))
         )
           continue;
-        if (packageEntries(meta, "static").roots.some((file) => file.endsWith(".node") && check(dir, file))) return true;
+        if (packageEntries(dir, meta, "static").roots.some((file) => file.endsWith(".node") && check(dir, file))) return true;
+        for (const product of loader ? [loader] : names) {
+          const targets = exportTargets(meta.exports, "./" + product + ".node", "static");
+          if (targets.some((file) => file.endsWith(".node") && check(dir, file))) return true;
+        }
         // A napi-rs alternative must identify its own native entry.
         if (loader) continue;
         if (names.some((n) => check(dir, n + ".node") || check(dir, "bin/" + n + ".node"))) return true;
@@ -919,29 +923,47 @@ function rootTarget(value: unknown, mode: LoadMode): string | null | undefined {
   }
 }
 
-function packageEntries(meta: Record<string, unknown>, mode: LoadMode | "static" | "either") {
+// Without exports, Node tries main as a file, then a directory, then
+// the package index. Keep the actual selected filename for ABI and L3 checks.
+function legacyMain(root: string, main: string) {
+  if (path.isAbsolute(main) || main.split(/[\\/]/).includes("..") || main.includes("*")) return main;
+  const extensions = [".js", ".json", ".node"];
+  const candidates = [
+    ...(!main.endsWith("/") && main !== "." ? [main, ...extensions.map((ext) => main + ext)] : []),
+    ...extensions.map((ext) => path.join(main, "index" + ext)),
+    ...extensions.map((ext) => "index" + ext),
+  ];
+  for (const file of candidates) {
+    if (localFile(root, file)) return path.normalize(file);
+    // An existing unsafe entry cannot be replaced by an unrelated fallback.
+    if (fs.lstatSync(path.join(root, file), { throwIfNoEntry: false })?.isSymbolicLink()) return file;
+  }
+  return main === "." || main === "./" ? "index.js" : main;
+}
+
+function exportTargets(exports: unknown, key: string, mode: LoadMode | "static" | "either") {
+  let value = exports;
+  if (exports && typeof exports === "object" && !Array.isArray(exports) &&
+      Object.keys(exports).some((k) => k.startsWith("."))) {
+    if (!Object.keys(exports).every((k) => k.startsWith("."))) return [];
+    value = Reflect.get(exports, key);
+  } else if (key !== ".") return [];
+  const roots = new Set<string>();
+  for (const kind of ["import", "require"] as const) {
+    if ((mode === "import" || mode === "require") && kind !== mode) continue;
+    const target = rootTarget(value, kind);
+    if (target?.startsWith("./") && safeRelative(target) && !/\.d\.[cm]?ts$/.test(target) &&
+        !target.split("/").slice(1).some((part) => !part || /^(?:\.|node_modules)$/i.test(part))) roots.add(target);
+  }
+  return [...roots];
+}
+
+function packageEntries(root: string, meta: Record<string, unknown>, mode: LoadMode | "static" | "either") {
   const bins = (typeof meta.bin === "string" ? [meta.bin] : Object.values(meta.bin ?? {}))
     .filter((v): v is string => typeof v === "string");
-  const roots = new Set<string>();
-  const exact = meta.exports != null;
-  if (!exact) {
-    const main = meta.main ?? (mode === "static" ? undefined : "index.js");
-    if (typeof main === "string" && main) roots.add(main);
-  } else {
-    let value = meta.exports;
-    if (value && typeof value === "object" && !Array.isArray(value)) {
-      const keys = Object.keys(value);
-      if (keys.some((k) => k.startsWith(".")))
-        value = keys.every((k) => k.startsWith(".")) ? Reflect.get(value, ".") : undefined;
-    }
-    for (const kind of ["import", "require"] as const) {
-      if ((mode === "import" || mode === "require") && kind !== mode) continue;
-      const target = rootTarget(value, kind);
-      if (target?.startsWith("./") && safeRelative(target) && !/\.d\.[cm]?ts$/.test(target) &&
-          !target.split("/").slice(1).some((part) => !part || /^(?:\.|node_modules)$/i.test(part))) roots.add(target);
-    }
-  }
-  return { bins, roots: [...roots], exact };
+  if (meta.exports != null) return { bins, roots: exportTargets(meta.exports, ".", mode) };
+  const main = meta.main ?? (mode === "static" ? undefined : "index.js");
+  return { bins, roots: typeof main === "string" && main ? [legacyMain(root, main)] : [] };
 }
 
 function scriptEvidence(modules: string, previous: PackageIdentity[] = []) {
@@ -965,14 +987,6 @@ function scriptEvidence(modules: string, previous: PackageIdentity[] = []) {
       .filter((e) => e.isDirectory())
       .map((e) => path.join(root, e.name));
   }
-  function entry(root: string, value: unknown): boolean {
-    if (typeof value !== "string" || !value || value.includes("*")) return false;
-    const file = path.resolve(root, value);
-    return (
-      file.startsWith(root + path.sep) &&
-      ["", ".js", ".json", ".node", "/index.js"].some((ext) => localFile(root, value + ext))
-    );
-  }
   function inspectPackage(root: string) {
     const pkg = path.join(root, "package.json");
     if (!present(pkg)) return;
@@ -989,10 +1003,11 @@ function scriptEvidence(modules: string, previous: PackageIdentity[] = []) {
     const lifecycle = scripts.preinstall || scripts.install || scripts.postinstall;
     const loader = data.napi?.binaryName;
     const esbuild = name === "esbuild" && data.bin?.esbuild === "bin/esbuild" && data.optionalDependencies;
-    const { roots, bins, exact } = packageEntries(data, "static");
-    const available = roots.filter((file) => exact ? localFile(root, file) : entry(root, file));
+    const { roots, bins } = packageEntries(root, data, "static");
+    const available = roots.filter((file) => localFile(root, file));
     const nativeEntry = available.length > 0 && available.every((file) => file.endsWith(".node"));
-    const monitored = native || lifecycle || data.binary || loader || nativeEntry || name === "fsevents" || esbuild;
+    const product = data.binary?.module_path || data.binary?.module_name;
+    const monitored = native || lifecycle || product || loader || nativeEntry || name === "fsevents" || esbuild;
     if (monitored && !identities.has(file))
       identities.set(file, { file, name, identity, ...(lifecycle && { customBehavior: "unknown" as const }) });
     const absent = bins.find((bin) => !localFile(root, bin)) ?? (!available.length && roots[0]);
@@ -1025,7 +1040,7 @@ function scriptEvidence(modules: string, previous: PackageIdentity[] = []) {
     const binding = typeof loader === "string" && /^[\w-]+$/.test(loader) ? loader : undefined;
     const explicitTarget =
       native && data.gypfile === true && /["']target_name["']\s*:/.test(source(root, "binding.gyp"));
-    if (implicit || known || data.binary || binding || esbuild || explicitTarget) {
+    if (implicit || known || product || binding || esbuild || explicitTarget) {
       const reason = nativeEvidence(
         root,
         modules,
@@ -1034,7 +1049,7 @@ function scriptEvidence(modules: string, previous: PackageIdentity[] = []) {
         target,
         builder,
         binding,
-        Boolean(implicit || known || data.binary || binding || esbuild),
+        Boolean(implicit || known || product || binding || esbuild),
         esbuild ? bins : [],
       );
       if (reason) report(reason);
@@ -1498,7 +1513,7 @@ function installedPackage(g: VerificationTree, file: string, mode?: LoadMode) {
   const meta = JSON.parse(manifest);
   const version = meta.version;
   if (meta.name !== name || typeof version !== "string" || !/^\d+\.\d+\.\d+[\w.+-]*$/.test(version)) return;
-  const { bins, roots } = packageEntries(meta, mode ?? "either");
+  const { bins, roots } = packageEntries(base, meta, mode ?? "either");
   const entries = new Set<string>();
   for (const value of [...roots, ...bins]) {
     if (safeRelative(value) && !/\.d\.[cm]?ts$/.test(value)) entries.add(value.replace(/^\.\//, ""));
