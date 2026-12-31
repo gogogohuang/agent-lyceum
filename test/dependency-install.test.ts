@@ -42,9 +42,19 @@ function fixture() {
 }
 test("authorized clean root and web are prepared before verification", async () => {
   const f = fixture();
+  for (const d of [".", "web"]) {
+    write(join(f.cwd, d, "package.json"), JSON.stringify({
+      name: "fixture", version: "1.0.0", scripts: { postinstall: "exit 42" },
+    }));
+  }
+  const status = () => execFileSync("git", ["status", "--porcelain", "-uall"], { cwd: f.cwd, encoding: "utf8" });
+  const before = status();
   prepareDependencies(f, [".", "web"]);
+  expect(status()).toBe(before);
   for (const d of [".", "web"]) expect(existsSync(join(f.cwd, d, "node_modules"))).toBe(true);
-  expect(existsSync(join(f.home, "install.jsonl"))).toBe(true);
+  const rows = fs.readFileSync(join(f.home, "install.jsonl"), "utf8").trim().split("\n");
+  expect(rows).toHaveLength(2);
+  for (const row of rows) expect(JSON.parse(row)).toMatchObject({ command: ["npm", "ci", "--ignore-scripts"], exit: 0 });
 });
 
 // Deterministic offline resolver. The real npm and pnpm smoke tests above
@@ -172,7 +182,7 @@ if(mode.startsWith('layers')){
    "const r=require('node:child_process').spawnSync(require('path').join(__dirname,'bin','tool')); if(r.error) throw r.error;process.exit(r.status)");
  fs.writeFileSync(dir+'package.json',JSON.stringify({name:"typescript",version:"1.0.0",main:entry,bin:entry,scripts:{postinstall:"node "+installer}}));
  fs.writeFileSync('node_modules/.bin/tsc','#!/bin/sh\\nexec node '+dir+entry+'\\n',{mode:0o755});
-}else fs.writeFileSync('node_modules/.bin/tsc','#!/bin/sh\\nexit 0\\n',{mode:0o755});
+}else if(mode!=='scripts')fs.writeFileSync('node_modules/.bin/tsc','#!/bin/sh\\nexit 0\\n',{mode:0o755});
 `,
     { mode: 0o755 },
   );
@@ -256,12 +266,12 @@ test("offline logs only fixed argv, exit and elapsed time; incomplete resume ret
   manager(f.home);
   expect(f.gate(false)).toBeUndefined();
 });
-test("names packages requiring scripts and stays paused", () => {
+test("names the missing required tool without inferring script requirements", () => {
   const f = setup("scripts");
   f.gate();
   f.approve();
-  expect(f.gate()).toContain("disabled): typescript");
-  expect(f.gate(false)).toContain("disabled): typescript");
+  expect(f.gate()).toContain("node_modules/.bin/tsc");
+  expect(f.gate(false)).toContain("node_modules/.bin/tsc");
 });
 test("changes after approval invalidate the entire transitive preview", () => {
   const f = setup();
@@ -520,6 +530,12 @@ test.each([
         project.verify = undefined;
         expect((await retry()).outcomeNote).toContain("approved checks");
         project.verify = verify;
+        const pkg = join(work, "node_modules/typescript/package.json");
+        const saved = fs.readFileSync(pkg, "utf8");
+        write(pkg, JSON.stringify({ ...JSON.parse(saved), version: "9.0.0" }));
+        expect((await retry()).outcomeNote).toContain("inputs changed");
+        expect(loadRunState(runDir).verify_rejections ?? 0).toBe(0);
+        write(pkg, saved);
         fs.symlinkSync(env.root, join(product, ".."));
         expect((await retry()).outcomeNote).toContain("inputs changed");
         fs.unlinkSync(join(product, ".."));
@@ -787,14 +803,20 @@ test("redesign hashed npm pin is shown in project preview", () => {
 });
 test("redesign recheck manual repair without overwriting", () => {
   const f = setup("scripts");
+  // npm exposes ancestor bins to web. Require a distinct tool there.
+  const web = (raw: string) => raw.replaceAll("typescript", "eslint").replaceAll('"tsc"', '"eslint"');
+  write(join(f.cwd, "web/package.json"), web(manifest));
+  write(join(f.cwd, "web/package-lock.json"), web(lock));
+  f.commands.push("npm --prefix web run check");
   f.gate();
   f.approve();
-  for (const d of [".", "web"]) {
-    expect(f.gate(false)).toContain("typescript");
-    const file = join(f.cwd, d, "node_modules/typescript/index.js");
-    write(file, "fixed");
+  const files = ["node_modules/.bin/tsc", "web/node_modules/.bin/eslint"];
+  for (const file of files) {
+    expect(f.gate(false)).toContain(file.replace(/^web\//, ""));
+    writeFileSync(join(f.cwd, file), "fixed", { mode: 0o755 });
   }
   expect(f.gate(false)).toBeUndefined();
+  for (const file of files) expect(fs.readFileSync(join(f.cwd, file), "utf8")).toBe("fixed");
   expect(installs(f.home)).toBe(2);
 });
 test("redesign unmanaged fixture approval without install", () => {
@@ -872,13 +894,9 @@ test.each(["nested", "physical", "unknown", "native", "prebuilt", "optional", "c
     const f = setup(mode);
     f.gate();
     f.approve();
-    if (["prebuilt", "optional", "complete", "unknown"].includes(mode)) {
-      expect(f.gate()).toBeUndefined();
-      return;
-    }
-    expect(f.gate()).toContain("child");
-    expect(f.gate(false)).toContain("child");
-    expect(installs(f.home)).toBe(1);
+    expect(f.gate()).toBeUndefined();
+    expect(f.gate(false)).toBeUndefined();
+    expect(installs(f.home)).toBe(2);
     fs.rmSync(join(f.cwd, "node_modules"), { recursive: true });
     manager(f.home);
     expect(f.gate(false)).toBeUndefined();
@@ -1012,16 +1030,35 @@ test("new required root requests project grant before change consent", () => {
   expect(f.gate(false)).toBeUndefined();
   expect(installs(f.home)).toBe(3);
 });
-test("manual repair cannot change package identity or bypass by removing scripts", () => {
+test.each(["manual", "checking"])("AC30 rechecks legacy %s identities and required bins before resuming", (phase) => {
   const f = setup("scripts");
   f.gate();
   f.approve();
-  expect(f.gate()).toContain("typescript");
+  expect(f.gate()).toContain(".bin/tsc");
   const file = join(f.cwd, "node_modules/typescript/package.json");
+  const original = fs.readFileSync(file, "utf8");
+  const progress = join(f.home, "dependency-progress.json");
+  const journal = JSON.parse(fs.readFileSync(progress, "utf8"));
+  Object.assign(journal.progress["."], {
+    phase, issues: ["obsolete"],
+    packages: [{ file: "typescript/package.json", name: "typescript", identity: createHash("sha256").update(original).digest("hex") }],
+  });
+  write(progress, JSON.stringify(journal));
+  expect(f.gate(false)).toContain(".bin/tsc");
+  const bin = join(f.cwd, "node_modules/.bin/tsc");
+  writeFileSync(bin, "fixed", { mode: 0o755 });
   write(file, JSON.stringify({ name: "typescript", version: "9.0.0" }));
-  expect(f.gate(false)).toContain("unknown package identity");
-  expect(f.gate(false)).toContain("unknown package identity");
+  expect(f.gate(false)).toContain("Unknown package identity");
+  fs.unlinkSync(file);
+  fs.symlinkSync(join(f.cwd, "package.json"), file);
+  expect(f.gate(false)).toContain("Unknown package identity");
+  fs.unlinkSync(file);
+  write(file, original);
   expect(installs(f.home)).toBe(1);
+  manager(f.home);
+  expect(f.gate(false)).toBeUndefined();
+  expect(fs.readFileSync(bin, "utf8")).toBe("fixed");
+  expect(installs(f.home)).toBe(2);
 });
 test("drift after module swap cannot publish the old lock", () => {
   const f = changeRoot();
@@ -1074,11 +1111,11 @@ test.each(["unchanged", "revoked", "expanded"])("baseline persisted before clean
 test.each(["revoked", "manual"])("baseline persisted with pending delivery: %s", (mode) => {
   const f = changeRoot();
   const gate = () => dependencyGate({ ...f, output: ["attempt", "message"] }, false);
-  const entry = join(f.cwd, "node_modules/typescript/index.js");
+  const entry = join(f.cwd, "node_modules/.bin/tsc");
   if (mode === "manual") {
     manager(f.home, "scripts");
-    expect(gate()).toContain("typescript");
-    write(entry, "fixed");
+    expect(gate()).toContain(".bin/tsc");
+    writeFileSync(entry, "fixed", { mode: 0o755 });
   }
   expect(gate()).toBeUndefined();
   if (mode === "revoked") {
@@ -1089,8 +1126,8 @@ test.each(["revoked", "manual"])("baseline persisted with pending delivery: %s",
     f.approve();
   } else {
     fs.unlinkSync(entry);
-    expect(gate()).toContain("typescript");
-    write(entry, "fixed");
+    expect(gate()).toContain(".bin/tsc");
+    writeFileSync(entry, "fixed", { mode: 0o755 });
   }
   expect(gate()).toBeUndefined();
   expect(installs(f.home)).toBe(3);
@@ -1112,14 +1149,14 @@ test("consumed output retires checked state and a later reversal needs fresh con
 });
 
 test.each(["node-pre-gyp install", "node-gyp-build", "prebuild-install", "implicit"])(
-  "review followup native JS wrapper needs binary for %s",
+  "unused native JS wrapper remains unverified for %s",
   (tool) => {
     const f = setup("addon-" + tool);
     f.gate();
     f.approve();
-    expect(f.gate()).toContain("child");
+    expect(f.gate()).toBeUndefined();
     manager(f.home);
-    expect(f.gate(false)).toContain("child");
+    expect(f.gate(false)).toBeUndefined();
     const product = join(f.cwd, "node_modules/typescript/node_modules/child/build/Release/child.node");
     write(product, "");
     for (const platform of ["darwin", "linux"] as const) {
@@ -1206,8 +1243,7 @@ test.each(["node install.js", "node-pre-gyp install --fallback-to-build", "node-
     f.approve();
     for (const platform of ["darwin", "linux"] as const) {
       const result = checkTarget(platform, f.gate);
-      if (tool === "node install.js") expect(result).toContain("child");
-      else expect(result).toBeUndefined();
+      expect(result).toBeUndefined();
     }
   },
 );
@@ -1234,23 +1270,29 @@ function installedAddon(extra = {}, body = "", gyp = true, platform: Platform = 
     writeFileSync(file, bytes);
     return file;
   };
-  return { ...f, dir, put, check: () => checkTarget(platform, () => f.gate(false)) };
+  const check = () => {
+    const result = checkTarget(platform, () => f.gate(false));
+    const inventory = JSON.parse(fs.readFileSync(join(f.home, "dependency-inventory.json"), "utf8"));
+    if (!result) expect(inventory["."]).toEqual({ target: expect.any(String), customBehavior: "unknown" });
+    return result;
+  };
+  return { ...f, dir, put, check };
 }
 test.each(["darwin", "linux"] as const)(
-  "native repair rechecks identity, target, replacement and removal without installing (%s)",
+  "unused native replacements and removals remain unverified without installing (%s)",
   (platform) => {
     const f = installedAddon({}, "", true, platform);
     const product = "build/Release/binding.node";
     f.put("build/Release/unrelated.node");
-    expect(f.check()).toContain("child (unknown");
+    expect(f.check()).toBeUndefined();
     const file = f.put(product, addonHeader(platform, process.arch === "arm64" ? "x64" : "arm64"));
-    expect(f.check()).toContain("child");
+    expect(f.check()).toBeUndefined();
     f.put(product, addonHeader(platform === "darwin" ? "linux" : "darwin"));
-    expect(f.check()).toContain("child");
+    expect(f.check()).toBeUndefined();
     f.put(product, addonHeader(platform, process.arch, "node_register_module_v999"));
-    expect(f.check()).toContain("child");
+    expect(f.check()).toBeUndefined();
     f.put(product, addonHeader(platform, process.arch, ""));
-    expect(f.check()).toContain("child");
+    expect(f.check()).toBeUndefined();
     write(
       join(f.dir, "build/config.gypi"),
       JSON.stringify({ variables: { node_module_version: process.versions.modules, target_arch: process.arch } }),
@@ -1259,50 +1301,50 @@ test.each(["darwin", "linux"] as const)(
     const descriptor = Object.getOwnPropertyDescriptor(process.versions, "modules")!;
     try {
       Object.defineProperty(process.versions, "modules", { value: "999" });
-      expect(f.check()).toContain("child");
+      expect(f.check()).toBeUndefined();
     } finally {
       Object.defineProperty(process.versions, "modules", descriptor);
     }
     expect(f.check()).toBeUndefined();
     write(file, "truncated");
-    expect(f.check()).toContain("child");
+    expect(f.check()).toBeUndefined();
     f.put(product);
     expect(f.check()).toBeUndefined();
     fs.unlinkSync(file);
-    expect(f.check()).toContain("child");
+    expect(f.check()).toBeUndefined();
     fs.symlinkSync(f.put("../other/binding.node"), file);
-    expect(f.check()).toContain("child");
+    expect(f.check()).toBeUndefined();
     expect(installs(f.home)).toBe(2);
   },
 );
-test("native binary declaration pins N-API path and rejects escape or unrelated output", () => {
+test("unused binary declarations supply no evidence even with escaping paths", () => {
   const f = installedAddon({
     binary: { module_name: "addon", module_path: "lib/napi-v{napi_build_version}", napi_versions: [3, 999] },
   });
   f.put("lib/napi-v999/addon.node");
   f.put("build/Release/binding.node");
-  expect(f.check()).toContain("child");
+  expect(f.check()).toBeUndefined();
   f.put("lib/napi-v3/addon.node");
   expect(f.check()).toBeUndefined();
   const escaped = installedAddon({ binary: { module_name: "addon", module_path: "../other" } });
   escaped.put("../other/addon.node");
-  expect(escaped.check()).toContain("child");
+  expect(escaped.check()).toBeUndefined();
 });
 test.each(["darwin", "linux"] as const)(
-  "native prebuild rejects wrong platform, architecture, runtime, libc and ABI tags (%s)",
+  "unused prebuild does not gate on wrong platform, architecture, runtime, libc and ABI tags (%s)",
   (platform) => {
     const f = installedAddon({ scripts: { install: "node-gyp-build" } }, "", true, platform);
     const base = "prebuilds/" + platform + "-" + process.arch + "/";
     for (const tag of ["node.abi999", "electron.napi", "node.napi.unknown", "unrelated"]) f.put(base + tag + ".node");
     f.put("prebuilds/other-" + process.arch + "/node.napi.node");
     f.put("prebuilds/" + platform + "-s390x/node.napi.node");
-    expect(f.check()).toContain("child");
+    expect(f.check()).toBeUndefined();
     f.put(base + "node.abi" + process.versions.modules + ".node");
     expect(f.check()).toBeUndefined();
   },
 );
 test.each(["darwin", "linux"] as const)(
-  "native optional package requires the intended platform and product (%s)",
+  "unused optional package stays unverified across platforms (%s)",
   (platform) => {
     const dep = "child-" + platform + "-" + process.arch;
     const f = installedAddon(
@@ -1313,7 +1355,7 @@ test.each(["darwin", "linux"] as const)(
     );
     f.put("../child-other-s390x/binding.node");
     f.put("../" + dep + "/unrelated.node");
-    expect(f.check()).toContain("child");
+    expect(f.check()).toBeUndefined();
     f.put("../" + dep + "/binding.node");
     expect(f.check()).toBeUndefined();
   },
@@ -1335,10 +1377,10 @@ test("native JS fallback, disabled implicit build and pure JS lifecycle stay rea
     ).check(),
   ).toBeUndefined();
 });
-test("native custom download with missing executable stops even with complete JS", () => {
+test("unused custom download with missing executable stays unverified", () => {
   const f = installedAddon({ scripts: { install: "node install.js" }, bin: { child: "bin/child" } }, "", false);
   write(join(f.dir, "install.js"), "download('bin/child')");
-  expect(f.check()).toContain("missing main, exports or bin");
+  expect(f.check()).toBeUndefined();
   f.put("bin/child");
   fs.chmodSync(join(f.dir, "bin/child"), 0o755);
   expect(f.check()).toBeUndefined();
@@ -1382,11 +1424,11 @@ test.each(fsevents ? ["fixture", "installed"] : ["fixture"])(
     const check = () => checkTarget("darwin", () => f.gate(false));
     expect(check()).toBeUndefined();
     fs.unlinkSync(join(copy, "fsevents.node"));
-    expect(check()).toContain("fsevents");
+    expect(check()).toBeUndefined();
   },
 );
 
-test("native offline esbuild requires the optional platform executable behind its JS bin", () => {
+test("native offline esbuild remains unverified with or without the optional platform executable behind its JS bin", () => {
   const f = ready();
   const root = join(process.cwd(), "node_modules");
   const store = join(root, ".pnpm");
@@ -1395,7 +1437,7 @@ test("native offline esbuild requires the optional platform executable behind it
     : join(store, fs.readdirSync(store).find((s) => s.startsWith("esbuild@"))!, "node_modules");
   const dest = join(f.cwd, "node_modules");
   fs.cpSync(fs.realpathSync(join(parent, "esbuild")), join(dest, "esbuild"), { recursive: true });
-  expect(f.gate(false)).toContain("esbuild");
+  expect(f.gate(false)).toBeUndefined();
   for (const name of fs.readdirSync(join(parent, "@esbuild"))) {
     fs.cpSync(fs.realpathSync(join(parent, "@esbuild", name)), join(dest, "@esbuild", name), { recursive: true });
   }
@@ -1408,16 +1450,16 @@ test("review native late N-API symbol across a chunk boundary", () => {
   const bytes = Buffer.alloc(5 * 1024 * 1024 + 128);
   addonHeader("darwin", process.arch, "").copy(bytes);
   f.put("binding.node", bytes);
-  expect(f.check()).toContain("child");
+  expect(f.check()).toBeUndefined();
   bytes.write("napi_register_module_v1", 5 * 1024 * 1024 + 64 - 8);
   f.put("binding.node", bytes);
   expect(f.check()).toBeUndefined();
   bytes.write("node_register_module_v999", bytes.length - 32);
   f.put("binding.node", bytes);
-  expect(f.check()).toContain("unknown native entry");
+  expect(f.check()).toBeUndefined();
 });
 
-test("review native guarded multi-platform loader accepts only target alternatives", () => {
+test("review native guarded multi-platform loader is not evaluated at install time", () => {
   const tag = "darwin-" + process.arch;
   const dep = "child-" + tag;
   const fixture = () =>
@@ -1433,12 +1475,12 @@ test("review native guarded multi-platform loader accepts only target alternativ
     );
   const f = fixture();
   f.put("child.linux-x64-gnu.node");
-  expect(f.check()).toContain("child");
+  expect(f.check()).toBeUndefined();
   const file = f.put("../" + dep + "/binding.node");
   write(join(file, "../package.json"), JSON.stringify({ name: dep, version: "1.0.0", main: "binding.node" }));
   expect(f.check()).toBeUndefined();
   fs.unlinkSync(file);
-  expect(f.check()).toContain("child");
+  expect(f.check()).toBeUndefined();
   const local = fixture();
   local.put("child." + tag + ".node");
   expect(local.check()).toBeUndefined();
@@ -1694,7 +1736,7 @@ test("AC29 Node root exports use ordered conditions and never infer subpaths", (
   }
 });
 
-test("AC29 static roots only block when every selected runtime entry is missing", () => {
+test("AC30 unrequested roots never gate installation regardless of condition order", () => {
   const f = ready();
   const root = join(f.cwd, "node_modules/typescript");
   const check = (exports: unknown) => {
@@ -1704,8 +1746,8 @@ test("AC29 static roots only block when every selected runtime entry is missing"
   for (const value of [{ import: "./index.js", require: "./missing.cjs" }, { "./sub": "./missing.js" },
     { types: "./missing.d.ts" }, { node: null, default: "./missing.js" }, { ".": { import: "./index.js" } }])
     expect(check(value)).toBeUndefined();
-  expect(check(["./first.js", "./index.js"])).toContain("first.js");
-  expect(check({ node: "./node.js", default: "./index.js" })).toContain("node.js");
+  expect(check(["./first.js", "./index.js"])).toBeUndefined();
+  expect(check({ node: "./node.js", default: "./index.js" })).toBeUndefined();
 });
 
 test("AC29 exact peer snapshots reject lookalikes and preserve distinct peer contexts", () => {
@@ -1751,8 +1793,8 @@ test.each([".", "./", "stale.js", "lib/"])("entry review resolves legacy main %s
   expect(f.check()).toBeUndefined();
 });
 
-test("entry review does not fall back to index.js for a missing export", () => {
-  expect(installedAddon({ exports: "./missing.js" }, "", false).check()).toContain("child");
+test("entry review leaves unrequested missing exports to verification", () => {
+  expect(installedAddon({ exports: "./missing.js" }, "", false).check()).toBeUndefined();
 });
 
 test("entry review treats napi_versions alone as metadata", () => {
@@ -1760,7 +1802,7 @@ test("entry review treats napi_versions alone as metadata", () => {
   expect(f.check()).toBeUndefined();
 });
 
-test("entry review accepts only the matching optional native subpath after repair", () => {
+test("entry review leaves unused optional native subpaths unverified", () => {
   const dep = "@img/child-darwin-" + process.arch;
   const f = installedAddon({
     binary: { napi_versions: [9] },
@@ -1773,13 +1815,13 @@ test("entry review accepts only the matching optional native subpath after repai
     name: dep, version: "1.0.0", exports: { "./child.node": target, "./other.node": "./other.node" },
   }));
   f.put(base + "other.node");
-  expect(f.check()).toContain("child");
+  expect(f.check()).toBeUndefined();
   f.put(base + target, addonHeader("linux"));
-  expect(f.check()).toContain("child");
+  expect(f.check()).toBeUndefined();
   const file = f.put(base + target);
   expect(f.check()).toBeUndefined();
   fs.unlinkSync(file);
-  expect(f.check()).toContain("child");
+  expect(f.check()).toBeUndefined();
   expect(installs(f.home)).toBe(2);
 });
 
@@ -1796,4 +1838,47 @@ test("entry review accepts a sharp-style metadata-only wrapper with a platform s
   }));
   f.put("../" + dep + "/" + target);
   expect(f.check()).toBeUndefined();
+});
+
+test.each([
+  { target_name: "test_extension" },
+  { target_name: "helper", type: "static_library" },
+  { target_name: "meta", type: "none" },
+])(
+  "AC30 does not infer a required product from auxiliary gyp target $target_name", (target) => {
+    const f = installedAddon({ scripts: { install: "prebuild-install || node-gyp rebuild" } });
+    write(join(f.dir, "binding.gyp"), JSON.stringify({ targets: [{ target_name: "addon" }, target] }));
+    f.put("build/Release/addon.node");
+    expect(f.check()).toBeUndefined();
+  },
+);
+test.each(["child.node", "node.napi.armv8.node"])("AC30 ignores prebuild naming %s", (file) => {
+  const f = installedAddon({ scripts: { install: "node-gyp-build" } });
+  f.put(`prebuilds/darwin-${process.arch}/${file}`);
+  expect(f.check()).toBeUndefined();
+});
+test("AC30 unused dependency with missing entry and script products does not stop installation", () => {
+  const f = installedAddon({ exports: "./missing.js", bin: "absent", scripts: { install: "node-gyp rebuild" } });
+  expect(f.check()).toBeUndefined();
+});
+
+test.each(["pending", "installing"])("AC30 orphaned %s progress cannot pass on existing bins", (phase) => {
+  const f = ready();
+  const receipt = JSON.parse(fs.readFileSync(join(f.home, "dependency-inventory.json"), "utf8"));
+  const { target } = receipt["."];
+  write(join(f.home, "dependency-progress.json"), JSON.stringify({
+    progress: { ".": { phase, input: target, target } },
+  }));
+  manager(f.home, "offline");
+  expect(f.gate(false)).toContain("Offline");
+  expect(installs(f.home)).toBe(3);
+});
+
+test("AC30 never opens unrequested nested manifests or records them as verified", () => {
+  const f = ready();
+  write(join(f.cwd, "node_modules/typescript/node_modules/unused/package.json"), "{invalid");
+  expect(f.gate(false)).toBeUndefined();
+  const receipt = JSON.parse(fs.readFileSync(join(f.home, "dependency-inventory.json"), "utf8"));
+  expect(receipt["."]).toEqual({ target: expect.any(String), customBehavior: "unknown" });
+  expect(installs(f.home)).toBe(2);
 });

@@ -628,8 +628,8 @@ function request(g: Gate, kind: Request["kind"], policy: Policy | null, inputs: 
     ". Inspect with status --dependencies before resume."
   );
 }
-// Inspect physical packages only. Never import an entry point or follow a
-// workspace link to look for a build product.
+// Keep the runtime identity stable across existing plan and repair digests.
+// This describes the host, not compatibility of any installed binary.
 function sameVerificationNode() {
   for (const dir of process.env.PATH?.split(path.delimiter) ?? []) {
     if (!path.isAbsolute(dir)) return false;
@@ -682,219 +682,6 @@ function source(root: string, relative: string) {
   return file && fs.statSync(file).size <= 1024 * 1024 ? (read(file) ?? "") : "";
 }
 
-// Bounded static evidence, never dlopen. Unknown formats remain unverified.
-function compatible(file: string, target: Target, tagged: boolean) {
-  if (!target.verified) return false;
-  const { arch, platform, abi, libc } = target;
-  const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
-  try {
-    const size = fs.fstatSync(fd).size;
-    const overlap = 64;
-    const buf = Buffer.alloc(Math.min(size, 256 * 1024 + overlap));
-    let length = fs.readSync(fd, buf);
-    if (length < 32) return false;
-    if (platform === "darwin") {
-      const cpu = arch === "arm64" ? 0x100000c : arch === "x64" ? 0x1000007 : -1;
-      if (buf.readUInt32BE() === 0xcafebabe) {
-        const count = buf.readUInt32BE(4);
-        if (
-          count > 32 ||
-          8 + count * 20 > length ||
-          !Array.from({ length: count }, (_, i) => buf.readUInt32BE(8 + 20 * i)).includes(cpu)
-        )
-          return false;
-      } else if (buf.readUInt32LE() !== 0xfeedfacf || buf.readUInt32LE(4) !== cpu) return false;
-    } else if (platform === "linux") {
-      const machine = arch === "arm64" ? 183 : arch === "x64" ? 62 : -1;
-      if (buf.readUInt32BE() !== 0x7f454c46 || buf[4] !== 2 || buf[5] !== 1 || buf.readUInt16LE(18) !== machine)
-        return false;
-    } else return false;
-    // Keep enough overlap for a split registration symbol (including ABI digits).
-    // A later ABI or libc mismatch must still veto earlier positive evidence.
-    let supported = tagged;
-    let consumed = length;
-    while (true) {
-      const chunk = buf.subarray(0, length);
-      if (platform === "linux" && chunk.includes(libc === "glibc" ? "ld-musl-" : "GLIBC_")) return false;
-      if (chunk.includes("napi_register_module_v1")) supported = true;
-      if (chunk.includes("node_register_module_v")) {
-        for (const match of chunk.toString("latin1").matchAll(/node_register_module_v(\d+)/g)) {
-          if (match.index + match[0].length === length && consumed < size && match[1]!.length <= abi.length) continue;
-          if (match[1] !== abi) return false;
-          supported = true;
-        }
-      }
-      if (consumed === size) return supported;
-      const carry = Math.min(overlap, length);
-      buf.copy(buf, 0, length - carry, length);
-      const read = fs.readSync(fd, buf, carry, Math.min(buf.length - carry, size - consumed), null);
-      if (!read) return false;
-      consumed += read;
-      length = carry + read;
-    }
-  } finally {
-    fs.closeSync(fd);
-  }
-}
-
-type Addon = {
-  napi?: { binaryName?: string; packageName?: string };
-  binary?: { module_path?: string; module_name?: string; napi_versions?: number[] };
-  optionalDependencies?: Record<string, string>;
-};
-function nativeEvidence(
-  root: string,
-  modules: string,
-  name: string,
-  data: Addon,
-  target: Target,
-  builder: string,
-  loader: string | undefined,
-  required: boolean,
-  bins: string[],
-) {
-  const { platform, arch, abi, napi, libc } = target;
-  const stem = path.basename(name);
-  if (!target.verified) return "unknown verification Node target";
-  let uncertain = false;
-  function check(dir: string, relative: string, tagged = false) {
-    const file = localFile(dir, relative);
-    if (file && compatible(file, target, tagged)) return true;
-    if (file || path.isAbsolute(relative) || relative.split("/").includes("..")) uncertain = true;
-    return false;
-  }
-  const executable = (dir: string, relative: string) => {
-    const file = localFile(dir, relative);
-    return file && fs.statSync(file).mode & 0o111 && compatible(file, target, true);
-  };
-  const failure = (file: string) =>
-    (uncertain || !required ? "unknown native target, architecture or ABI" : "missing native build") +
-    " at " +
-    (safeRelative(file) ? file : "invalid package path");
-  const gyp = source(root, "binding.gyp");
-  const names = [...gyp.matchAll(/["']target_name["']\s*:\s*["']([\w.-]+)["']/g)].map((m) => m[1]!);
-  if (!names.length) names.push(stem);
-
-  // Only a declared napi-rs binding establishes this layout. Never parse a loader.
-  if (loader) {
-    const tag = platform + "-" + arch;
-    const suffix = platform === "linux" ? tag + "-" + (libc === "glibc" ? "gnu" : libc) : tag;
-    const local = loader + "." + suffix + ".node";
-    if (check(root, local) || (platform === "darwin" && check(root, loader + ".darwin-universal.node"))) return;
-    return optionalBinding() ? undefined : failure(local);
-  }
-  const binary = data.binary;
-  if (binary?.module_path || binary?.module_name) {
-    if (
-      typeof binary.module_path !== "string" ||
-      typeof binary.module_name !== "string" ||
-      !/^[\w.-]+$/.test(binary.module_name)
-    )
-      return "unknown binary declaration";
-    const version = Array.isArray(binary.napi_versions)
-      ? Math.max(...binary.napi_versions.filter((n) => Number.isInteger(n) && n > 0 && n <= napi))
-      : 0;
-    if (version < 0) return "unknown compatible N-API version";
-    const tags: Record<string, string> = {
-      platform,
-      arch,
-      libc,
-      node_abi: "node-v" + abi,
-      ...(version && { napi_build_version: String(version) }),
-      napi_version: String(napi),
-    };
-    const dir = binary.module_path.replace(/\{(\w+)\}/g, (key, tag) => (Object.hasOwn(tags, tag) ? tags[tag]! : key));
-    if (/[{}]/.test(dir)) return "unknown binary path template";
-    return check(
-      root,
-      dir + "/" + binary.module_name + ".node",
-      /\{(?:node_abi|napi_build_version)\}/.test(binary.module_path),
-    )
-      ? undefined
-      : failure(dir + "/" + binary.module_name + ".node");
-  }
-  if (bins.length && bins.every((bin) => executable(root, bin))) return;
-  const config = source(root, "build/config.gypi");
-  const builtAbi = config.match(/["']node_module_version["']\s*:\s*["']?(\d+)/)?.[1];
-  const builtArch = config.match(/["']target_arch["']\s*:\s*["'](\w+)/)?.[1];
-  if (
-    (!builtArch || builtArch === arch) &&
-    (!builtAbi || builtAbi === abi) &&
-    names.every((n) => check(root, "build/Release/" + n + ".node", builtAbi === abi))
-  )
-    return;
-  const base = path.join(root, "prebuilds");
-  if (fs.lstatSync(base, { throwIfNoEntry: false })?.isDirectory()) {
-    for (const dir of fs.readdirSync(base, { withFileTypes: true })) {
-      if (
-        !dir.isDirectory() ||
-        !dir.name.startsWith(platform + "-") ||
-        !dir.name
-          .slice(platform.length + 1)
-          .split("+")
-          .includes(arch)
-      )
-        continue;
-      for (const file of fs.readdirSync(path.join(base, dir.name))) {
-        const tags = file.split(".");
-        if (tags.pop() !== "node") continue;
-        const first = tags.shift();
-        if (!first || !(names.includes(first) || (first === "node" && /node-gyp-build/.test(builder)))) continue;
-        if (!tags.every((t) => t === "napi" || t === "abi" + abi || (libc && t === libc))) continue;
-        if (check(root, "prebuilds/" + dir.name + "/" + file, tags.includes("napi") || tags.includes("abi" + abi)))
-          return;
-      }
-    }
-  }
-  return optionalBinding() ? undefined : failure(bins.length ? "bin/" + stem : "build/Release/" + names[0] + ".node");
-  function optionalBinding() {
-    for (const dep of Object.keys(data.optionalDependencies ?? {})) {
-      if (loader && !dep.startsWith((data.napi?.packageName ?? name) + "-")) continue;
-      if (bins.length && !dep.startsWith("@esbuild/")) continue;
-      const tokens = dep.split(/[-/]/);
-      if (
-        !packageName.test(dep) ||
-        !tokens.includes(platform) ||
-        !tokens.includes(arch) ||
-        tokens.some((t) => (t === "musl" && libc !== "musl") || (["gnu", "glibc"].includes(t) && libc !== "glibc"))
-      )
-        continue;
-      for (
-        let parent = root;
-        parent === modules || parent.startsWith(modules + path.sep);
-        parent = path.dirname(parent)
-      ) {
-        const candidate = path.join(parent === modules ? modules : path.join(parent, "node_modules"), dep);
-        if (!fs.existsSync(candidate)) continue;
-        const dir = fs.realpathSync(candidate);
-        if (!dir.startsWith(fs.realpathSync(modules) + path.sep)) continue;
-        const raw = source(dir, "package.json");
-        const meta = raw ? JSON.parse(raw) : {};
-        const version = data.optionalDependencies?.[dep] ?? "";
-        if (
-          (meta.name && meta.name !== dep) ||
-          (meta.version && /^\d+\.\d+\.\d+$/.test(version) && version !== meta.version) ||
-          (meta.os && !meta.os.includes(platform)) ||
-          (meta.cpu && !meta.cpu.includes(arch)) ||
-          (meta.libc && !meta.libc.includes(libc))
-        )
-          continue;
-        if (packageEntries(dir, meta, "static").roots.some((file) => file.endsWith(".node") && check(dir, file))) return true;
-        for (const product of loader ? [loader] : names) {
-          const targets = exportTargets(meta.exports, "./" + product + ".node", "static");
-          if (targets.some((file) => file.endsWith(".node") && check(dir, file))) return true;
-        }
-        // A napi-rs alternative must identify its own native entry.
-        if (loader) continue;
-        if (names.some((n) => check(dir, n + ".node") || check(dir, "bin/" + n + ".node"))) return true;
-        if (bins.length && executable(dir, "bin/" + stem)) return true;
-      }
-    }
-    return false;
-  }
-}
-type PackageIdentity = { file: string; identity: string; name: string; customBehavior?: "unknown" };
-type Evidence = PackageIdentity & { reason: string };
 type LoadMode = "import" | "require";
 
 // Resolve declarations before touching disk. A missing file never selects a
@@ -924,7 +711,7 @@ function rootTarget(value: unknown, mode: LoadMode): string | null | undefined {
 }
 
 // Without exports, Node tries main as a file, then a directory, then
-// the package index. Keep the actual selected filename for ABI and L3 checks.
+// the package index. Keep the actual selected filename for failure attribution.
 function legacyMain(root: string, main: string) {
   if (path.isAbsolute(main) || main.split(/[\\/]/).includes("..") || main.includes("*")) return main;
   const extensions = [".js", ".json", ".node"];
@@ -941,13 +728,13 @@ function legacyMain(root: string, main: string) {
   return main === "." || main === "./" ? "index.js" : main;
 }
 
-function exportTargets(exports: unknown, key: string, mode: LoadMode | "static" | "either") {
+function exportTargets(exports: unknown, mode: LoadMode | "either") {
   let value = exports;
   if (exports && typeof exports === "object" && !Array.isArray(exports) &&
       Object.keys(exports).some((k) => k.startsWith("."))) {
     if (!Object.keys(exports).every((k) => k.startsWith("."))) return [];
-    value = Reflect.get(exports, key);
-  } else if (key !== ".") return [];
+    value = Reflect.get(exports, ".");
+  }
   const roots = new Set<string>();
   for (const kind of ["import", "require"] as const) {
     if ((mode === "import" || mode === "require") && kind !== mode) continue;
@@ -958,122 +745,12 @@ function exportTargets(exports: unknown, key: string, mode: LoadMode | "static" 
   return [...roots];
 }
 
-function packageEntries(root: string, meta: Record<string, unknown>, mode: LoadMode | "static" | "either") {
+function packageEntries(root: string, meta: Record<string, unknown>, mode: LoadMode | "either") {
   const bins = (typeof meta.bin === "string" ? [meta.bin] : Object.values(meta.bin ?? {}))
     .filter((v): v is string => typeof v === "string");
-  if (meta.exports != null) return { bins, roots: exportTargets(meta.exports, ".", mode) };
-  const main = meta.main ?? (mode === "static" ? undefined : "index.js");
+  if (meta.exports != null) return { bins, roots: exportTargets(meta.exports, mode) };
+  const main = meta.main ?? "index.js";
   return { bins, roots: typeof main === "string" && main ? [legacyMain(root, main)] : [] };
-}
-
-function scriptEvidence(modules: string, previous: PackageIdentity[] = []) {
-  const identities = new Map(previous.map((p) => [p.file, p]));
-  const target = nodeTarget();
-  if (fs.existsSync(path.join(modules, ".bin/node"))) target.verified = false;
-  const issues: Evidence[] = [];
-  const seen = new Map<string, string>();
-  const real = fs.realpathSync(modules) + path.sep;
-  function present(file: string) {
-    try {
-      return fs.realpathSync(file).startsWith(real) && fs.statSync(file).isFile();
-    } catch {
-      return false;
-    }
-  }
-  function directories(root: string) {
-    if (!fs.lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) return [];
-    return fs
-      .readdirSync(root, { withFileTypes: true })
-      .filter((e) => e.isDirectory())
-      .map((e) => path.join(root, e.name));
-  }
-  function inspectPackage(root: string) {
-    const pkg = path.join(root, "package.json");
-    if (!present(pkg)) return;
-    const raw = read(pkg);
-    if (!raw) return;
-    const data = JSON.parse(raw);
-    const file = path.relative(modules, pkg);
-    const name = typeof data.name === "string" && packageName.test(data.name) ? data.name : "unknown";
-    const identity = hash(raw);
-    seen.set(file, identity);
-    const report = (reason: string) => issues.push({ file, name, identity, reason });
-    const scripts = data.scripts ?? {};
-    const native = present(path.join(root, "binding.gyp"));
-    const lifecycle = scripts.preinstall || scripts.install || scripts.postinstall;
-    const loader = data.napi?.binaryName;
-    const esbuild = name === "esbuild" && data.bin?.esbuild === "bin/esbuild" && data.optionalDependencies;
-    const { roots, bins } = packageEntries(root, data, "static");
-    const available = roots.filter((file) => localFile(root, file));
-    const nativeEntry = available.length > 0 && available.every((file) => file.endsWith(".node"));
-    const product = data.binary?.module_path || data.binary?.module_name;
-    const monitored = native || lifecycle || product || loader || nativeEntry || name === "fsevents" || esbuild;
-    if (monitored && !identities.has(file))
-      identities.set(file, { file, name, identity, ...(lifecycle && { customBehavior: "unknown" as const }) });
-    const absent = bins.find((bin) => !localFile(root, bin)) ?? (!available.length && roots[0]);
-    if (absent) {
-      report("missing main, exports or bin at " + (safeRelative(absent) ? absent : "invalid package path"));
-      return;
-    }
-    if (!monitored) return;
-    const implicit = native && !scripts.preinstall && !scripts.install && data.gypfile !== false;
-    const builder = [scripts.preinstall, scripts.install, scripts.postinstall].join(" ");
-    const known = [scripts.preinstall, scripts.install, scripts.postinstall].some(
-      (command) =>
-        typeof command === "string" &&
-        /^(?:node-gyp(?:-build)?|node-pre-gyp|prebuild-install)(?:\s|$)/.test(command.trim()),
-    );
-    const declared = nativeEntry ? available :
-      name === "fsevents" && data.files?.includes("fsevents.node") ? ["fsevents.node"] : [];
-    if (declared.length) {
-      for (const file of declared) {
-        const addon = localFile(root, file);
-        if (addon && compatible(addon, target, false)) return;
-      }
-      const file = declared[0]!;
-      report(
-        (localFile(root, file) ? "unknown native entry ABI or architecture" : "missing native entry") +
-          " at " + (safeRelative(file) ? file : "invalid package path"),
-      );
-      return;
-    }
-    const binding = typeof loader === "string" && /^[\w-]+$/.test(loader) ? loader : undefined;
-    const explicitTarget =
-      native && data.gypfile === true && /["']target_name["']\s*:/.test(source(root, "binding.gyp"));
-    if (implicit || known || product || binding || esbuild || explicitTarget) {
-      const reason = nativeEvidence(
-        root,
-        modules,
-        name,
-        data,
-        target,
-        builder,
-        binding,
-        Boolean(implicit || known || product || binding || esbuild),
-        esbuild ? bins : [],
-      );
-      if (reason) report(reason);
-    }
-  }
-  function walk(dir: string) {
-    for (const child of directories(dir)) {
-      if (path.basename(child).startsWith(".")) continue;
-      for (const root of path.basename(child).startsWith("@") ? directories(child) : [child]) {
-        inspectPackage(root);
-        walk(path.join(root, "node_modules"));
-      }
-    }
-  }
-  walk(modules);
-  for (const store of directories(path.join(modules, ".pnpm"))) walk(path.join(store, "node_modules"));
-  for (const prior of previous) {
-    if (seen.get(prior.file) !== prior.identity) {
-      const index = issues.findIndex((i) => i.file === prior.file);
-      if (index !== -1) issues.splice(index, 1);
-      issues.push({ ...prior, reason: "unknown package identity after repair" });
-    }
-  }
-  return { issues, packages: [...identities.values()] };
 }
 
 type Phase = "pending" | "installing" | "checking" | "manual" | "ready";
@@ -1081,7 +758,8 @@ interface Progress {
   phase: Phase;
   input: string;
   target: string;
-  packages?: PackageIdentity[];
+  // Older journals fingerprinted manifests before a manual repair.
+  packages?: { file: string; identity: string }[];
 }
 interface Plan {
   base: string;
@@ -1229,7 +907,7 @@ function prepareDirectory(
 ) {
   const ctx = { ...g, policy };
   const { modules } = inspect(ctx, dir);
-  if (!fs.existsSync(modules) || state.phase === "pending" || state.phase === "installing") {
+  if (state.phase === "pending" || state.phase === "installing") {
     assertCurrent();
     state.phase = "installing";
     delete state.packages;
@@ -1242,19 +920,21 @@ function prepareDirectory(
     fault("dependencies:after-progress");
   }
   assertCurrent();
-  const { issues, packages } = scriptEvidence(modules, state.packages);
-  state.packages = packages;
+  // Reconcile legacy manual/checking records without rediscovering packages
+  // or treating the previous scanner's findings as verification evidence.
+  requireSafe(fs.existsSync(modules), "Restore the locked node_modules before resuming repair in " + dir);
+  for (const prior of state.packages ?? []) {
+    requireSafe(
+      physical(modules, prior.file) === "file" && hash(read(path.join(modules, prior.file)) ?? "") === prior.identity,
+      "Unknown package identity after repair in " + dir + ". Restore the original locked package.",
+    );
+  }
   const absent = preflight(g).filter((f) => f.installDir === dir);
-  if (issues.length || absent.length) {
+  if (absent.length) {
     state.phase = "manual";
     save();
-    const names = issues.map((i) => i.name + " (" + i.reason + ")").join(", ");
     throw new Stop(
-      (names
-        ? "Install scripts may be required (disabled): " + names
-        : "Dependency preflight still missing: " + absent.map((f) => f.reason).join(", ")) +
-        " in " +
-        dir +
+      `Dependency preflight still missing: ${absent.map((f) => f.reason).join(", ")} in ${dir}` +
         ". Repair the same locked version and resume, or revert the change.",
     );
   }
@@ -1305,10 +985,10 @@ function reconcile(g: Gate) {
   const grant = digest([nodeTarget(), grantRaw, g.commands, fs.realpathSync(g.repo), home]);
   const base = digest(old);
   const progress = journal.progress;
-  // A repaired package can disappear or become incompatible after publication.
-  // Recheck without scheduling a fresh install for an intact directory.
+  // Retain directory checks (including links) after consuming a delivery.
+  // Legacy package inventories are never a successful verification receipt.
   const inventory = path.join(home, "dependency-inventory.json");
-  const monitored: Record<string, Pick<Progress, "target" | "packages">> = Object.assign(
+  const monitored: Record<string, { target: string; customBehavior?: "unknown" }> = Object.assign(
     Object.create(null),
     JSON.parse(read(inventory) ?? "{}"),
   );
@@ -1316,12 +996,7 @@ function reconcile(g: Gate) {
     if (state.target !== digest(current[dir] ?? null) || !prior?.directories.includes(dir)) {
       delete monitored[dir];
     } else if (!journal.plan && !progress[dir]) {
-      const { modules } = inspect({ ...g, policy: prior }, dir);
-      if (fs.existsSync(modules)) {
-        const evidence = scriptEvidence(modules, state.packages);
-        if (evidence.issues.length) progress[dir] = { phase: "checking", input: state.target, ...state };
-        else state.packages = evidence.packages;
-      }
+      inspect({ ...g, policy: prior }, dir);
     }
   }
   let plan = journal.plan;
@@ -1338,7 +1013,12 @@ function reconcile(g: Gate) {
     plan = undefined;
     save();
   }
-  const retry = Object.keys(progress).filter((d) => current[d] && progress[d]!.phase !== "pending");
+  // A plan can be invalidated before its pending directory was installed.
+  // Existing bins are not a completion receipt. Ignore withdrawn pending inputs.
+  const retry = Object.keys(progress).filter((dir) => {
+    const state = progress[dir]!;
+    return current[dir] && (state.phase !== "pending" || state.input === digest(current[dir]));
+  });
   const needed =
     plan?.dirs ??
     [
@@ -1414,8 +1094,8 @@ function reconcile(g: Gate) {
   const final = snapshot(g);
   requireSafe(matches(active, journal.progress, final), "Dependency inputs changed");
   for (const dir of active.dirs) {
-    const { target, packages } = journal.progress[dir]!;
-    monitored[dir] = { target, packages };
+    const { target } = journal.progress[dir]!;
+    monitored[dir] = { target, customBehavior: "unknown" };
   }
   atomicWrite(inventory, JSON.stringify(monitored));
   journal.previous = old;
