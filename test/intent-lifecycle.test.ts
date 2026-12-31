@@ -364,7 +364,9 @@ it("keeps the original recovery transfer cap at 128 KiB of serialized UTF-8", as
       { ...state, steps },
       {},
     );
-  expect(recover().prompt).toContain(steps[0]!.text);
+  const expected = JSON.stringify({ steps, history: [] });
+  expect(Buffer.byteLength(expected)).toBe(128 * 1024);
+  expect(recover().prompt).toContain(`\n${expected}\nAppend one JSON`);
   steps[0]!.text += "x";
-  expect(recover).toThrow("Recovery context exceeds 128 KiB");
+  expect(recover).toThrow(/Recovery context exceeds 128 KiB.*131073 bytes.*131072 bytes.*no repeated.*retry/i);
 });
