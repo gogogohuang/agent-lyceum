@@ -1033,8 +1033,11 @@ function reconcile(g: Gate) {
     if (!g.repairing) clear();
     if (Object.keys(monitored).length) atomicWrite(inventory, JSON.stringify(monitored));
     fs.rmSync(marker, { force: true });
+    // difference() ignores metadata edits, but verificationGap checks the
+    // full manifest against the last inputs accepted before verification.
+    if (journal.previous || Object.keys(current).some((dir) => current[dir]?.manifest !== published[dir]?.manifest))
+      atomicWrite(baseline, JSON.stringify(current));
     if (journal.previous || Object.keys(progress).length) {
-      if (journal.previous) atomicWrite(baseline, JSON.stringify(current));
       delete journal.previous;
       delete journal.checked;
       journal.progress = {};

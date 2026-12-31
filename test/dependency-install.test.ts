@@ -1607,7 +1607,7 @@ test("layers unknown custom behaviour remains unverified without commands", () =
 
 // Seed a private store from local archives, then let pnpm itself encode the
 // virtual store from a frozen v9 registry lock. Never use a network resolver.
-test.each(["plain", "peer", "hashed"])("AC29 real pnpm %s repair in the same run", async (kind) => {
+test.each(["plain", "peer", "hashed", "description-only"])("AC29 real pnpm %s repair in the same run", async (kind) => {
   const env = makeEnv();
   onTestFinished(() => env.cleanup());
   const name = "@fixture/cli";
@@ -1680,7 +1680,9 @@ test.each(["plain", "peer", "hashed"])("AC29 real pnpm %s repair in the same run
         install(cwd, "--frozen-lockfile");
         base = fs.realpathSync(join(cwd, "node_modules", name));
         write(join(base, "sentinel"), "preserve");
-        write(join(cwd, "README.md"), "checked");
+        if (kind === "description-only") {
+          write(join(cwd, "package.json"), JSON.stringify({ ...JSON.parse(files["package.json"]), description: "checked" }));
+        } else write(join(cwd, "README.md"), "checked");
         write(join(outboxDir(input.project, input.agent.name), "done.md"),
           "---\ntype: done\nsubject: checked\noutcome: completed\n---\n" + FULL_DONE);
       }
