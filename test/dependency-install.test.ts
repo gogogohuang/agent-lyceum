@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { expect, test, onTestFinished, vi } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
 import fs, { mkdtempSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
@@ -1560,4 +1561,184 @@ test("layers unknown custom behaviour remains unverified without commands", () =
   expect(dependencyGate({ ...f, commands: [] }, false)).toBeUndefined();
   expect(fs.readFileSync(join(f.home, "dependency-inventory.json"), "utf8")).toContain('"customBehavior":"unknown"');
   expect(installs(f.home)).toBe(2);
+});
+
+// Seed a private store from local archives, then let pnpm itself encode the
+// virtual store from a frozen v9 registry lock. Never use a network resolver.
+test.each(["plain", "peer", "hashed"])("AC29 real pnpm %s repair in the same run", async (kind) => {
+  const env = makeEnv();
+  onTestFinished(() => env.cleanup());
+  const name = "@fixture/cli";
+  const peer = "@fixture/" + (kind === "hashed" ? "long".repeat(26) : "peer");
+  const version = "1.0.0";
+  const peers = kind === "plain" ? {} : { [peer]: version };
+  const suffix = kind === "plain" ? "" : "(" + peer + "@" + version + ")";
+  const seed = join(env.root, "seed");
+  const packages: Record<string, unknown> = {};
+  const archives: Record<string, string> = {};
+  const snapshots: Record<string, unknown> = {};
+  const importer: Record<string, unknown> = {};
+  const dependencies = { [name]: version, ...peers };
+  for (const [i, id] of Object.keys(dependencies).entries()) {
+    const tar = i + ".tgz";
+    const key = id + "@" + version;
+    const extra = id === name ? suffix : "";
+    const meta = {
+      name: id, version, scripts: { postinstall: "exit 42" },
+      ...(id === name && { peerDependencies: peers }),
+      ...(kind === "peer" ? { main: "index.mjs" } : { exports: { ".": { import: "./index.mjs" } } }),
+    };
+    write(join(seed, "package/package.json"), JSON.stringify(meta));
+    write(join(seed, "package/index.mjs"), id === name ? "import './bin/tool.mjs'" : "export default 1");
+    execFileSync("tar", ["-czf", tar, "package"], { cwd: seed, env: { ...process.env, COPYFILE_DISABLE: "1" } });
+    const integrity = "sha512-" + createHash("sha512").update(fs.readFileSync(join(seed, tar))).digest("base64");
+    archives[id] = "file:" + tar;
+    packages[key] = { resolution: { integrity }, ...(extra && { peerDependencies: peers }) };
+    snapshots[key + extra] = extra ? { dependencies: peers } : {};
+    importer[id] = { specifier: version, version: version + extra };
+  }
+  write(join(seed, "package.json"), JSON.stringify({ packageManager: "pnpm@10.7.1", dependencies: archives }));
+  const install = (cwd: string, ...args: string[]) =>
+    execFileSync("pnpm", ["install", "--offline", "--ignore-scripts", "--store-dir", join(seed, "store"), ...args], {
+      cwd, env: { ...process.env, HOME: seed, COREPACK_HOME: process.env.COREPACK_HOME ?? join(process.env.HOME!, ".cache/node/corepack"),
+        COREPACK_ENABLE_NETWORK: "0", COREPACK_DEFAULT_TO_LATEST: "0" },
+    });
+  install(seed);
+  // pnpm 10 indexes local archives by file: specifier. Alias the same verified
+  // content under its registry identity in this disposable store only.
+  const store = join(seed, "store/v10/index");
+  for (const file of fs.readdirSync(store, { recursive: true, encoding: "utf8" })) {
+    const match = /-file\+(\d+)\.tgz\.json$/.exec(file);
+    if (!match) continue;
+    const key = Object.keys(packages)[Number(match[1])]!;
+    fs.copyFileSync(join(store, file), join(store, file.replace(match[0], "-" + key.replace("/", "+") + ".json")));
+  }
+  const files = {
+    "package.json": JSON.stringify({ packageManager: "pnpm@10.7.1", dependencies }),
+    "pnpm-lock.yaml": JSON.stringify({ lockfileVersion: "9.0", importers: { ".": { dependencies: importer } }, packages, snapshots }),
+    "check.mjs": "import '@fixture/cli'",
+  };
+  initGitRepo(env.repo, files);
+  write(join(env.repo, ".gitignore"), "node_modules/\n");
+  git(env.repo, "commit", "-am", "ignore modules");
+  const project = env.project();
+  project.verify = { commands: [{ name: "check", run: "node check.mjs", timeout_sec: 10 }],
+    max_rejections: 1, cross_runtime: true, bind_task: false };
+  const runDir = join(project.paths.runs, "run-peer");
+  const task = prepareTask({ text: "check", cwd: env.root, runDir });
+  const policy = { manager: "pnpm", version: "10.7.1", registry: "https://registry.npmjs.org/", directories: ["."] };
+  write(join(project.paths.root, "dependency-install.json"), JSON.stringify({ repo: fs.realpathSync(project.dir), policy }));
+  let wakes = 0;
+  let base = "";
+  const opts: Parameters<typeof runTeam>[0] = {
+    project, runDir, task, soloAgent: "fe-member", log: () => {},
+    invoker: async (input) => {
+      if (++wakes === 1) {
+        const cwd = input.workspace!.dir;
+        install(cwd, "--frozen-lockfile");
+        base = fs.realpathSync(join(cwd, "node_modules", name));
+        write(join(base, "sentinel"), "preserve");
+        write(join(cwd, "README.md"), "checked");
+        write(join(outboxDir(input.project, input.agent.name), "done.md"),
+          "---\ntype: done\nsubject: checked\noutcome: completed\n---\n" + FULL_DONE);
+      }
+      return { ok: true, text: "", exitCode: 0, timedOut: false };
+    },
+  };
+  const first = await runTeam(opts);
+  if (kind === "hashed") expect(base).toMatch(/_[a-f0-9]{32}\/node_modules\//);
+  if (kind === "peer") expect(base).toContain("_@fixture+peer@1.0.0/");
+  expect(first.outcomeNote).toContain("bin/tool.mjs");
+  expect(first.outcomeNote).toContain(name);
+  const resume = () => runTeam({ ...opts, task: undefined, resume: loadRunState(runDir) });
+  expect((await resume()).outcomeNote).toBe(first.outcomeNote);
+  expect(loadRunState(runDir).verify_rejections ?? 0).toBe(0);
+  write(join(base, "bin/tool.mjs"), "export default 1");
+  expect(await resume()).toMatchObject({ runId: first.runId, outcome: "completed" });
+  expect(wakes).toBe(1);
+  expect(loadRunState(runDir).verify?.[0]?.commands[0]?.exit).toBe(0);
+  expect(existsSync(join(base, "sentinel"))).toBe(true);
+  expect(existsSync(join(runDir, "install.jsonl"))).toBe(false);
+}, 30000);
+
+test("AC29 Node root exports use ordered conditions and never infer subpaths", () => {
+  const f = ready();
+  const root = fs.realpathSync(join(f.cwd, "node_modules/typescript"));
+  const target = "./index.mjs";
+  write(join(root, target), "import './bin/tool.mjs'");
+  write(join(root, "other.cjs"), "require('./bin/tool.cjs')");
+  const metadata = (exports: unknown, main?: string) =>
+    write(join(root, "package.json"), JSON.stringify({ name: "typescript", version: "1.0.0", main, exports }));
+  const error = (code: string) => spawnSync(process.execPath, ["-e", code], { cwd: f.cwd, encoding: "utf8" }).stderr;
+  for (const value of [target, { ".": target }, { import: target, require: "./other.cjs" },
+    { ".": [{ browser: null }, { node: { import: target }, default: "./unused.js" }] },
+    { "node-addons": target, node: "./unused.js" }, { default: target, import: "./unused.js" },
+    ...(process.features.require_module ? [{ "module-sync": target, default: "./unused.js" }] : [])]) {
+    metadata(value);
+    const output = error("import('typescript')");
+    expect(output).toContain("ERR_MODULE_NOT_FOUND");
+    expect(verificationGap(f, output)).toMatchObject({ entry: "index.mjs" });
+  }
+  metadata({ import: target, require: "./other.cjs" }, "missing.cjs");
+  const esm = error("import('typescript')");
+  const cjs = error("require('typescript')");
+  expect(verificationGap(f, cjs)).toMatchObject({ entry: "other.cjs" });
+  metadata({ require: target, import: "./other.cjs" });
+  expect(verificationGap(f, esm)).toBeUndefined();
+  expect(verificationGap(f, cjs)).toBeUndefined();
+  for (const value of [{ "./tool": target }, { "./*": target }, { ".": null, "./sub": target },
+    { types: target }, { browser: target }, { node: null, default: target }, ["./missing.js", target],
+    { ".": "../index.mjs" }, { ".": "./nested/../index.mjs" }, { node: "./other.cjs", default: target }]) {
+    metadata(value, target);
+    expect(verificationGap(f, esm), JSON.stringify(value)).toBeUndefined();
+  }
+});
+
+test("AC29 static roots only block when every selected runtime entry is missing", () => {
+  const f = ready();
+  const root = join(f.cwd, "node_modules/typescript");
+  const check = (exports: unknown) => {
+    write(join(root, "package.json"), JSON.stringify({ name: "typescript", version: "1.0.0", main: "absent.js", exports }));
+    return f.gate(false);
+  };
+  for (const value of [{ import: "./index.js", require: "./missing.cjs" }, { "./sub": "./missing.js" },
+    { types: "./missing.d.ts" }, { node: null, default: "./missing.js" }, { ".": { import: "./index.js" } }])
+    expect(check(value)).toBeUndefined();
+  expect(check(["./first.js", "./index.js"])).toContain("first.js");
+  expect(check({ node: "./node.js", default: "./index.js" })).toContain("node.js");
+});
+
+test("AC29 exact peer snapshots reject lookalikes and preserve distinct peer contexts", () => {
+  const f = fixture();
+  const cwd = fs.realpathSync(f.cwd);
+  const projectRoot = join(f.home, "project");
+  const policy = { ...f.policy, manager: "pnpm", version: "10.7.1", directories: ["."] };
+  write(join(projectRoot, "dependency-install.json"), JSON.stringify({ repo: cwd, policy }));
+  fs.unlinkSync(join(cwd, "package-lock.json"));
+  const id = "cli@1.0.0";
+  const longPeer = "peer".repeat(30) + "@1.0.0";
+  const raw = JSON.stringify({
+    lockfileVersion: "9.0", importers: { ".": {} },
+    packages: { [id]: { resolution: { integrity: "sha512-AA==" } } },
+    snapshots: { [id + "(peer@1.0.0)"]: {}, [id + "(peer@2.0.0)"]: {}, [id + "(" + longPeer + ")"]: {} },
+  });
+  write(join(cwd, "pnpm-lock.yaml"), raw);
+  const g = { ...f, cwd, repo: cwd, projectRoot, commands: [] };
+  expect(dependencyGate(g, true)).toBeUndefined();
+  const gap = (folder: string, version = "1.0.0") => {
+    const root = join(cwd, "node_modules/.pnpm", folder, "node_modules/cli");
+    write(join(root, "package.json"), JSON.stringify({ name: "cli", version, main: "index.mjs" }));
+    write(join(root, "index.mjs"), "import './bin/tool.mjs'");
+    const output = spawnSync(process.execPath, [join(root, "index.mjs")], { encoding: "utf8" });
+    expect(output.stderr).toContain("ERR_MODULE_NOT_FOUND");
+    return verificationGap(g, output.stderr);
+  };
+  for (const peer of ["1.0.0", "2.0.0"]) {
+    const folder = id + "_peer@" + peer;
+    expect(gap(folder)?.pkg).toBe("node_modules/.pnpm/" + folder + "/node_modules/cli");
+  }
+  expect(gap(id + "_peer@1.0.0", "1.0.1")).toBeUndefined();
+  for (const folder of [id, id + "_peer@3.0.0", id + "_peer@1.0.0_fake", (id + "_" + longPeer).slice(0, 87) + "_" + "a".repeat(32),
+    "cli@1.0.01_peer@1.0.0", id + "_peer@1.0.0/node_modules/other"])
+    expect(gap(folder)).toBeUndefined();
 });

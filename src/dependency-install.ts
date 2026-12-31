@@ -879,7 +879,7 @@ function nativeEvidence(
           (meta.libc && !meta.libc.includes(libc))
         )
           continue;
-        if (typeof meta.main === "string" && meta.main.endsWith(".node") && check(dir, meta.main)) return true;
+        if (packageEntries(meta, "static").roots.some((file) => file.endsWith(".node") && check(dir, file))) return true;
         // A napi-rs alternative must identify its own native entry.
         if (loader) continue;
         if (names.some((n) => check(dir, n + ".node") || check(dir, "bin/" + n + ".node"))) return true;
@@ -891,6 +891,59 @@ function nativeEvidence(
 }
 type PackageIdentity = { file: string; identity: string; name: string; customBehavior?: "unknown" };
 type Evidence = PackageIdentity & { reason: string };
+type LoadMode = "import" | "require";
+
+// Resolve declarations before touching disk. A missing file never selects a
+// later condition or array element. Undefined means no applicable condition,
+// null blocks fallback in an object (arrays can still try another target).
+function rootTarget(value: unknown, mode: LoadMode): string | null | undefined {
+  if (typeof value === "string") return value;
+  if (!value || typeof value !== "object") return null;
+  if (Array.isArray(value)) {
+    let result: null | undefined = value.length ? undefined : null;
+    for (const item of value) {
+      const candidate = rootTarget(item, mode);
+      if (typeof candidate === "string" && candidate.startsWith("./") &&
+          !candidate.split("/").slice(1).some((part) => /^(?:\.{1,2}|node_modules)$/i.test(part))) return candidate;
+      if (candidate !== undefined) result = null;
+    }
+    return result;
+  }
+  if (Object.keys(value).some((key) => key.startsWith(".") || /^\d+$/.test(key))) return null;
+  for (const [key, item] of Object.entries(value)) {
+    if (key === mode || key === "node" || key === "default" || key === "node-addons" ||
+        (key === "module-sync" && process.features.require_module)) {
+      const selected = rootTarget(item, mode);
+      if (selected !== undefined) return selected;
+    }
+  }
+}
+
+function packageEntries(meta: Record<string, unknown>, mode: LoadMode | "static" | "either") {
+  const bins = (typeof meta.bin === "string" ? [meta.bin] : Object.values(meta.bin ?? {}))
+    .filter((v): v is string => typeof v === "string");
+  const roots = new Set<string>();
+  const exact = meta.exports != null;
+  if (!exact) {
+    const main = meta.main ?? (mode === "static" ? undefined : "index.js");
+    if (typeof main === "string" && main) roots.add(main);
+  } else {
+    let value = meta.exports;
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      const keys = Object.keys(value);
+      if (keys.some((k) => k.startsWith(".")))
+        value = keys.every((k) => k.startsWith(".")) ? Reflect.get(value, ".") : undefined;
+    }
+    for (const kind of ["import", "require"] as const) {
+      if ((mode === "import" || mode === "require") && kind !== mode) continue;
+      const target = rootTarget(value, kind);
+      if (target?.startsWith("./") && safeRelative(target) && !/\.d\.[cm]?ts$/.test(target) &&
+          !target.split("/").slice(1).some((part) => !part || /^(?:\.|node_modules)$/i.test(part))) roots.add(target);
+    }
+  }
+  return { bins, roots: [...roots], exact };
+}
+
 function scriptEvidence(modules: string, previous: PackageIdentity[] = []) {
   const identities = new Map(previous.map((p) => [p.file, p]));
   const target = nodeTarget();
@@ -920,10 +973,6 @@ function scriptEvidence(modules: string, previous: PackageIdentity[] = []) {
       ["", ".js", ".json", ".node", "/index.js"].some((ext) => localFile(root, value + ext))
     );
   }
-  function targets(value: unknown): string[] {
-    if (typeof value === "string") return [value];
-    return value && typeof value === "object" ? Object.values(value).flatMap(targets) : [];
-  }
   function inspectPackage(root: string) {
     const pkg = path.join(root, "package.json");
     if (!present(pkg)) return;
@@ -940,20 +989,13 @@ function scriptEvidence(modules: string, previous: PackageIdentity[] = []) {
     const lifecycle = scripts.preinstall || scripts.install || scripts.postinstall;
     const loader = data.napi?.binaryName;
     const esbuild = name === "esbuild" && data.bin?.esbuild === "bin/esbuild" && data.optionalDependencies;
-    const nativeEntry = typeof data.main === "string" && data.main.endsWith(".node");
+    const { roots, bins, exact } = packageEntries(data, "static");
+    const available = roots.filter((file) => exact ? localFile(root, file) : entry(root, file));
+    const nativeEntry = available.length > 0 && available.every((file) => file.endsWith(".node"));
     const monitored = native || lifecycle || data.binary || loader || nativeEntry || name === "fsevents" || esbuild;
     if (monitored && !identities.has(file))
       identities.set(file, { file, name, identity, ...(lifecycle && { customBehavior: "unknown" as const }) });
-    const bins = targets(data.bin);
-    const rootExport = data.exports?.["."] ?? data.exports;
-    const exports = targets(rootExport).filter(
-      (e) => !e.includes("*") && !e.endsWith(".d.ts") && e !== "./package.json",
-    );
-    const main = data.main;
-    const absent =
-      (typeof main === "string" && main && !entry(root, main) && main) ||
-      bins.find((bin) => !localFile(root, bin)) ||
-      (exports.length && !exports.some((e) => entry(root, e)) && exports[0]);
+    const absent = bins.find((bin) => !localFile(root, bin)) ?? (!available.length && roots[0]);
     if (absent) {
       report("missing main, exports or bin at " + (safeRelative(absent) ? absent : "invalid package path"));
       return;
@@ -966,19 +1008,18 @@ function scriptEvidence(modules: string, previous: PackageIdentity[] = []) {
         typeof command === "string" &&
         /^(?:node-gyp(?:-build)?|node-pre-gyp|prebuild-install)(?:\s|$)/.test(command.trim()),
     );
-    const declared = nativeEntry
-      ? main
-      : name === "fsevents" && data.files?.includes("fsevents.node")
-        ? "fsevents.node"
-        : undefined;
-    if (declared) {
-      const addon = localFile(root, declared);
-      if (!addon || !compatible(addon, target, false))
-        report(
-          (addon ? "unknown native entry ABI or architecture" : "missing native entry") +
-            " at " +
-            (safeRelative(declared) ? declared : "invalid package path"),
-        );
+    const declared = nativeEntry ? available :
+      name === "fsevents" && data.files?.includes("fsevents.node") ? ["fsevents.node"] : [];
+    if (declared.length) {
+      for (const file of declared) {
+        const addon = localFile(root, file);
+        if (addon && compatible(addon, target, false)) return;
+      }
+      const file = declared[0]!;
+      report(
+        (localFile(root, file) ? "unknown native entry ABI or architecture" : "missing native entry") +
+          " at " + (safeRelative(file) ? file : "invalid package path"),
+      );
       return;
     }
     const binding = typeof loader === "string" && /^[\w-]+$/.test(loader) ? loader : undefined;
@@ -1415,7 +1456,23 @@ function physical(root: string, relative: string) {
   return "unsafe";
 }
 
-function installedPackage(g: VerificationTree, file: string) {
+// pnpm 10 virtual store names derive from the entire snapshot, including
+// nested peers. Compare the whole path, never a package/version prefix.
+function matchesStore(raw: string, id: string, pkg: string, name: string) {
+  const snapshots = parse(raw, { maxAliasCount: 0 }).snapshots ?? {};
+  let matches = 0;
+  for (const key of Object.keys(snapshots)) {
+    if (key !== id && !(key.startsWith(id + "(") && key.endsWith(")"))) continue;
+    const encoded = key.replaceAll("/", "+").replace(/\)$/, "").replace(/\)\(|\(|\)/g, "_");
+    const folder = encoded.length > 120 || encoded !== encoded.toLowerCase()
+      ? encoded.slice(0, 87) + "_" + hash(encoded).slice(0, 32)
+      : encoded;
+    if (pkg === "node_modules/.pnpm/" + folder + "/node_modules/" + name) matches++;
+  }
+  return matches === 1;
+}
+
+function installedPackage(g: VerificationTree, file: string, mode?: LoadMode) {
   const grant = read(policyPath(g.projectRoot));
   if (!grant) return;
   const stored = JSON.parse(grant);
@@ -1441,19 +1498,15 @@ function installedPackage(g: VerificationTree, file: string) {
   const meta = JSON.parse(manifest);
   const version = meta.version;
   if (meta.name !== name || typeof version !== "string" || !/^\d+\.\d+\.\d+[\w.+-]*$/.test(version)) return;
-  const bins = typeof meta.bin === "string" ? [meta.bin] : Object.values(meta.bin ?? {});
+  const { bins, roots } = packageEntries(meta, mode ?? "either");
   const entries = new Set<string>();
-  for (const value of [meta.main ?? "index.js", ...bins]) {
-    if (typeof value === "string" && safeRelative(value)) entries.add(value.replace(/^\.\//, ""));
+  for (const value of [...roots, ...bins]) {
+    if (safeRelative(value) && !/\.d\.[cm]?ts$/.test(value)) entries.add(value.replace(/^\.\//, ""));
   }
   const packages = lockInfo(raw, policy);
   const locked = packages[policy.manager === "npm" ? pkg : name + "@" + version];
   if (locked?.version !== version || (locked.name && locked.name !== name)) return;
-  if (
-    policy.manager === "pnpm" &&
-    !prefix.startsWith(".pnpm/" + name.replace("/", "+") + "@" + version + "/node_modules/")
-  )
-    return;
+  if (policy.manager === "pnpm" && !matchesStore(raw, name + "@" + version, pkg, name)) return;
   return { base, entries, manifest, dir, pkg, name, version, raw, grant };
 }
 
@@ -1520,7 +1573,7 @@ export function verificationGap(g: VerificationTree, tail: string): MissingProdu
     if (esm && !tail.includes("code: 'ERR_MODULE_NOT_FOUND'")) return;
     if (spawn && (!tail.includes("code: 'ENOENT'") || !tail.includes("path: '" + target + "'"))) return;
     if (!file && (spawn?.[1] !== "spawn" || !tail.includes("Emitted 'error' event on ChildProcess instance at:"))) return;
-    const installed = installedPackage(g, file ?? target!);
+    const installed = installedPackage(g, file ?? target!, esm ? "import" : cjs ? "require" : undefined);
     if (!installed) return;
     const { base, entries } = installed;
     const absolute = target ?? path.join(path.dirname(file!), cjs![1]!);
