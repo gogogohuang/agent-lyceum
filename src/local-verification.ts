@@ -23,7 +23,7 @@ export const mismatch = "package.json does not match a readable committed manife
 
 function committedManifest(commit: string, git: ReturnType<typeof gitReader>) {
   const entry = git.text("ls-tree", commit, "--", "package.json");
-  if (entry === "") return { blob: null, scripts: {} };
+  if (entry === "") return { blob: null, scripts: {} as Record<string, unknown> };
   if (!entry?.startsWith("100")) return null;
   const blob = git.read("cat-file", "blob", commit + ":package.json");
   if (!blob) return null;
@@ -90,6 +90,11 @@ function approvalFor(identity: Omit<LocalApproval, "digest">, commands: ReturnTy
 
 // Reproduce the receipt, including the discovery rules used by older releases.
 export function rebuildApproval(project: string, dir: string, commit: string, digest: string) {
+  const source = rebuildSource(project, dir, commit, digest);
+  return source && { approval: source.approval, commands: source.commands };
+}
+
+function rebuildSource(project: string, dir: string, commit: string, digest: string) {
   if (!oid.test(commit)) return null;
   const git = checkedRepo(dir);
   const common = git.text("rev-parse", "--path-format=absolute", "--git-common-dir");
@@ -101,7 +106,7 @@ export function rebuildApproval(project: string, dir: string, commit: string, di
   for (const typeCheck of [true, false]) {
     const commands = discoverCommands(dir, manifest.scripts, typeCheck);
     const approval = approvalFor(identity, commands);
-    if (commands.length && approval.digest === digest) return { approval, commands };
+    if (commands.length && approval.digest === digest) return { approval, commands, scripts: manifest.scripts };
   }
   return null;
 }
@@ -123,17 +128,24 @@ function checkedRepo(dir: string) {
   return git;
 }
 
+// Absence is distinct from an empty file and from an unreadable object.
+function committedNpmrc(git: ReturnType<typeof gitReader>, commit: string) {
+  const entry = git.text("ls-tree", commit, "--", ".npmrc");
+  if (entry === "") return undefined;
+  return entry?.startsWith("100") ? git.read("cat-file", "blob", commit + ":.npmrc") : null;
+}
+
 function checkNpmrc(git: ReturnType<typeof gitReader>, commit: string, cwd: string) {
   // A new project npmrc can redirect the script shell even with identical scripts.
   const config = path.join(cwd, ".npmrc");
-  const entry = git.text("ls-tree", commit, "--", ".npmrc");
-  if (entry === "") {
+  const blob = committedNpmrc(git, commit);
+  if (blob === undefined) {
     if (fs.lstatSync(config, { throwIfNoEntry: false })) throw new Error(invalid);
   } else {
     const file = readRegularFileCappedNoFollow(config, 1024 * 1024, { singleLink: true });
-    if (!entry?.startsWith("100") || !file.ok || file.truncated ||
-        !git.read("cat-file", "blob", commit + ":.npmrc")?.equals(file.buf)) throw new Error(invalid);
+    if (!blob || !file.ok || file.truncated || !blob.equals(file.buf)) throw new Error(invalid);
   }
+  return blob;
 }
 
 function inspect(project: string, dir: string, commit: string) {
@@ -142,13 +154,13 @@ function inspect(project: string, dir: string, commit: string) {
   const tree = git.text("rev-parse", "--verify", commit + "^{tree}");
   const commonDir = git.text("rev-parse", "--path-format=absolute", "--git-common-dir");
   if (!tree || !oid.test(tree) || !commonDir) throw new Error(invalid);
-  checkNpmrc(git, commit, dir);
+  const npmrc = checkNpmrc(git, commit, dir);
   const manifest = readManifest(dir, commit, git);
   if (!manifest?.matches) throw new Error(mismatch);
   const commands = discoverCommands(dir, manifest.scripts);
   if (!commands.length) throw new Error(invalid);
   const identity = { project, dir, commit, tree, commonDir: fs.realpathSync(commonDir) };
-  return { approval: approvalFor(identity, commands), commands };
+  return { approval: approvalFor(identity, commands), commands, npmrc, scripts: manifest.scripts };
 }
 
 export function localApproval(project: string, dir: string, commit: string, expected: ReturnType<typeof discoverCommands>) {
@@ -180,4 +192,23 @@ export function checkLocalApproval(verify: VerifySettings, project: string, dir:
 function currentCommands(pin: LocalApproval, project: string, dir: string) {
   const { approval, commands } = inspect(project, dir, pin.commit);
   return isDeepStrictEqual(pin, approval) ? commands : null;
+}
+
+export function reuseCandidate(pin: LocalApproval, project: string, dir: string, head: string) {
+  const source = rebuildSource(project, dir, pin.commit, pin.digest);
+  if (!source || !isDeepStrictEqual(source.approval, pin)) throw new Error("Cannot reconstruct source approval");
+  const { commands: previous } = source;
+  const { approval, commands, npmrc, scripts } = inspect(project, dir, head);
+  if (pin.commonDir !== approval.commonDir) throw new Error(invalid);
+  const oldNpmrc = committedNpmrc(checkedRepo(dir), pin.commit);
+  // Discovery prefers typecheck, but adding type-check still requires consent.
+  const addedAlias = !Object.hasOwn(source.scripts, "type-check") && Object.hasOwn(scripts, "type-check");
+  const malformedHook = commands.some(({ name }) => ["pre" + name, "post" + name].some(key =>
+    [scripts, source.scripts].some(set => Object.hasOwn(set, key) && typeof set[key] !== "string")));
+  if (addedAlias || malformedHook || !isDeepStrictEqual(previous, commands) ||
+      oldNpmrc === null || !isDeepStrictEqual(oldNpmrc, npmrc)) {
+    throw new Error("Local approval required. Compare commands, hooks and .npmrc with managed setup detect. Previous: " +
+      JSON.stringify(previous.map(c => c.run)) + " New: " + JSON.stringify(commands.map(c => c.run)));
+  }
+  return { approval, commands };
 }

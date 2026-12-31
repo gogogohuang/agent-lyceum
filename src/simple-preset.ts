@@ -1,4 +1,4 @@
-import { gitReader, readManifest, discoverCommands, mismatch, localApproval, priorCommands, type LocalApproval } from "./local-verification.js";
+import { reuseCandidate, gitReader, readManifest, discoverCommands, mismatch, localApproval, priorCommands, type LocalApproval } from "./local-verification.js";
 import { isDeepStrictEqual } from "node:util";
 import { acquireProjectLock, inspectRunLock, listUnreadableRunLocks, LOCKS_DIR } from "./project-lock.js";
 import { assertRealChain, readRegularFileCappedNoFollow } from "./fs-util.js";
@@ -7,11 +7,12 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { listProjects, loadGlobal, resolveProject } from "./config.js";
-import { type Cap, type ProbeOptions, probeRuntime } from "./doctor.js";
-import { checkRunAccess } from "./isolation-policy.js";
+import { scanVerificationEnvironment } from "./verification-environment.js";
+import { readRegistration, registrationForUpdate, type ResolvedProject, listProjects, loadGlobal, resolveProject } from "./config.js";
+import type { Cap, ProbeOptions } from "./doctor.js";
 import { canonicalPath, assertName, homePaths, NAME_RE, PathUsageError, projectPaths } from "./paths.js";
-import { runtimeAccess } from "./runtime-access.js";
+// Simple setup accepts trusted access only. Keep run dispatch out of workspace planning.
+import { requireRuntimeAccess, runtimeAccess } from "./runtime-access.js";
 import { TRUSTED } from "./schema.js";
 import { validateProject } from "./validate.js";
 
@@ -52,6 +53,7 @@ function signIn(engine: Engine, probes: ProbeOptions): Cap {
 }
 
 async function runtime(engine: Engine, probes: ProbeOptions) {
+  const { probeRuntime } = await import("./doctor.js");
   const caps = await probeRuntime(engine, probes);
   const installed: Cap = caps.binary === "missing" ? "no" : caps.version ? "yes" : "unknown";
   return {
@@ -143,14 +145,17 @@ function unpinnedPrior(saved: unknown, env: PlannedEnvironment, developer: Engin
   return isDeepStrictEqual(saved, old) ? { approval: undefined, commands } : undefined;
 }
 
+function withoutAudit({ reuse: _, ...record }: Extract<ReturnType<typeof readRegistration>, { version: 2 }>) {
+  return record;
+}
+
 function matchRegistration(env: PlannedEnvironment, name: string, developer: Engine | null, reviewer: Engine | null, allowUpdate = false): Match | false {
   if (env.registered !== name || !env.repo) return false;
   const root = projectPaths(env.home, name).root;
   try {
     if (!fs.lstatSync(root).isDirectory() || !fs.lstatSync(path.dirname(root)).isDirectory()) return false;
-    const record = readRegularFileCappedNoFollow(path.join(root, "registration.json"), 1024 * 1024, { singleLink: true });
-    if (!record.ok || record.truncated) return false;
-    const saved = JSON.parse(record.buf.toString());
+    const record = readRegistration(env.home, name);
+    const saved = record.version === 2 ? withoutAudit(record) : record;
     const expected = registration(env, developer, reviewer);
     const matches = listProjects(env.home).filter(project => canonicalPath(project.dir) === env.repo);
     if (matches.length !== 1 || matches[0]!.name !== name) return false;
@@ -171,8 +176,7 @@ function matchRegistration(env: PlannedEnvironment, name: string, developer: Eng
     }
     assertRealChain(env.home, path.join(root, LOCKS_DIR));
     const receipt = readRegularFileCappedNoFollow(path.join(env.home, "access.json"), 1024 * 1024, { singleLink: true });
-    if (!receipt.ok || receipt.truncated || !env.access.allowed ||
-        fs.lstatSync(projectPaths(env.home, name).config, { throwIfNoEntry: false })) return false;
+    if (!receipt.ok || receipt.truncated || !env.access.allowed) return false;
     return { state: "update", prior };
   } catch {
     return false;
@@ -213,6 +217,13 @@ export function planSimplePreset(d: SimpleEnvironment, options: SimpleOptions = 
     if (options.approveLocalCommit !== undefined && !approval) return { code: "consent_required", message: "Approve the full current local HEAD with readable npm scripts. Detect again and reconfirm." };
     if (d.manifestMismatch) return { code: "consent_required", message: mismatch };
     if (!NAME_RE.test(name)) return { code: "usage", message: "Supply --name with letters, digits, hyphens or underscores, starting with a letter or digit." };
+    if (options.managed && fs.existsSync(path.join(projectPaths(d.home, name).root, "registration.json"))) {
+      try {
+        registrationForUpdate(d.home, name, d.committedCommands ?? d.commands);
+      } catch (error) {
+        return { code: "ambiguous_project", message: (error as Error).message };
+      }
+    }
     if (d.registered) {
       const match = matchRegistration({ ...d, approval }, name, developer, reviewer, options.managed);
       if (!match) return { code: "ambiguous_project", message: "Already registered as " + d.registered };
@@ -256,6 +267,20 @@ export function applySimplePreset(plan: SimplePlan) {
   }
 }
 
+function checkGlobalRoles(home: string, developer: Engine, reviewer: Engine | null, managed: boolean) {
+  const global = loadGlobal(home);
+  const roles = ["developer", ...(managed ? ["coordinator", "inspector"] : []), ...(reviewer ? ["reviewer"] : [])];
+  // An explicit shared runtime can reuse model pins, never grants or a fallback chain.
+  if (roles.some(name => {
+    const pin = global.agents[name];
+    if (!pin) return false;
+    return developer !== reviewer || !pin.model || (pin.runtime !== undefined && pin.runtime !== developer) ||
+      !!pin.fallback?.length || Object.keys(pin).some(k => !["model", "runtime", "effort", "fallback"].includes(k));
+  })) {
+    throw new Error("Existing global role would change preset permissions. Use a separate home.");
+  }
+}
+
 function applyChecked(plan: SimplePlan, lease?: ReturnType<typeof acquireProjectLock>) {
   const { home, name, developer, reviewer } = plan;
   if (!plan.repo || !developer) throw new Error("Invalid simple preset");
@@ -263,19 +288,7 @@ function applyChecked(plan: SimplePlan, lease?: ReturnType<typeof acquireProject
   const pp = projectPaths(home, name);
   const access = accessAt(home);
   if ((!access.fresh && !access.allowed) || access.fresh !== plan.access.fresh) throw new Error("Access changed. " + access.message);
-  if (!access.fresh) {
-    const global = loadGlobal(home);
-    const roles = ["developer", ...(plan.managed ? ["coordinator", "inspector"] : []), ...(reviewer ? ["reviewer"] : [])];
-    // An explicit shared runtime can reuse model pins, never grants or a fallback chain.
-    if (roles.some(name => {
-      const pin = global.agents[name];
-      if (!pin) return false;
-      return developer !== reviewer || !pin.model || (pin.runtime !== undefined && pin.runtime !== developer) ||
-        !!pin.fallback?.length || Object.keys(pin).some(k => !["model", "runtime", "effort", "fallback"].includes(k));
-    })) {
-      throw new Error("Existing global role would change preset permissions. Use a separate home.");
-    }
-  }
+  if (!access.fresh) checkGlobalRoles(home, developer, reviewer, plan.managed);
   const git = gitReader(plan.repo);
   function checkApproval() {
     if (!plan.repo || !plan.commit || !isDeepStrictEqual(plan.approval, localApproval(name, plan.repo, plan.commit, plan.commands))) throw new Error(mismatch);
@@ -287,6 +300,13 @@ function applyChecked(plan: SimplePlan, lease?: ReturnType<typeof acquireProject
   if (plan.registered) {
     // Recheck at apply time. A retry must never recreate a removed registration.
     const checkRegistration = () => {
+      if (lease) {
+        try {
+          registrationForUpdate(home, name, plan.commands);
+        } catch (error) {
+          throw new Error("Registration changed during setup: " + (error as Error).message);
+        }
+      }
       const match = matchRegistration(plan, name, developer, reviewer, !!lease);
       const expected = { state: lease ? "update" : "current", prior: plan.previousCommands && { approval: plan.previousApproval, commands: plan.previousCommands } };
       if (!isDeepStrictEqual(match, expected)) throw new Error("Registration changed during setup");
@@ -295,7 +315,7 @@ function applyChecked(plan: SimplePlan, lease?: ReturnType<typeof acquireProject
     const project = resolveProject(home, name);
     const validation = validateProject(project);
     if (!validation.ok) throw new Error(validation.issues.map(i => i.message).join("\n"));
-    checkRunAccess(project, "developer");
+    requireRuntimeAccess(project.home);
     const config = path.join(pp.root, "registration.json");
     if (lease) {
       replaceRegistration(config, registration(plan, developer, reviewer), () => {
@@ -320,7 +340,7 @@ function applyChecked(plan: SimplePlan, lease?: ReturnType<typeof acquireProject
     if (fs.realpathSync(project.dir) !== fs.realpathSync(plan.repo)) throw new Error("Repository changed on reload");
     const validation = validateProject(project);
     if (!validation.ok) throw new Error(validation.issues.map(i => i.message).join("\n"));
-    checkRunAccess(project, "developer");
+    requireRuntimeAccess(project.home);
     if (access.fresh) {
       if (!accessAt(home).fresh) throw new Error("Home changed during setup");
       fs.renameSync(stage, home);
@@ -333,6 +353,60 @@ function applyChecked(plan: SimplePlan, lease?: ReturnType<typeof acquireProject
     if (!moved) fs.rmSync(stage, { recursive: true, force: true });
   }
   return { root: pp.root, config: path.join(pp.root, "registration.json") };
+}
+
+function auditEnvironment(dir: string, commands: string[]) {
+  const version = query("npm", ["--version"], {});
+  const npm = version.status === 0 && /^v?\d[\w.+-]{0,79}$/.test(version.stdout.trim()) ? version.stdout.trim() : "unknown";
+  let dependencies = "unknown";
+  try {
+    const findings = scanVerificationEnvironment(dir, commands);
+    if (findings.some(f => f.status === "missing")) dependencies = "missing";
+    else if (findings.length && findings.every(f => f.status === "available")) dependencies = "available";
+  } catch { /* Best effort only. The run still performs its own dependency preflight. */ }
+  return { node: process.version, npm, dependencies };
+}
+
+// Called only for a new plan. Keep the resolved settings, replacing just the
+// pin and command digests used by the session after the atomic write succeeds.
+export function refreshLocalApproval(project: ResolvedProject) {
+  const { home, name, dir, verify } = project;
+  const pin = verify?.approval;
+  if (!pin) return;
+  const head = gitReader(dir).text("rev-parse", "--verify", "HEAD^{commit}");
+  if (head === pin.commit) return;
+  if (!head) throw new Error("Cannot verify local HEAD for approval");
+  const { root } = projectPaths(home, name);
+  assertRealChain(home, path.join(root, LOCKS_DIR));
+  const lease = acquireProjectLock(root, "setup-" + randomUUID(), { exclusive: true });
+  try {
+    const inspect = () => {
+      const record = registrationForUpdate(home, name);
+      const receipt = readRegularFileCappedNoFollow(path.join(home, "access.json"), 1024 * 1024, { singleLink: true });
+      const matches = listProjects(home).filter(p => canonicalPath(p.dir) === dir);
+      const live = resolveProject(home, name);
+      if (!receipt.ok || receipt.truncated || !accessAt(home).allowed || matches.length !== 1 || matches[0]?.name !== name ||
+          listUnreadableRunLocks(root).length || inspectRunLock(root, lease.info.run_id)?.token !== lease.info.token ||
+          record.version !== 2 || record.dir !== dir || !isDeepStrictEqual(record.approval, pin) ||
+          !isDeepStrictEqual(live.verify, verify) || !isDeepStrictEqual(live.agents, project.agents) ||
+          !isDeepStrictEqual(live.pipeline, project.pipeline)) throw new Error("Missing or changed local approval");
+      checkGlobalRoles(home, record.developer, record.reviewer, true);
+      const { approval, commands } = reuseCandidate(pin, name, dir, head);
+      if (!isDeepStrictEqual(record.commands, commands.map(({ name, run }) => ({ name, run })))) throw new Error("Invalid registered approval");
+      return { record, approval };
+    };
+    const candidate = inspect();
+    const { record, approval } = candidate;
+    const reuse = { sourceCommit: pin.commit, reason: "unchanged_commands_hooks_npmrc",
+      ...auditEnvironment(dir, record.commands.map(c => c.run)) };
+    const updated = { ...record, approval, reuse };
+    replaceRegistration(path.join(root, "registration.json"), updated, () => {
+      if (!isDeepStrictEqual(candidate, inspect())) throw new Error("Registration changed during approval update");
+    });
+    project.verify = { ...verify, approval, commands: verify.commands.map(c => ({ ...c, approvalDigest: approval.digest })) };
+  } finally {
+    lease.release();
+  }
 }
 
 function replaceRegistration(config: string, record: ReturnType<typeof registration>, recheck: () => void) {

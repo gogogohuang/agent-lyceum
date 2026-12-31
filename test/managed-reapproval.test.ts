@@ -52,6 +52,7 @@ case "$*" in
   'ls-tree '*" -- package.json") echo '100644 blob' ;;
   'cat-file blob 1111111111111111111111111111111111111111:package.json') if [ -f "$HOME/old" ]; then cat "$HOME/old"; else cat "$HOME/repo/package.json"; fi ;;
   'cat-file blob '*:package.json) cat "$HOME/repo/package.json" ;;
+  'ls-tree 1111111111111111111111111111111111111111 -- .npmrc') if [ -f "$HOME/unreadable" ]; then exit 1; fi ;;
   'ls-tree '*" -- .npmrc"|'for-each-ref '*refs/replace/) ;;
   *) exit 1 ;;
 esac`);
@@ -290,5 +291,82 @@ it.each(["same commit", "new commit"])("refuses changed commands at the %s when 
   const busy = acquireProjectLock(path.dirname(config), "active", { checkout: false });
   try { expect(() => applySimplePreset(plan)).toThrow(/active/); }
   finally { busy.release(); }
+  expect(read(config)).toBe(original);
+});
+
+it("reuses unchanged verification at new Run planning and records its source", async () => {
+  const { config } = await pending();
+  expect(planWorkspace(resolveProject(home, "demo"))).toMatchObject({ baseSha: c2 });
+  expect(JSON.parse(read(config))).toMatchObject({ approval: { commit: c2 }, reuse: { sourceCommit: c1 } });
+});
+
+it.each([{ pretest: "first" }, { posttest: "last" }, { "type-check": "tsc" }, { test: "different" }])("prompts for changed verification %j", async change => {
+  const { config } = await changed({ test: "test" }, { test: "test", ...change });
+  const before = read(config);
+  expect(() => planWorkspace(resolveProject(home, "demo"))).toThrow(/approval required.*Previous:.*New:/);
+  const preview = planSimplePreset(await detect(), options);
+  expect(preview.error?.code).toBe("consent_required");
+  expect(preview.previousCommands).not.toEqual(preview.committedCommands);
+  expect(read(config)).toBe(before);
+});
+
+it("allows dispatcher tuning but names protected project settings on both update paths", async () => {
+  const { config, plan, d } = await pending();
+  const file = resolveProject(home, "demo").paths.config;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const original = read(config);
+  for (const [field, value] of Object.entries({ agents: "{developer: {runtime: claude-code}}", reviewers: "{}",
+    solo: "{pipeline: {enabled: false}}", verify: "{commands: []}", screenshots: "true", dispatcher: "{fallback: [{runtime: codex}]}" })) {
+    fs.writeFileSync(file, field + ": " + value);
+    expect(planSimplePreset(d, { ...options, approveLocalCommit: c2 }).error?.message).toContain(field);
+    expect(() => applySimplePreset(plan)).toThrow(field);
+    expect(() => planWorkspace(resolveProject(home, "demo"))).toThrow(field);
+    expect(read(config)).toBe(original);
+  }
+  fs.writeFileSync(file, "dispatcher:\n  wake_timeout_sec: 0\n  max_instances: 2\n");
+  expect(applySimplePreset(plan).updated).toBe(true);
+  head(c1);
+  expect(planWorkspace(resolveProject(home, "demo")).baseSha).toBe(c1);
+  expect(resolveProject(home, "demo").dispatcher).toMatchObject({ wake_timeout_sec: 0, max_instances: 2 });
+});
+
+it("serializes concurrent new plans and rejects a stale writer after atomic replacement", async () => {
+  const { config, root: project } = await pending();
+  const original = read(config);
+  const stale = resolveProject(home, "demo");
+  const rename = fs.renameSync;
+  let contested = false;
+  const spy = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+    if (to === config && !contested) {
+      contested = true;
+      expect(read(config)).toBe(original);
+      expect(() => planWorkspace(stale)).toThrow(/active|holds|itself/);
+    }
+    rename(from, to);
+  });
+  try { expect(planWorkspace(resolveProject(home, "demo")).baseSha).toBe(c2); }
+  finally { spy.mockRestore(); }
+  expect(contested).toBe(true);
+  const winner = read(config);
+  expect(() => planWorkspace(stale)).toThrow(/approval/);
+  expect(planWorkspace(resolveProject(home, "demo")).baseSha).toBe(c2);
+  expect(read(config)).toBe(winner);
+  expect(listRunLocks(project)).toEqual([]);
+  expect(fs.readdirSync(project).some(f => f.startsWith(".registration-"))).toBe(false);
+});
+
+it("never treats an unreadable source .npmrc as absent", async () => {
+  const { config } = await pending();
+  const original = read(config);
+  fs.writeFileSync(path.join(root, "unreadable"), "");
+  expect(() => planWorkspace(resolveProject(home, "demo"))).toThrow(/approval required/);
+  expect(read(config)).toBe(original);
+});
+
+it.each([{ "type-check": "extra" }, { pretest: 42 }])("refuses a shadowed type-check addition or malformed hook %j", async change => {
+  const scripts = { typecheck: "tsc", test: "test" };
+  const { config } = await changed(scripts, { ...scripts, ...change });
+  const original = read(config);
+  expect(() => planWorkspace(resolveProject(home, "demo"))).toThrow(/approval required/);
   expect(read(config)).toBe(original);
 });

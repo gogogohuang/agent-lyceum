@@ -72,6 +72,14 @@ describe("launch.mjs run on the 0.84.0 option surface", () => {
     expect(box.starts()[0]).toEqual(expect.arrayContaining(["--detach", "--json"]));
   });
 
+  it("routes new Run approval refusals to a comparison without retrying", () => {
+    box.configure({ run: { fail: "Local approval required. Previous: npm test New: npm run type-check" } });
+    const result = run(["--task-file", task()]);
+    expect(result.json.error?.message).toContain("Previous: npm test New: npm run type-check");
+    expect(result.json.error?.next).toContainEqual(expect.stringMatching(/setup detect.*hooks.*npmrc.*explicit approval/));
+    expect(box.runs()).toHaveLength(0);
+  });
+
   it("maps failed core receipts, and does not trust an accepted one that status cannot find", () => {
     const receipt = (o: object) => box.configure({ ...DETACH, run: { receipt: { schema_version: 1, home: box.home, project: "demo", run_id: null, name: null, ...o } } });
     receipt({ ok: false, status: "lock_conflict", error: { code: "x", message: "busy" }, next: ["wait"] });

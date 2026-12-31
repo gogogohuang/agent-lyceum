@@ -188,8 +188,7 @@ export function loadProjectRaw(home: string, name: string) {
   return loadProjectSettings(home, name).raw;
 }
 
-function loadProjectSettings(home: string, name: string) {
-  const file = projectPaths(home, name).config;
+export function readRegistration(home: string, name: string) {
   const registration = path.join(projectPaths(home, name).root, "registration.json");
   if (!fs.existsSync(registration)) throw new ConfigError(`Project "${name}" config not found: missing v1 registration`);
   const data = readRegularFileCappedNoFollow(registration, 1024 * 1024, { singleLink: true });
@@ -197,15 +196,40 @@ function loadProjectSettings(home: string, name: string) {
   const engine = z.enum(["codex", "claude-code"]);
   const registrationFields = {
     dir: z.string().min(1), developer: engine, reviewer: engine.nullable(),
-    commands: z.array(z.object({ name: z.string(), run: z.string() })),
+    commands: z.array(z.object({ name: z.string(), run: z.string() }).strict()),
   };
-  const record = z.discriminatedUnion("version", [
+  return z.discriminatedUnion("version", [
     z.object({ version: z.literal(1), ...registrationFields }).strict(),
-    z.object({ version: z.literal(2), ...registrationFields, approval: z.object({
+    z.object({ version: z.literal(2), ...registrationFields, reuse: z.object({
+      sourceCommit: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/),
+      reason: z.literal("unchanged_commands_hooks_npmrc"),
+      node: z.string(), npm: z.string(), dependencies: z.enum(["available", "missing", "unknown"]),
+    }).strict().optional(), approval: z.object({
       project: z.literal(name), dir: z.string(), commit: z.string(), tree: z.string(),
       commonDir: z.string(), digest: z.string().regex(/^[0-9a-f]{64}$/),
     }).strict() }).strict(),
   ]).parse(JSON.parse(data.buf.toString("utf8")));
+}
+
+type ApprovalCommands = { name: string; run: string }[];
+
+export function registrationForUpdate(home: string, name: string, commands?: ApprovalCommands) {
+  return loadProjectSettings(home, name, { commands }).record;
+}
+
+function changedField(field: string, actual: unknown, expected: unknown): string {
+  if (actual && expected && typeof actual === "object" && typeof expected === "object") {
+    for (const key of new Set([...Object.keys(actual), ...Object.keys(expected)])) {
+      const value = Reflect.get(actual, key), base = Reflect.get(expected, key);
+      if (!isDeepStrictEqual(value, base)) return changedField(field + "." + key, value, base);
+    }
+  }
+  return field;
+}
+
+function loadProjectSettings(home: string, name: string, updating?: { commands?: ApprovalCommands }) {
+  const file = projectPaths(home, name).config;
+  const record = readRegistration(home, name);
   const personaSources = new Map<string, SourceInfo>();
   const role = (runtime: string, id: string) => {
     const packaged = path.join(packageRootFrom(import.meta.url), "defaults", id, "AGENT.md");
@@ -215,8 +239,8 @@ function loadProjectSettings(home: string, name: string) {
   };
   const reviewer = record.reviewer;
   const overrides = fs.existsSync(file) ? readYaml(file, z.record(z.string(), z.unknown()), "Project settings") : {};
-  const parsed = ProjectConfig.safeParse({
-    team: { lead: "coordinator" }, dispatcher: { max_instances: 4 },
+  const preset = {
+    dir: record.dir, team: { lead: "coordinator" }, dispatcher: { max_instances: 4 },
     agents: {
       developer: { ...role(record.developer, "developer"), resume: true, can_message: ["coordinator"] },
       coordinator: { ...role(record.developer, "coordinator"), resume: true, can_message: "all" },
@@ -225,6 +249,9 @@ function loadProjectSettings(home: string, name: string) {
     solo: { default_agent: "developer", pipeline: reviewer ? { enabled: true, reviewer: "reviewer" } : { enabled: false } },
     reviewers: reviewer ? { reviewer: role(reviewer, "reviewer") } : undefined,
     verify: record.commands.length ? { commands: record.commands } : undefined,
+  };
+  const parsed = ProjectConfig.safeParse({
+    ...preset,
     ...(overrides.agents ? { solo: {}, reviewers: {} } : {}),
     ...overrides, dir: record.dir,
   });
@@ -232,12 +259,27 @@ function loadProjectSettings(home: string, name: string) {
     const issues = parsed.error.issues.map(i => i.path.join(".") + ": " + i.message);
     throw new ConfigError("Invalid project " + file + "\n" + issues.join("\n"));
   }
+  const verifyOverride = overrides.verify !== undefined;
+  if (updating) {
+    const base = ProjectConfig.parse(preset);
+    const actual = parsed.data;
+    const changed = (field: string) => { throw new ConfigError("project.yaml changes managed approval field " + field); };
+    for (const key of ["agents", "reviewers", "team", "solo", "verify", "model_tiers"] as const) {
+      if (!isDeepStrictEqual(actual[key], base[key])) changed(changedField(key, actual[key], base[key]));
+    }
+    if (verifyOverride && updating.commands && !isDeepStrictEqual(record.commands,
+      updating.commands.map(({ name, run }) => ({ name, run })))) changed("verify.commands");
+    if (actual.dispatcher.fallback?.length) changed("dispatcher.fallback");
+    if (actual.dispatcher.strict) changed("dispatcher.strict");
+    if (actual.screenshots) changed("screenshots");
+  }
   // An explicit agents block replaces the entire preset.
   const approval = record.version === 2 ? record.approval : undefined;
-  if (approval && (approval.dir !== record.dir || !record.commands.length || overrides.verify !== undefined)) {
-    throw new ConfigError("Cannot replace approved local verification. Reconfirm the project and scripts.");
+  if (approval && (approval.dir !== record.dir || !record.commands.length ||
+      (verifyOverride && !isDeepStrictEqual(parsed.data.verify, ProjectConfig.parse(preset).verify)))) {
+    throw new ConfigError("Cannot replace approved local verification (project.yaml verify). Reconfirm the project and scripts.");
   }
-  return { raw: { ...parsed.data, ...(approval ? { approval } : {}) }, personaSources: overrides.agents ? undefined : personaSources };
+  return { record, raw: { ...parsed.data, ...(approval ? { approval } : {}) }, personaSources: overrides.agents ? undefined : personaSources };
 }
 
 function resolveLayer(p: AgentPartialT | undefined, base: string): AgentPartialT {
