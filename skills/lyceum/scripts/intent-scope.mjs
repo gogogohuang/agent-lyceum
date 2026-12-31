@@ -101,7 +101,7 @@ export function deliveryMatcher(intent) {
   const values = [...allow, ...exclude];
   if (
     contract?.version !== 1 ||
-    contract.readOnly !== false ||
+    typeof contract.readOnly !== "boolean" ||
     !Array.isArray(rules) ||
     rules.length !== values.length ||
     new Set(rules.map((p) => p?.id)).size !== values.length ||
@@ -110,6 +110,7 @@ export function deliveryMatcher(intent) {
     rules.some((p) => !values.includes(p?.value) || !["literal", "directory", "glob"].includes(p.kind))
   )
     return null;
+  if (contract.readOnly) return () => false;
   return scopeMatcher(
     rules.filter((p) => allow.includes(p.value)),
     rules.filter((p) => exclude.includes(p.value)),
@@ -142,7 +143,19 @@ export function safePath(root, value, kind = "literal") {
   }
 }
 
-export function committedChanges(cwd, base, head) {
+// Keep the pinned Core worktree reader and the Host intent check in sync.
+export function checkWorkspace(git, base) {
+  if (!base) return "unknown";
+  try {
+    return git(["rev-parse", "HEAD"]).trim() === base &&
+      !git(["status", "--porcelain", "--ignored", "--untracked-files=normal", "--ignore-submodules=none"])
+      ? "clean" : "changed";
+  } catch {
+    return "unknown";
+  }
+}
+
+export function committedChanges(cwd, base, head, readOnly = false) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)));
   const git = (...args) =>
     new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
@@ -184,5 +197,6 @@ export function committedChanges(cwd, base, head) {
     // No rename detection: both deleted and added names must be covered.
     if (!/^:(000000|100644|100755) (000000|100644|100755) /.test(fields[i]) || !safePath(root, path)) unsafe.add(path);
   }
-  return { paths, unsafe };
+  const workspace = readOnly ? checkWorkspace(args => git(...args), base) : undefined;
+  return { paths, unsafe, ...(workspace ? { workspace } : {}) };
 }

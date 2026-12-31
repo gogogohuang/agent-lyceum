@@ -82,6 +82,7 @@ export interface WakeRecord {
   tier?: Tier;
   /** The wake was not allowed to edit the repo. */
   read_only?: true;
+  workspace_check?: "clean" | "changed" | "unknown";
   /** A verification-only wake for a reconciled timeout, bound to its saved head. */
   timeout_result?: string;
   /** The wake continued the agent's session from earlier mail (#376). */
@@ -224,6 +225,11 @@ export interface RunState {
   lead_workspace?: true;
   /** Reviews given in this run (a reply's `verdict:`), oldest first; written into the lead's commit as `Reviewed-by`. */
   reviews?: ReviewRecord[];
+  /** Consecutive verified read-only Host documents, starting at the original task. */
+  readonly_epochs?: number;
+  write_authorized?: boolean;
+  review_url?: string;
+  review_version?: "current" | "changed" | "unknown";
   review_target?: import("./attribution.js").ReviewTarget;
   /** Members whose files were brought into the repo, with the model they last ran on; written into the lead's commit as `Implemented-by`. */
   implementers?: WorkerRef[];
@@ -353,6 +359,10 @@ const WireState = z
     project: z.string().optional(),
     task_source: z.enum(["text", "file"]).optional(),
     task_path: z.string().optional(),
+    readonly_epochs: z.number().int().positive().optional(),
+    write_authorized: z.boolean().optional(),
+    review_url: z.string().min(1).optional(),
+    review_version: z.enum(["current", "changed", "unknown"]).optional(),
     task_epoch: z.number().int().nonnegative().optional(),
     followup_references: z.array(z.string()).optional(),
     started_at: z.string().optional(),

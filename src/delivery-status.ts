@@ -1,3 +1,4 @@
+import { reviewReport } from "./readonly-run.js";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -16,6 +17,7 @@ import { commandPassed } from "./verify.js";
 import type { RunReport } from "./status.js";
 
 export type Delivery = {
+  report?: GateFacts["report"];
   state: "running" | "waiting" | "blocked" | "in_review" | "deliverable" | "stopped";
   reason: string;
   detail: string;
@@ -207,6 +209,20 @@ export function deriveDelivery(f: DeliveryFacts): Delivery {
     return { state: "blocked", reason: "skill_unavailable", detail: f.run.skill_issue,
       next: [{ text: next }], evidence };
   }
+  const report = f.gate?.report;
+  if (report && f.run.state === "ended" && f.run.outcome_verified) {
+    const changes = report.changes === "passed" ? "通過" : report.changes === "rejected" ? "未通過" : "未知";
+    const version = report.version === "changed" ? "版本已變" : report.version === "unknown" ? "版本無法確認" : "";
+    const detail = [report.complete ? "唯讀審查完成" : "唯讀審查未完成", version, "受審變更" + changes,
+      report.tests === "not_run" ? "測試未執行" : "測試狀態未知"].filter(Boolean).join(" · ");
+    if (report.complete) {
+      evidence.gate = evidence.review = "not_required";
+      delete evidence.head;
+    }
+    return { report, detail, evidence, state: report.complete ? "stopped" : "blocked",
+      reason: report.complete ? "readonly_completed" : "readonly_incomplete",
+      next: [{ text: report.complete ? "查看審查報告" : "確認版本並重新審查" }] };
+  }
   const reason = decision(f, evidence, details);
   if (f.checks?.length && (evidence.verification === "passed" || evidence.verification === "failed")) {
     details.checks = f.checks;
@@ -296,11 +312,13 @@ export function deliveryCollector(project: ResolvedProject, sharedStamp?: string
     const awaiting = isSoloReviewPending(state.outcome_note);
     const policy = { verify_configured: configured, review_required: !!(awaiting || state.review || (state.solo_agent && (project.pipeline.enabled || project.verify?.require_solo_review))), in_run_review: false };
     const gate: GateFacts = {
+      report: reviewReport(state),
       verifyRequired: policy.verify_configured, crossRuntimeRequired: policy.review_required,
       ledger: { entries: [], corrupt: false },
       run: { id: run.run_id, outcome: run.outcome, base: rb?.base, head: rb?.head, verify: v && { passed: v.passed, diffHash: v.diff_hash } },
     };
     const facts: DeliveryFacts = { run, project: project.name, policy, gate, branch: rb?.branch, files: rb?.files, awaiting_review_only: awaiting };
+    if (gate.report) return deriveDelivery(facts);
     if (v && (!v.head || v.head === rb?.head)) {
       facts.checks = v.commands.map(c => ({
         name: c.name, passed: commandPassed(c),

@@ -31,6 +31,7 @@ export function runLabel(run: Run): string {
     if (run.review_recovery === "reconcile") return "待核對既有獨審";
     return run.review_failure === "auth" ? "獨審登入失敗" : "獨審額度不足";
   }
+  if (run.delivery?.report) return run.delivery.detail;
   if (run.delivery) return deliveryLabels[run.delivery.state];
   if (run.state === "running") return "執行中";
   if (run.state === "interrupted") return "已中斷";

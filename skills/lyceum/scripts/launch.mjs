@@ -103,6 +103,41 @@ async function priorIntent(ctx) {
   return previous;
 }
 
+async function pinReview(ctx, root) {
+  if (!root.authority.readOnly) return root.text;
+  const urls = [...new Set(root.intent.request.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+\b/gi) ?? [])];
+  if (!urls.length) {
+    if (/https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\//i.test(root.intent.request))
+      refuse("task_incomplete", "The PR URL must include its number.");
+    return root.text;
+  }
+  if (urls.length !== 1) refuse("task_incomplete", "Review one PR per task.");
+  const url = urls[0];
+  let refs;
+  try {
+    const result = await exec("gh", ["pr", "view", url, "--json", "baseRefOid,headRefOid"],
+      { cwd: ctx.cwd, timeout: 20000, env: { ...process.env, GH_PROMPT_DISABLED: "1" } });
+    if (result.code === 0) refs = JSON.parse(result.stdout);
+  } catch {}
+  const base = refs?.baseRefOid, head = refs?.headRefOid;
+  const valid = value => typeof value === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value);
+  if (!valid(base) || !valid(head) || base.length !== head.length)
+    refuse("source_unreadable", "Cannot pin the PR base and head. Check gh access before launching.");
+  const fields = { review_base: base, review_head: head, review_url: url };
+  let text = root.text;
+  if (!/^---\r?\n/.test(text)) text = "---\n---\n" + text;
+  const end = text.indexOf("\n---", 3);
+  if (end < 0) refuse("task_incomplete", "Invalid task frontmatter.");
+  const lines = text.slice(0, end).split(/\r?\n/);
+  for (const [key, value] of Object.entries(fields)) {
+    const existing = lines.find(line => line.startsWith(key + ":"));
+    if (existing && existing.slice(key.length + 1).trim().replace(/^['"]|['"]$/g, "") !== value)
+      refuse("task_incomplete", "PR version changed. Refresh the review target.");
+    lines[existing ? lines.indexOf(existing) : lines.length] = key + ": " + JSON.stringify(value);
+  }
+  return lines.join("\n") + text.slice(end);
+}
+
 async function hostTask(input, file, ctx, place, members, agent) {
   try {
     // A plain legacy task needs no contract module. On resume the saved
@@ -155,9 +190,10 @@ async function hostTask(input, file, ctx, place, members, agent) {
     if (ctx.run_id && !previous) throw Error("Missing prior intent");
     checkPrivate(JSON.stringify(root.authority));
     checkPrivate(root.text);
-    const content = Buffer.from(root.text);
+    const text = await pinReview(ctx, root);
+    const content = Buffer.from(text);
     if (content.length > TASK_MAX) throw Error("Task too large");
-    return { text: root.text, content };
+    return { text, content };
   } catch (error) {
     if (error instanceof Refusal) throw error;
     refuse("task_incomplete", "Cannot verify Intent and Intent Authority against the original scope.", {

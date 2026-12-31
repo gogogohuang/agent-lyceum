@@ -1,5 +1,7 @@
 # Independent review
 
+For a completed read-only report, check `delivery.report` and the pinned PR head. When the gate returns `required: false` with reason `not-required`, do not start an implementation review. A completed report may request changes. Re-review if either PR ref changes. A mixed run still needs its implementation checks and applicable independent review.
+
 When Core reports `review_recovery: "retry"`, `review_retryable: true` and `review_failure: "busy"`, the reviewer was occupied before this round started. Keep delivery blocked. There is no automatic wait. After release and with consent use `launch.mjs resume --run "$ID" --project "$P" --confirm-recover` from the original home and checkout without a task file. Recheck status and the gate for the current head. Do not submit directly, change commits or interrupt the holder. If eligibility is absent, report any `review_recovery_blocked` detail and seek human inspection.
 
 When Core reports `review_recovery: "reconcile"`, a review finished during recovery but the previous summary still blocks delivery. With authorization, run `launch.mjs resume --run "$ID" --project "$P" --confirm-recover` using the original home and working directory without a task file. This validates the existing verdict without another model call. Check the gate again and report any discrepancy. Do not submit a new review or change the implementation.

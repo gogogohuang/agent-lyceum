@@ -222,8 +222,9 @@ describe("eval tasks: attempts and reliability", () => {
 
 describe("eval tasks: denominator and summary", () => {
   const reviewState = {
+    readonly_epochs: 1,
     review_target: { base: "a".repeat(40), head: "b".repeat(40) },
-    wakes: [wake(1, { read_only: true, output_tokens: 9 })],
+    wakes: [wake(1, { read_only: true, workspace_check: "clean", output_tokens: 9 })],
     reviews: [{ reviewer: "dev", verdict: "pass", head: "b".repeat(40), subject: "x", at: at(2) }],
   };
 
@@ -240,11 +241,11 @@ describe("eval tasks: denominator and summary", () => {
     expect(r.summary.reviewRunTokens["claude-code"]!.outputTokens).toEqual({ total: 9, n: 1 });
   });
 
-  it("keeps a resumed solo review run, with its interrupted wake, out of the tasks", () => {
+  it("REQ3 counts a review with unknown interrupted writes as a task", () => {
     mkRun("b", { ...reviewState, solo_agent: "dev", wakes: [wake(1, { ok: false, error: "interrupted" }), wake(2, { read_only: true })] });
     const r = report();
-    expect(r.tasks).toEqual([]);
-    expect(r.reviewRuns.map((t) => t.id)).toEqual(["b"]);
+    expect(r.tasks.map(t => t.id)).toEqual(["b"]);
+    expect(r.reviewRuns).toEqual([]);
   });
 
   it("keeps a solo implementation run that was later reopened for a review", () => {

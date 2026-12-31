@@ -7,6 +7,7 @@ export function runtimeSet(joined: string | undefined): string[] {
 
 /** Why `review gate` refuses a delivery (spec 35.5). */
 export type GateReason =
+  | "not-required"
   | "no-run"
   | "run-failed"
   | "run-blocked"
@@ -28,6 +29,15 @@ export type GateReason =
 
 /** What the gate decides on, collected fresh by the caller each time (spec 35 G-12). */
 export interface GateFacts {
+  /** Derived by the collector from the entire run. Never an implementation ledger entry. */
+  report?: {
+    complete: boolean;
+    base?: string;
+    head?: string;
+    version?: "current" | "changed" | "unknown";
+    changes: "passed" | "rejected" | "unknown";
+    tests: "not_run" | "unknown";
+  };
   /** Undefined when the implementation Run is not found. */
   run?: {
     id: string;
@@ -69,6 +79,8 @@ export function evaluateReviewGate(facts: GateFacts): GateResult {
   const run = facts.run;
   if (!run) return no("no-run", "the implementation run was not found");
   const { head, base } = run;
+  if (facts.report?.complete && run.outcome === "completed" && head === base && (!run.branchTip || run.branchTip === head))
+    return no("not-required", "Read-only report completed. No implementation approval granted.");
   if (!head || !base) return no("not-committed", `run ${run.id} has no committed result branch`);
   if (run.branchTip !== head) return no("head-moved", `the result branch tip is ${run.branchTip ?? "missing"}, not the recorded head ${head}`);
   if (facts.ledger.corrupt) return no("ledger-corrupt", "the review ledger has a line that does not parse");

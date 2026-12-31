@@ -1,3 +1,4 @@
+import { reviewReport } from "./readonly-run.js";
 import { reviewLimit } from "./solo-plan.js";
 import { isCommitId } from "./attribution.js";
 import { RUNTIMES } from "./schema.js";
@@ -196,7 +197,7 @@ export function collectFacts(input: { home: string; project: string; implRunId: 
     ...(last ? { verify: { passed: last.passed, ...(last.diff_hash ? { diffHash: last.diff_hash } : {}) } } : {}),
     ...(implRuntime ? { implRuntime } : {}),
   };
-  const out: CollectedFacts = { ...none, facts: { ...none.facts, run }, state, lead, implAgents, implRuntimes, ...(implRuntime ? { implRuntime } : {}), ...(rb ? { head: rb.head, base: rb.base, ...(rb.patch_base ? { patchBase: rb.patch_base } : {}) } : {}) };
+  const out: CollectedFacts = { ...none, facts: { ...none.facts, run, report: reviewReport(state) }, state, lead, implAgents, implRuntimes, ...(implRuntime ? { implRuntime } : {}), ...(rb ? { head: rb.head, base: rb.base, ...(rb.patch_base ? { patchBase: rb.patch_base } : {}) } : {}) };
 
   if (!gitOut(projectDir, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])) {
     return { ...out, problem: { reason: "not-git", detail: `${projectDir} is not a git repository with a commit` } };

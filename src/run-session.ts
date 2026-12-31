@@ -1,3 +1,4 @@
+import { checkVersion, checkWorkspace, hasReadOnlyAuthority, recordAuthority, runAccess } from "./readonly-run.js";
 import { currentPlan } from "./solo-plan.js";
 import { revisionProblem, revisionQuestion } from "./revision-workflow.js";
 import { askChoice, readChoice, saveChoice, type InstanceChoice } from "./instance-choice.js";
@@ -692,6 +693,15 @@ export class RunSession {
       state.max_rounds_overrides = [...(resume?.max_rounds_overrides ?? []), roundOverride];
       log("max_rounds_override", { ...roundOverride });
     }
+    if (this.intent && !opts.reviewFix && (!resume || opts.followup)) {
+      const document = opts.followup?.text ?? task!.content;
+      recordAuthority(state, document);
+      if (followupReviewTarget || reviewTarget) {
+        const url = parseRaw(document).data.review_url;
+        state.review_url = typeof url === "string" ? url : undefined;
+        state.review_version = undefined;
+      }
+    }
     state.max_rounds = roundLimit(state, cfg.max_rounds);
     if (this.evidence) {
       state.schema_version = 6;
@@ -906,6 +916,18 @@ export class RunSession {
     if (sandboxOff) log("read-only-unenforced", { agent: agent.name, runtime: agent.runtime });
     const snap = this.roSnaps.get(agent.name) ?? (claim.head ? { head: claim.head, dirty: claim.dirty ?? [] } : undefined);
     this.roSnaps.delete(agent.name);
+    // Recovery can find new edits after the wake was saved. Never upgrade
+    // missing evidence or erase an earlier violation when restoring the tree.
+    if (hasReadOnlyAuthority(this.state)) {
+      const wake = [...this.state.wakes].reverse().find(w => w.agent === agent.name);
+      if (wake?.workspace_check === "clean") {
+        const check = checkWorkspace(args => ws ? agentGit(ws, args) : git(project.dir, args), snap?.head);
+        if (check !== "clean") {
+          wake.workspace_check = check;
+          this.saveState();
+        }
+      }
+    }
     if (!snap) return;
     if (!ws) {
       let drift: { headMoved: boolean; paths: string[] };
@@ -1177,10 +1199,10 @@ export class RunSession {
   private completionBlock(preview = false): string | undefined {
     const { project, state } = this;
     const mode = this.opts.plan.mode === "worktree" ? "worktree" : "shared";
+    if (runAccess(state) === "read_only") return undefined;
     if (!project.solo) return crossRuntimeBlock(project, state, mode);
     // The solo pipeline reviews the delivery itself once the run has ended, so the run does not wait for a review.
     if (project.pipeline.enabled) return undefined;
-    if (state.review_target) return undefined;
     const ws = this.leadSpace;
     const base = ws?.base ?? state.base_sha;
     let changed = preview;
@@ -2227,6 +2249,10 @@ export class RunSession {
           ...fallback,
           ...(tier ? { tier } : {}),
           ...(readOnly ? { read_only: true as const } : {}),
+          ...(readOnly && state.readonly_epochs ? {
+            workspace_check: checkWorkspace(args => ws ? agentGit(ws, args) : git(project.dir, args),
+              ws?.base ?? state.base_sha ?? this.roSnaps.get(agent.name)?.head),
+          } : {}),
           ...(verifyOnly ? { timeout_result: savedHead } : {}),
           ...(continued ? { session: "resumed" as const } : {}),
           ...(result.contextTokens ? { context_tokens: result.contextTokens } : {}),
@@ -2596,8 +2622,8 @@ export class RunSession {
 
   private checkDependencies(initial: boolean) {
     const { project, state, leadSpace, runDir } = this;
-    if (!leadSpace || this.wsMode !== "worktree" || project.solo !== "run" || state.review_target ||
-        this.intent?.root.intent.contract.readOnly || state.workflow?.name === "investigate" || this.evidence) return;
+    if (!leadSpace || this.wsMode !== "worktree" || project.solo !== "run" ||
+        runAccess(state) === "read_only" || state.workflow?.name === "investigate" || this.evidence) return;
     this.dependenciesChecked = true;
     return dependencyGate({ ...this.verificationTree(),
       repairing: !!this.pendingRepair(),
@@ -2787,7 +2813,12 @@ export class RunSession {
     let gateFailure: { note: string } | undefined;
     if (route.done && contract && contract.missing.length === 0 && contract.outcome === "completed") {
       const head = project.solo ? state.review_target?.head : undefined;
-      const why = head && (route.done.meta.review_head !== head || !isVerdict(route.done.meta.verdict))
+      const access = runAccess(state);
+      if (access === "read_only" && state.review_url) state.review_version = checkVersion(state, project.dir);
+      const why = hasReadOnlyAuthority(state) && access !== "read_only" ? "Read-only workspace changed or could not be confirmed."
+        : state.review_version === "changed" ? "PR version changed. Review the new version."
+        : state.review_version === "unknown" ? "Could not confirm the PR version."
+        : head && (route.done.meta.review_head !== head || !isVerdict(route.done.meta.verdict))
         ? "The solo review verdict must name the pinned review_head."
         : this.completionBlock() ?? revisionProblem(teamRevisions(project), route.done.body, "done");
       if (why && !project.solo && (state.done_rejections ?? 0) < MAX_DONE_REJECTIONS) {
@@ -2820,7 +2851,7 @@ export class RunSession {
         await workingTreeHash(project, this.leadSpace), currentHead(project, this.leadSpace), this.leadSpace?.root ?? project.dir, this.leadSpace);
     }
     if (gate?.record) verified = { record: gate.record, cwd: this.leadSpace?.dir ?? project.dir };
-    else if (route.done && completed && project.verify && project.verify.commands.length > 0) {
+    else if (route.done && completed && runAccess(state) !== "read_only" && project.verify && project.verify.commands.length > 0) {
       const v = await this.verifyDone(route.done, project.verify);
       if (v.kind === "repair") {
         this.dependencyBlock = v.note;
@@ -2903,7 +2934,7 @@ export class RunSession {
         );
       }
       const { verdict, review_head: reviewHead } = route.done.meta;
-      if (project.solo && state.review_target && reviewHead === state.review_target.head && isVerdict(verdict)) {
+      if (project.solo && !gateFailure && state.review_target && reviewHead === state.review_target.head && isVerdict(verdict)) {
         const since = state.reopened?.at(-1)?.at ?? "";
         if (!state.reviews?.some((item) => item.reviewer === route.done!.from && item.head === reviewHead && item.verdict === verdict && item.at >= since)) {
           state.reviews = [...(state.reviews ?? []), {
@@ -2914,7 +2945,7 @@ export class RunSession {
         }
       }
       this.doneMessage = { subject: route.done.subject, body: route.done.body };
-      this.openPrRequested = !state.wakes.at(-1)?.timeout_result && !this.evidence && !this.opts.isolated && route.done.meta.open_pr === true;
+      this.openPrRequested = !hasReadOnlyAuthority(state) && !state.wakes.at(-1)?.timeout_result && !this.evidence && !this.opts.isolated && route.done.meta.open_pr === true;
       const resolved = resolveDoneOutcome(must(contract, "completion contract of the done report"), state.done_rejections ?? 0, state.blocked_integrations ?? [], verified?.failure, gateFailure);
       this.doneOutcome = resolved.outcome;
       this.doneNote = resolved.note;
@@ -2929,7 +2960,9 @@ export class RunSession {
         say(`  done report accepted without ${contract?.warnings.join(", ")} (advisory)`);
         log("done-advisory", { missing: contract?.warnings });
       }
-      const report = `# ${route.done.subject}\n\n**Outcome:** ${this.doneOutcome}${this.doneNote ? ` (${this.doneNote})` : ""}\n\n${advisory}${route.done.body.trimEnd()}\n${verified ? `\n${verificationSection(verified.record, must(project.verify, "verify settings"), verified.cwd)}` : ""}`;
+      const range = state.review_target && runAccess(state) === "read_only"
+        ? `Review range: ${state.review_target.base}..${state.review_target.head} (\`${state.review_version ?? "pinned"}\`)\n\n` : "";
+      const report = `# ${route.done.subject}\n\n**Outcome:** ${this.doneOutcome}${this.doneNote ? ` (${this.doneNote})` : ""}\n\n${range}${advisory}${route.done.body.trimEnd()}\n${verified ? `\n${verificationSection(verified.record, must(project.verify, "verify settings"), verified.cwd)}` : ""}`;
       if (this.evidence && resolved.outcome === "completed" && !gate) throw Error("Missing evidence gate");
       if (gate && (gate.tree !== await workingTreeHash(project, this.leadSpace) || gate.sha !== currentHead(project, this.leadSpace)))
         throw Error("Changed evidence tree");
@@ -2992,7 +3025,7 @@ export class RunSession {
   /** Whether this solo report goes back once over a refused Git write. Only where the dispatcher commits the work itself (`finishLead`). */
   private asksCommitBlock(done: NonNullable<RouteResult["done"]>): boolean {
     const { state, project } = this;
-    if (!project.solo || state.review_target || state.workflow?.readOnlyViolation) return false;
+    if (!project.solo || runAccess(state) === "read_only" || state.workflow?.readOnlyViolation) return false;
     if (!this.leadSpace && this.checkoutBranch() === undefined) return false;
     if (state.commit_block !== undefined && state.commit_block !== sourceIdOf(done.from, done.file)) return false;
     return mentionsCommitBlock(done.body);
@@ -3307,7 +3340,7 @@ export class RunSession {
    */
   private finishLead(endReason: EndReason): ResultBranch | undefined {
     const { say, log, state, runDir, runId, project } = this;
-    if (state.workflow?.readOnlyViolation) return undefined;
+    if (state.workflow?.readOnlyViolation || hasReadOnlyAuthority(state)) return undefined;
     const checkoutBranch = this.checkoutBranch();
     if ((!this.leadSpace && checkoutBranch === undefined) || endReason === "waiting") return undefined;
     // Where the lead's work is and what it is called, for the notes: the recorded task branch for a checkout run.
@@ -3532,7 +3565,7 @@ export class RunSession {
     let project = this.project;
     let dependencyBlock = this.dependencyBlock;
     if (project.solo === "run" && state.rounds === 0 &&
-        !this.intent?.root.intent.contract.readOnly && !state.review_target && state.workflow?.name !== "investigate" &&
+        !hasReadOnlyAuthority(state) && state.workflow?.name !== "investigate" &&
         !opts.signal?.aborted && !this.endReason) {
       const problem = this.checkDependencies(!!project.verify?.commands.length);
       const check = project.verify?.commands.length
@@ -3686,7 +3719,7 @@ export class RunSession {
     outcome = state.outcome;
     outcomeNote = state.outcome_note;
     if (state.recovery) record(runDir, "end", String(state.rounds) + ":" + state.ended_at, { round: state.rounds, head: state.result_branch?.head }, {
-      endReason, outcome, steps: state.steps, result: state.result_branch, next: endReason !== "done" ? "resume" : outcome === "completed" && project.pipeline.reviewer ? "review" : "stop",
+      endReason, outcome, steps: state.steps, result: state.result_branch, next: endReason !== "done" ? "resume" : outcome === "completed" && project.pipeline.reviewer && runAccess(state) !== "read_only" ? "review" : "stop",
     });
     let pr: PrOutcome | undefined;
     if (this.openPrRequested) {

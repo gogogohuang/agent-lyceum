@@ -1,3 +1,4 @@
+import { runAccess } from "./readonly-run.js";
 /**
  * `eval tasks` (issue #274): cost and delivery quality per task, from what finished runs already recorded.
  * Read-only and deterministic. One run is one task (a follow-up reopens the same run). Nothing is inferred
@@ -636,16 +637,8 @@ function addDiagnostics(into: MetricsDiagnostics, d: WakeMetricsReadDiagnostics)
   if (d.unreadable) into.unreadableFiles++;
 }
 
-/**
- * A run that only reviewed: it was given a commit range and never had a wake that could write. A wake a resume
- * records as interrupted carries no `read_only`, so it says nothing either way.
- */
-function isReviewRun(s: RunState): boolean {
-  return s.review_target !== undefined && (s.wakes ?? []).every((w) => w.read_only === true || w.error === "interrupted");
-}
-
 export function taskKind(state: RunState) {
-  return state.tidy ? "tidy" : isReviewRun(state) ? "review" : "task";
+  return state.tidy ? "tidy" : runAccess(state) === "read_only" ? "review" : "task";
 }
 
 function countBy<K extends string>(keys: readonly K[], values: K[]): Record<K, number> {

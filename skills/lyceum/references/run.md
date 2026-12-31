@@ -1,5 +1,7 @@
 # Start a project task
 
+For a read-only PR review, include one GitHub PR URL in the verified request. Set both Host Authority and contract `readOnly` to true. Launch uses `gh pr view` to pin `review_base`, `review_head` and `review_url` in the task frontmatter. Stop on missing or conflicting refs. Request a verdict for that exact head. Use `changes_requested` or `fail` for a blocker. Keep the implementation checkout unchanged. For the intent check, use the unchanged checkout revision at both ends and bind the review evidence to the pinned PR range separately.
+
 Apply [original intent and scope](intent.md) to the task and every handoff. Use prior applicable consent. Preserve the original request and append confirmed changes.
 
 For managed installations, launch.mjs checks for a stable update before new work. Report update warnings. Never run a separate update for status, resume, or a worker.

@@ -62,13 +62,17 @@ export function assess(contract, report, changed, unsafe = new Set()) {
 export function verify(cwd, contract, report, base, head) {
   if (!validRevision(base) || !validRevision(head) || report?.base !== base || report?.head !== head)
     refuse("evidence_mismatch", "Get current evidence for the exact base and delivered head.");
+  const readOnly = contract.contract?.readOnly === true;
   let changes;
   try {
-    changes = committedChanges(cwd, base, head);
+    changes = committedChanges(cwd, base, head, readOnly);
   } catch {
     refuse("source_unreadable", "Cannot verify committed changes. Keep delivery unknown.");
   }
-  return { ...assess(contract, report, changes.paths, changes.unsafe), base, head };
+  const result = { ...assess(contract, report, changes.paths, changes.unsafe), base, head };
+  if (readOnly && (base !== head || changes.workspace !== "clean"))
+    return { ...result, verdict: "fail", workspace: changes.workspace };
+  return result;
 }
 function read(p) {
   try {

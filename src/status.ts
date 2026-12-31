@@ -641,7 +641,7 @@ const taskText = (s: RunReport) => s.task_summary ?? (s.task_source === "file" ?
 
 /** Same words as `deliveryLabels` in `web/src/client/view.ts` (`web/` and `src/` cannot import each other); a test compares the two. */
 const DELIVERY_LABELS: Record<Delivery["state"], string> = { running: "執行中", waiting: "等待中", blocked: "受阻", in_review: "待審查", deliverable: "可交付", stopped: "已停止" };
-const deliveryLines = (r: RunReport, indent = "") => (r.delivery ? [`${indent}交付：${DELIVERY_LABELS[r.delivery.state]} · ${r.delivery.detail}`,
+const deliveryLines = (r: RunReport, indent = "") => (r.delivery ? [`${indent}交付：${r.delivery.report ? "" : DELIVERY_LABELS[r.delivery.state] + " · "}${r.delivery.detail}${r.delivery.report?.head ? " · " + r.delivery.report.head : ""}`,
   ...(r.delivery.reason === "skill_unavailable" ? r.delivery.next.map(n => indent + "下一步：" + n.text) : [])] : []);
 
 /** The readable top block: what is happening, what is next, how far along the task is. */
