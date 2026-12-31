@@ -1,0 +1,78 @@
+$ npx vitest run test/selection-598.test.ts test/intent-integration.test.ts -t '#598|pauses Solo before the call'
+# src: 6545276a，獨審第 3 輪意見修正前。已移除絕對路徑、sandbox 的 git 快取訊息與物件差異全文。
+ RUN  v4.1.12 .
+ ❯ test/intent-integration.test.ts (59 tests | 1 failed | 58 skipped) 2844ms
+   × pauses Solo before the call when the budget leaves out the required method 2844ms
+ ❯ test/selection-598.test.ts (23 tests | 5 failed) 14953ms
+   × #598 blocks an absent directive Skill even when the model answers selected without gaps 10ms
+   × #598 blocks an absent directive Skill even when the model answers no_match without gaps 5ms
+   × #598 blocks a released unit whose required methods did not fit the budget 3ms
+   × #598 accepts an equivalent method and blocks a required one that a released reply leaves out 5ms
+   × #598 rejudges a load failure when the chosen method is repaired 5ms
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 6 ⎯⎯⎯⎯⎯⎯⎯
+ FAIL  test/intent-integration.test.ts > pauses Solo before the call when the budget leaves out the required method
+AssertionError: expected 'done' to be 'paused' // Object.is equality
+Expected: "paused"
+Received: "done"
+ ❯ test/intent-integration.test.ts:423:28
+    421|   options.project.dispatcher.max_optional_bytes = 0;
+    422|   const result = await runTeam({ ...options, task, soloAgent: "fe-memb…
+    423|   expect(result.endReason).toBe("paused");
+       |                            ^
+    424|   expect(prompts).toEqual([]);
+    425|   // Neither the budget nor the prohibited directive changes which met…
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/6]⎯
+ FAIL  test/selection-598.test.ts > #598 blocks an absent directive Skill even when the model answers selected without gaps
+AssertionError: expected [ { unit: 'implement', …(6) }, …(4) ] to deep equally contain ObjectContaining{…}
+ ❯ test/selection-598.test.ts:170:25
+    168|   expect(blocked.failure).toContain("必要 Skill 不足");
+    169|   expect(blocked.failure).toContain("任務指定的 Skill 未載入");
+    170|   expect(blocked.trace).toContainEqual(expect.objectContaining({ unit:…
+       |                         ^
+    171|   expect(blocked.failure).toContain("任務指定的 Skill 未載入（不在候選清單，來源未知）");
+    172|   // Every ref in the record names a real source or says unknown.
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/6]⎯
+ FAIL  test/selection-598.test.ts > #598 blocks an absent directive Skill even when the model answers no_match without gaps
+AssertionError: expected [ { unit: 'implement', …(6) }, …(4) ] to deep equally contain ObjectContaining{…}
+ ❯ test/selection-598.test.ts:170:25
+    168|   expect(blocked.failure).toContain("必要 Skill 不足");
+    169|   expect(blocked.failure).toContain("任務指定的 Skill 未載入");
+    170|   expect(blocked.trace).toContainEqual(expect.objectContaining({ unit:…
+       |                         ^
+    171|   expect(blocked.failure).toContain("任務指定的 Skill 未載入（不在候選清單，來源未知）");
+    172|   // Every ref in the record names a real source or says unknown.
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/6]⎯
+ FAIL  test/selection-598.test.ts > #598 blocks a released unit whose required methods did not fit the budget
+AssertionError: the given combination of arguments (undefined and string) is invalid for this assertion. You can use an array, a map, an object, a set, a string, or a weakset instead of a string
+ ❯ test/selection-598.test.ts:252:25
+    250|   const item = find("same-unit/without-skill");
+    251|   const small = await select(item, judge("strict"), { budget: 1 });
+    252|   expect(small.failure).toContain("implement / delivery / 必要 Skill 未載入…
+       |                         ^
+    253|   expect(small.failure).toContain("tests / delivery / 必要 Skill 未載入（測試，…
+    254|   const row = small.trace!.find((r) => r.unit === "implement" && r.sta…
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/6]⎯
+ FAIL  test/selection-598.test.ts > #598 accepts an equivalent method and blocks a required one that a released reply leaves out
+AssertionError: the given combination of arguments (undefined and string) is invalid for this assertion. You can use an array, a map, an object, a set, a string, or a weakset instead of a string
+ ❯ test/selection-598.test.ts:293:27
+    291|   expect(either.failure).toBeUndefined();
+    292|   const omitted = await select(item, change((answer, r) => { if (r.pur…
+    293|   expect(omitted.failure).toContain("implement / delivery / 必要 Skill 未…
+       |                           ^
+    294|   // One blocked unit is enough, and the delivered one is not blamed.
+    295|   expect(omitted.failure).not.toContain("tests / delivery");
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/6]⎯
+ FAIL  test/selection-598.test.ts > #598 rejudges a load failure when the chosen method is repaired
+AssertionError: the given combination of arguments (undefined and string) is invalid for this assertion. You can use an array, a map, an object, a set, a string, or a weakset instead of a string
+ ❯ test/selection-598.test.ts:307:26
+    305|   const portable = { ...item, skills: [] };
+    306|   const broken = await select(portable, judge("strict"));
+    307|   expect(broken.failure).toContain("implement / delivery / 必要 Skill 未載…
+       |                          ^
+    308|   expect((await select(portable, judge("strict"), { previous: broken.b…
+    309|   fs.writeFileSync(path.join(dir, "SKILL.md"), text + "Follow the meth…
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[6/6]⎯
+ Test Files  2 failed (2)
+      Tests  6 failed | 18 passed | 58 skipped (82)
+   Start at  20:59:43
+   Duration  15.75s (transform 1.08s, setup 0ms, import 1.45s, tests 17.80s, environment 0ms)

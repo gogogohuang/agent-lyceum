@@ -167,7 +167,10 @@ it.each(["selected", "no_match"] as const)("#598 blocks an absent directive Skil
   const blocked = await select(item, invoke, { explicit: ["absent"] });
   expect(blocked.failure).toContain("必要 Skill 不足");
   expect(blocked.failure).toContain("任務指定的 Skill 未載入");
-  expect(blocked.trace).toContainEqual(expect.objectContaining({ unit: "task", missing: [{ capability: "named-skill", need: "required", ref: "directive" }] }));
+  expect(blocked.trace).toContainEqual(expect.objectContaining({ unit: "task", missing: [{ capability: "named-skill", need: "required", ref: "unknown" }] }));
+  expect(blocked.failure).toContain("任務指定的 Skill 未載入（不在候選清單，來源未知）");
+  // Every ref in the record names a real source or says unknown.
+  expect(JSON.stringify(blocked.trace)).not.toContain('"directive"');
   // Unchanged inputs stay quiet. Installing the Skill anywhere is new evidence.
   const again = await select(item, invoke, { explicit: ["absent"], previous: blocked.block });
   expect([again.calls, again.block]).toEqual([0, blocked.block]);
@@ -179,13 +182,13 @@ it.each(["selected", "no_match"] as const)("#598 blocks an absent directive Skil
   fs.writeFileSync(file, text + "execute scripts/check\n");
   const undelivered = await select(item, invoke, { explicit: ["absent"], previous: blocked.block });
   expect(undelivered.calls).toBeGreaterThan(0);
-  expect(undelivered.failure).toContain("任務指定的 Skill 未載入（載入失敗）");
+  expect(undelivered.failure).toContain("任務指定的 Skill 未載入（載入失敗，來源未知）");
   const still = await select(item, invoke, { explicit: ["absent"], previous: undelivered.block });
   expect([still.calls, still.block]).toEqual([0, undelivered.block]);
   fs.writeFileSync(file, text + "Follow the method.\n");
   const small = await select(item, invoke, { explicit: ["absent"], previous: undelivered.block, budget: 1 });
   expect(small.calls).toBeGreaterThan(0);
-  expect(small.failure).toContain("任務指定的 Skill 未載入（載入失敗）");
+  expect(small.failure).toContain("任務指定的 Skill 未載入（載入失敗，來源未知）");
   expect((await select(item, invoke, { explicit: ["absent"], previous: small.block, budget: 1 })).calls).toBe(0);
   const delivered = await select(item, invoke, { explicit: ["absent"], previous: small.block });
   expect(delivered.failure).toBeUndefined();
@@ -241,6 +244,73 @@ it("#598 keeps one block when a chosen directive Skill waits on another missing 
   expect([again.calls, again.block]).toEqual([0, out.block]);
   const evidence = await select({ ...item, supplement: "已取得匯出檔" }, judge("strict"), { explicit, previous: out.block });
   expect(evidence.calls).toBeGreaterThan(0);
+});
+
+it("#598 blocks a released unit whose required methods did not fit the budget", async () => {
+  const item = find("same-unit/without-skill");
+  const small = await select(item, judge("strict"), { budget: 1 });
+  expect(small.failure).toContain("implement / delivery / 必要 Skill 未載入（實作，載入失敗，來源 s6）");
+  expect(small.failure).toContain("tests / delivery / 必要 Skill 未載入（測試，載入失敗，來源 s6）");
+  const row = small.trace!.find((r) => r.unit === "implement" && r.stage === "delivery")!;
+  expect(row).toMatchObject({ outcome: "insufficient", missing: [{ capability: "implementation", need: "required", ref: "s6" }] });
+  // Unchanged inputs stay quiet. A budget that fits, or the methods already in the prompt, are new evidence.
+  const again = await select(item, judge("strict"), { budget: 1, previous: small.block });
+  expect([again.calls, again.block]).toEqual([0, small.block]);
+  const fits = await select(item, judge("strict"), { previous: small.block });
+  expect(fits.failure).toBeUndefined();
+  expect(fits.sources.map((s) => s.id).sort()).toEqual(["skill:implementation", "skill:regression-test"]);
+  const present = await select(item, judge("strict"), { budget: 1, previous: small.block, loaded: ["implementation", "regression-test"] });
+  expect(present.calls).toBeGreaterThan(0);
+  expect(present.failure).toBeUndefined();
+  // Not applicable only where the contract denies the bundled method's action.
+  const denied = await select(item, judge("strict"), { budget: 1, deny: ["write-test"] });
+  expect(denied.failure).toContain("implement / delivery");
+  expect(denied.failure).not.toContain("tests / delivery");
+  expect((await select(item, judge("strict"), { budget: 1, deny: ["write-product", "write-test"] })).failure).toBeUndefined();
+  // Team keeps its check after the call.
+  expect((await select(item, judge("strict"), { budget: 1, team: true })).failure).toBeUndefined();
+});
+
+it("#598 accepts an equivalent method and blocks a required one that a released reply leaves out", async () => {
+  const item = find("same-unit/without-skill");
+  // Regroup the bundled methods as alternatives for one need, or drop the pick from a releasable reply.
+  type Reply = { groups: { mode: string; ids: string[] }[]; selected: string[] };
+  const change = (edit: (answer: Reply, r: Parameters<SemanticInvoker>[0]) => void): SemanticInvoker => async (r) => {
+    const reply = await judge("strict")(r);
+    const answer = structuredClone(reply.answer) as Reply;
+    if (!r.sources.some((s) => s.text === data.targets.tests.text)) edit(answer, r);
+    return { ...reply, answer };
+  };
+  const review = (r: Parameters<SemanticInvoker>[0]) => r.candidates.find((c) => c.description.startsWith("Review code"))?.id;
+  const alternatives = change((answer, r) => {
+    const id = review(r);
+    if (!id || r.purpose !== "evaluate") return;
+    answer.groups = answer.groups.filter((g) => !g.ids.includes(id));
+    answer.groups.find((g) => g.mode === "required")!.ids.push(id);
+  });
+  const either = await select(item, alternatives, { budget: 1, loaded: ["change-review", "regression-test"] });
+  expect(either.failure).toBeUndefined();
+  const omitted = await select(item, change((answer, r) => { if (r.purpose === "select" && answer.selected.length) answer.selected = []; }));
+  expect(omitted.failure).toContain("implement / delivery / 必要 Skill 未載入（實作，未被選取，來源 s6）");
+  // One blocked unit is enough, and the delivered one is not blamed.
+  expect(omitted.failure).not.toContain("tests / delivery");
+});
+
+it("#598 rejudges a load failure when the chosen method is repaired", async () => {
+  const item = find("same-unit/with-skill");
+  // Chosen from another runtime's inventory, where an unverified dependency stops delivery.
+  const dir = path.join(home, ".claude/skills/config-migration-docs");
+  fs.mkdirSync(dir, { recursive: true });
+  const text = "---\nname: config-migration-docs\ndescription: " + data.skills["config-migration-docs"] + "\nlyceum: {portable: true}\n---\n";
+  fs.writeFileSync(path.join(dir, "SKILL.md"), text + "execute scripts/check\n");
+  const portable = { ...item, skills: [] };
+  const broken = await select(portable, judge("strict"));
+  expect(broken.failure).toContain("implement / delivery / 必要 Skill 未載入（實作，載入失敗");
+  expect((await select(portable, judge("strict"), { previous: broken.block })).calls).toBe(0);
+  fs.writeFileSync(path.join(dir, "SKILL.md"), text + "Follow the method.\n");
+  const repaired = await select(portable, judge("strict"), { previous: broken.block });
+  expect(repaired.calls).toBeGreaterThan(0);
+  expect(repaired.failure).toBeUndefined();
 });
 
 it("#598 rejudges a block from older rules once, then stays quiet while nothing changed", async () => {

@@ -5,7 +5,7 @@ import { maskCredentials } from "./redaction.js";
 import { readRegularFileCappedNoFollow } from "./fs-util.js";
 import { digestOf } from "./review-evidence.js";
 import type { RunState, VerifyRecord } from "./run-store.js";
-import { blockingGaps, selectionOutcome, type MissingCapability, type SemanticSnapshot, type SemanticResult } from "./semantic-contract.js";
+import { blockingGaps, selectionOutcome, type MissingCapability, type SemanticNeed, type SemanticSnapshot, type SemanticResult } from "./semantic-contract.js";
 
 type Unit = Omit<SemanticSnapshot, "candidates">;
 
@@ -94,12 +94,31 @@ function blockReason(unknown: boolean, basis = "", gaps: Parameters<typeof gapDe
   return reason + (gaps.length || basis === "missing-capability" ? gapDetail(gaps) : "");
 }
 
-/** A directive names its Skill outside the semantic sources, so it has no unit and no source ref. */
+const causes = { missing: "不在候選清單", unselected: "未被選取", failed: "載入失敗" };
+const kinds: Record<SemanticNeed["kind"], MissingCapability["capability"]> = {
+  change: "implementation", test: "testing", verify: "verification", review: "review",
+  investigate: "investigation", document: "documentation", other: "other",
+};
+const safeUnit = (unit: string | undefined) =>
+  unit && maskCredentials(unit) === unit && /^[\w.-]{1,64}$/.test(unit) ? unit : unit ? digestOf(unit).slice(0,12) : "unknown";
+
+/** A directive names its Skill outside the semantic sources, so it has no unit and its source is unknown. */
 export const directiveGap = (cause: "missing" | "unselected" | "failed") => ({
   unit: "task", stage: "delivery", outcome: "insufficient" as const,
-  reason: "任務指定的 Skill 未載入（" + { missing: "不在候選清單", unselected: "未被選取", failed: "載入失敗" }[cause] + "）",
-  missing: [{ capability: "named-skill" as const, need: "required" as const, ref: "directive" }],
+  reason: "任務指定的 Skill 未載入（" + causes[cause] + "，來源未知）",
+  missing: [{ capability: "named-skill" as const, need: "required" as const, ref: "unknown" }],
 });
+
+/** A method that the evaluation requires for one unit but that is not in the prompt. */
+export function requiredGap(unit: string, cause: "unselected" | "failed", need: SemanticNeed | null | undefined) {
+  const capability = need ? kinds[need.kind] : "other";
+  const ref = need?.ref ?? "unknown";
+  return {
+    unit: safeUnit(unit), stage: "delivery", outcome: "insufficient" as const,
+    reason: "必要 Skill 未載入（" + [need ? capabilities[capability] : "能力未知", causes[cause], need ? "來源 " + ref : "來源未知"].join("，") + "）",
+    missing: [{ capability, need: "required" as const, ref }],
+  };
+}
 
 export function selectionTrace(units: readonly Unit[], results: SemanticResult[], stages: {stage: string}[]) {
   const rows: SemanticResult[] = results.length ? results : Array.from({length: units.length || 1}, () =>
@@ -117,7 +136,7 @@ export function selectionTrace(units: readonly Unit[], results: SemanticResult[]
       : undefined;
     const fallback = !results.length ? units[i] : units.length === 1 ? units[0] : undefined;
     const unit = b?.unitId ?? fallback?.unitId;
-    return { unit: unit && maskCredentials(unit) === unit && /^[\w.-]{1,64}$/.test(unit) ? unit : unit ? digestOf(unit).slice(0,12) : "unknown",
+    return { unit: safeUnit(unit),
       stage: stages[i]?.stage ?? "snapshot", outcome, reason, revision: b?.revision ?? fallback?.revision,
       sources: b?.sources.map(s => ({ ref:s.ref, kind:s.kind, digest:s.digest, identity:digestOf([s.id,s.version]) })) ??
         fallback?.sources.map(s => ({ kind:s.kind, identity:digestOf([s.id,s.version]) })),

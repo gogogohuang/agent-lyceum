@@ -1,5 +1,5 @@
 
-import {script,claimFor} from "./semantic-fixture.js";
+import {requests,script,claimFor} from "./semantic-fixture.js";
 vi.mock("../src/semantic-invoker.js",()=>import("./semantic-fixture.js"));
 import { idIn } from "./instances-harness.js";
 import { setFaultHook } from "../src/message-store.js";
@@ -412,23 +412,36 @@ it.each(["clean", "blocked", "resume"])(
   20000,
 );
 
-it("does not infer the expected method from budget or explicit delivery", async () => {
+it("pauses Solo before the call when the budget leaves out the required method", async () => {
   const { options, task, prompts } = fixture(
     "---\nskills: [regression-test]\n---\n" + document(),
   );
   const agent = options.project.agents["fe-member"]!;
   Object.assign(agent, { runtime: "codex" });
   options.project.dispatcher.max_optional_bytes = 0;
-  await runTeam({ ...options, task, soloAgent: "fe-member" });
+  const result = await runTeam({ ...options, task, soloAgent: "fe-member" });
+  expect(result.endReason).toBe("paused");
+  expect(prompts).toEqual([]);
+  // Neither the budget nor the prohibited directive changes which method is expected.
+  const issue = loadRunState(options.runDir).skill_issue;
+  expect(issue).toContain("u / delivery / 必要 Skill 未載入（實作，載入失敗，來源 s0）");
+  expect(issue).not.toContain("任務指定的 Skill");
+  // #575: resuming with nothing changed stays paused without another model call.
+  const asked = requests.length;
+  await runTeam({ ...options, resume: loadRunState(options.runDir) });
+  expect([requests.length, prompts.length]).toEqual([asked, 0]);
+  // With room for it, the same assignment expects the same methods and runs.
+  options.project.dispatcher.max_optional_bytes = 16384;
+  await runTeam({ ...options, resume: loadRunState(options.runDir) });
   const row = readContextCalls(options.runDir).rows[0]!;
+  expect(prompts[0]).toContain('<skill name="implementation"');
   expect(prompts[0]).not.toContain('<skill name="regression-test"');
-  expect(prompts[0]).not.toContain('<skill name="implementation"');
   expect(row.skill_tasks?.at(-1)?.assessment).toEqual(
     expect.arrayContaining([
       expect.objectContaining({
         mode: "required",
         ids: ["skill:implementation"],
-        result: "missed",
+        result: "satisfied",
       }),
       expect.objectContaining({
         mode: "forbidden",

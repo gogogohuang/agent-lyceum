@@ -1,4 +1,4 @@
-import { directiveGap, selectionTrace } from "./solo-selection.js";
+import { directiveGap, requiredGap, selectionTrace } from "./solo-selection.js";
 import { writeAction, type SelectionRetry } from "./intent-runtime.js";
 import type { IntentSession } from "./intent-session.js";
 import { selectionOutcome, type SemanticSnapshot } from "./semantic-contract.js";
@@ -12,9 +12,9 @@ export async function semanticSkills(
   units: readonly Omit<SemanticSnapshot, "candidates">[],
   options: Parameters<typeof createSemanticInvoker>[0],
   solo?: { round: number; previous?: string; issue?: string },
-): Promise<ReturnType<typeof runtimeSkills> & { failure?: string; summary: string; block?: string; trace?: (ReturnType<typeof selectionTrace>[number] | ReturnType<typeof directiveGap>)[] }> {
+): Promise<ReturnType<typeof runtimeSkills> & { failure?: string; summary: string; block?: string; trace?: (ReturnType<typeof selectionTrace>[number] | ReturnType<typeof directiveGap> | ReturnType<typeof requiredGap>)[] }> {
   session.assertCurrent();
-  const retry: SelectionRetry | undefined = solo && { previous: solo.previous, model: options.model, budget: input.budget };
+  const retry: SelectionRetry | undefined = solo && { previous: solo.previous, model: options.model, budget: input.budget, loaded: input.loaded };
   const auto = await semanticRuntimeSkills(input, units, createSemanticInvoker(options), session.priorEvaluations(), retry);
   session.assertCurrent();
   if (retry?.key && retry.previous === retry.key && !auto.results.length) {
@@ -36,15 +36,33 @@ export async function semanticSkills(
   const chosen = (outcome: string) => new Set([...final.values()].filter(r => selectionOutcome(r) === outcome)
     .flatMap(r => r.selection?.selected.flatMap(id => r.binding?.candidates[Number(id.slice(1))]?.name ?? []) ?? []));
   const attempted = chosen("selected"), held = chosen("insufficient");
-  const waived = (name: string) => {
+  const denied = (name: string, origin: string | undefined) => {
     const action = writeAction(name);
-    return !!action && retry?.directives?.get(name) === "builtin" && session.root.intent.contract.deny.includes(action);
+    return !!action && origin === "builtin" && session.root.intent.contract.deny.includes(action);
   };
-  const undelivered = absent.some(name => attempted.has(name));
+  const waived = (name: string) => denied(name, retry?.directives?.get(name));
   // A Skill held back by another gap was never tried. That gap is the cause, not the Skill.
   const directives = [...new Set(!solo || !auto.results.length ? [] : absent.filter(name => !waived(name) && (attempted.has(name) || !held.has(name)))
     .map(name => attempted.has(name) ? "failed" as const : retry?.directives?.has(name) ? "unselected" as const : "missing" as const))].map(directiveGap);
-  const mandated = directives.length > 0 || (!solo && absent.length > 0 &&
+  // The same holds for a method that the evaluation requires, by the rule of skillDelivery. An
+  // equivalent in the group is enough. A unit held by another gap never tried its methods. A plain
+  // reply that omits one stays with the check after the call, a released insufficient does not.
+  const present = new Set([...input.loaded, ...auto.sources.map(s => s.id.slice(6))].map(name => "skill:" + name));
+  const required = !solo ? [] : [...final.values()].flatMap(r => {
+    const outcome = selectionOutcome(r);
+    const plan = plans[auto.results.indexOf(r)];
+    if (r.gap || !plan || outcome === "insufficient" || outcome === "unknown") return [];
+    const picked = new Set(r.selection?.selected.map(id => "skill:" + r.binding?.candidates[Number(id.slice(1))]?.name));
+    return plan.groups.flatMap((group, i) => {
+      if (!unmet(group, present) || group.ids.every(id => denied(id.slice(6), r.binding?.candidates.find(c => "skill:" + c.name === id)?.scope))) return [];
+      const failed = group.ids.some(id => picked.has(id));
+      return failed || r.selection?.outcome === "insufficient"
+        ? [{ failed, gap: requiredGap(r.binding?.unitId ?? "", failed ? "failed" : "unselected", plan.semantic?.needs?.[i]) }] : [];
+    });
+  });
+  const undelivered = absent.some(name => attempted.has(name)) || required.some(r => r.failed);
+  const deliveries = [...directives, ...required.map(r => r.gap)];
+  const mandated = deliveries.length > 0 || (!solo && absent.length > 0 &&
     [...final.values()].some(r => r.selection?.outcome === "insufficient" && selectionOutcome(r) !== "insufficient"));
   const insufficient = mandated || [...final.values()].some(r => selectionOutcome(r) === "insufficient");
   let summary = failure ?? (insufficient ? "未載入 Skill（必要 Skill 不足）"
@@ -57,10 +75,10 @@ export async function semanticSkills(
   if (solo && trace) {
     const blocked = trace.filter((row, i) => row.reason && (row.outcome !== "insufficient" || [...final.values()].includes(auto.results[i]!)));
     summary += " · 第 " + solo.round + " 輪 · " + ([...blocked.map(row =>
-      [row.unit, row.stage, row.reason].join(" / ")), ...directives.map(d => d.reason)].join("、") || "來源快照缺失或無效");
+      [row.unit, row.stage, row.reason].join(" / ")), ...directives.map(d => d.reason), ...required.map(({ gap: g }) => [g.unit, g.stage, g.reason].join(" / "))].join("、") || "來源快照缺失或無效");
   }
   return {
-    trace: trace && [...trace, ...directives],
+    trace: trace && [...trace, ...deliveries],
     block: !auto.results.some(r => r.gap) && (insufficient || gap) ? undelivered ? retry?.deliveryKey : retry?.key : undefined,
     failure: failure || insufficient ? summary : undefined, summary,
     sources: auto.sources,
@@ -76,6 +94,9 @@ export async function semanticSkills(
     ],
   };
 }
+
+const unmet = (group: ReturnType<typeof semanticExpectation>["groups"][number], loaded: ReadonlySet<string>) =>
+  group.mode === "required" && !group.ids.some(id => loaded.has(id));
 
 // Check what reached the adapter, including substitutions within a required group.
 // Selection alone isn't proof that a skill survived prompt construction.
@@ -93,8 +114,7 @@ export function skillDelivery(
     final.set(b ? JSON.stringify([b.taskId, b.unitId]) : index, plan);
   });
   const missing = explicit.some(name => !loaded.includes("skill:" + name)) ||
-    [...final.values()].some(plan => plan.groups.some(group =>
-      group.mode === "required" && !group.ids.some(id => loaded.includes(id))));
+    [...final.values()].some(plan => plan.groups.some(group => unmet(group, new Set(loaded))));
   const issue = missing ? row ? "未載入 Skill（必要 Skill 未載入）" : "未載入 Skill（缺少必要 Skill 載入紀錄）" : undefined;
   return { loaded, issue };
 }

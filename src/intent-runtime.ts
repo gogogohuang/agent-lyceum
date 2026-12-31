@@ -47,12 +47,13 @@ export function writeAction(name: string) {
 }
 
 /** Solo recovery state for one selection. key pins the judged inputs. deliveryKey also pins what
- * decides whether a chosen directive Skill loads, so a repair is new evidence. directives maps
- * each directive Skill that some inventory offers to its origin. */
+ * decides whether a chosen Skill loads, so a repair is new evidence. loaded lists the Skills
+ * already in the prompt. directives maps each directive Skill that some inventory offers to its origin. */
 export interface SelectionRetry {
   previous?: string;
   model?: string;
   budget: number;
+  loaded?: ReadonlySet<string>;
   key?: string;
   deliveryKey?: string;
   directives?: Map<string, string | undefined>;
@@ -252,16 +253,17 @@ export async function prepareSemanticMethods(
   const fingerprint = (...repair: unknown[]) => inventories.size + ":" + sha256Of(JSON.stringify([
     SELECTION_RULES, retry?.model, units.map(({ cutoff: _time, sources, ...u }) => [u, sources.map(({at: _at, ...source}) => source)]),
     [...inventories].map(([stage, headers]) => [stage, headers.map(h => [h.name, h.summary, h.origin, h.scope])]),
+    [...new Set([...explicit, ...prefix.map(h => h.name)])].filter(name => retry?.loaded?.has(name)).sort(),
     ...repair,
   ]));
-  const deliveryFingerprint = () => fingerprint(retry?.budget, explicit.map((name) => {
-    const header = prefix.find((h) => h.name === name);
-    const read = header && readRegularFileCappedNoFollow(header.file, 1024 * 1024);
-    return [name, read?.ok ? sha256Of(read.buf.toString("latin1")) : null];
+  // The choice is unknown on resume, so cover every offered file. Only a digest is kept.
+  const deliveryFingerprint = () => fingerprint(retry?.budget, explicit, prefix.map((header) => {
+    const read = readRegularFileCappedNoFollow(header.file, 1024 * 1024);
+    return [header.name, read.ok ? sha256Of(read.buf.toString("latin1")) : null];
   }));
   if (retry?.previous) {
     for (const stage of order.slice(0, Number(retry.previous.split(":")[0]))) inventory(stage);
-    if (retry.previous === fingerprint() || (explicit.length && retry.previous === deliveryFingerprint())) {
+    if (retry.previous === fingerprint() || retry.previous === deliveryFingerprint()) {
       retry.key = retry.previous;
       return { results, plans, stages, roots, chosen };
     }
