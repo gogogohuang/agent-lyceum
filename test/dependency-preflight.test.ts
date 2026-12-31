@@ -102,7 +102,9 @@ it("skips preflight without commands", async () => {
   expect(loadRunState(opts.runDir).notes?.join(" ") ?? "").not.toContain("preflight");
 });
 
-it("skips missing dependencies for a read-only Host Intent", async () => {
+const reviewHeader = `---\nreview_base: ${"a".repeat(40)}\nreview_head: ${"b".repeat(40)}\n---\n`;
+
+it.each(["", reviewHeader])("skips missing dependencies for a read-only Host Intent (case %#)", async header => {
   const request = "Review only";
   const limits = { revision: 1, readOnly: true, deny: ["write-product", "write-test"] };
   const source = { id: "user", version: "turn-1" };
@@ -111,17 +113,21 @@ it("skips missing dependencies for a read-only Host Intent", async () => {
     units: [{ id: "inspect", sourceId: "user", role: "fe-member", phase: "design", action: "read", pathIds: [], capabilities: [] }] };
   const intent = { request, contract, clarifications: [], assumptions: [], sources: ["user"],
     allow: [], exclude: [], criteria: [{ id: "inspect", expected: request }] };
-  const opts = fixture({}, ["# Review", "## Intent", JSON.stringify(intent), "## Intent Authority", JSON.stringify(authority)].join("\n"));
+  const opts = fixture({}, header + ["# Review", "## Intent", JSON.stringify(intent), "## Intent Authority", JSON.stringify(authority)].join("\n"));
   await runTeam(opts);
   expect(opts.invoker).toHaveBeenCalledTimes(1);
   expect(loadRunState(opts.runDir).notes?.join(" ") ?? "").not.toContain("preflight");
 });
 
-it("does not block a Solo review target even without a Host contract", async () => {
-  const opts = fixture({}, `---\nreview_base: ${"a".repeat(40)}\nreview_head: ${"b".repeat(40)}\n---\nReview only`);
-  await runTeam(opts);
-  expect(opts.invoker).toHaveBeenCalledTimes(1);
-  expect(loadRunState(opts.runDir).notes?.join(" ") ?? "").not.toContain("preflight");
+it("SAFE2 blocks missing dependencies with PR frontmatter alone and no Host contract", async () => {
+  const opts = fixture({}, reviewHeader + "Review only");
+  const result = await runTeam(opts);
+  expect(result).toMatchObject({ outcome: "blocked", rounds: 0 });
+  expect(result.outcomeNote).toContain("node_modules missing");
+  const state = loadRunState(opts.runDir);
+  expect(state.review_target).toMatchObject({ base: "a".repeat(40), head: "b".repeat(40) });
+  expect(state.wakes).toEqual([]);
+  expect(opts.invoker).not.toHaveBeenCalled();
 });
 
 it("blocks missing web react with zero wakes and resumes after repair", async () => {
