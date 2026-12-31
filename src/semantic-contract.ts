@@ -179,7 +179,7 @@ export const evaluationReply = legacyReply
   .refine((r) => r.groups.every((g) => g.mode === "required" || (!g.need && !g.requirement)));
 /** Bump when the select instructions or selectionOutcome change what blocks. A block
  * recorded under other rules is then judged again instead of being replayed. */
-export const SELECTION_RULES = 2;
+export const SELECTION_RULES = 3;
 const nativeWork = ["implementation", "testing", "documentation", "verification", "investigation", "review"] as const;
 /** A closed vocabulary. Diagnostics may persist it, unlike the model's explanation. */
 export const missingCapability = z.strictObject({
@@ -297,14 +297,15 @@ export function blockingGaps({ selection, binding }: Pick<SemanticResult, "selec
   return (missingCapabilities(selection) ?? []).filter((gap) => !coveredNatively(gap, binding));
 }
 /** The outcome that decides expansion, delivery and blocking. The model classifies each gap,
- * this rule decides. Without details an insufficient reply stays insufficient. */
+ * this rule decides. An insufficient reply is released only when it names a capability as its
+ * sole reason and the agent covers every gap. Missing evidence or details keep blocking. */
 export function selectionOutcome(
   result: Pick<SemanticResult, "selection" | "binding">,
 ): SemanticSelection["outcome"] | undefined {
   const s = result.selection;
   if (!s || !missingCapabilities(s)?.length || s.outcome === "unknown") return s?.outcome;
   if (blockingGaps(result).length) return "insufficient";
-  if (s.outcome !== "insufficient") return s.outcome;
+  if (s.outcome !== "insufficient" || s.basis !== "missing-capability") return s.outcome;
   return s.selected.length ? "selected" : "no_match";
 }
 

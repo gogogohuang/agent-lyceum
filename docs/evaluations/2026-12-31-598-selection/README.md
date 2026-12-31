@@ -84,4 +84,12 @@ node scripts/real-runtime/selection-598.mjs --runtime codex --runs 5 --allow-mod
 SELECTION_598_REPORT=1 npx vitest run test/selection-598.test.ts
 ```
 
-`before.txt` 是修改 `src` 前的輸出（11 項中 7 項失敗），`after.txt` 是修改後的輸出（12 項通過）。修改後新增了重播腳本的測試與一項斷言，並以最終測試檔在 9c36dd14 重跑，逐組次數與 `before.txt` 相同。
+`before.txt` 是修改 `src` 前的輸出（11 項中 7 項失敗），`after.txt` 是目前版本的輸出（15 項通過）。首次修正後曾以當時的測試檔在 9c36dd14 重跑，逐組次數與 `before.txt` 相同。之後判定者、案例與預期值都沒有修改。
+
+## 獨審第 1 輪修正
+
+`review-1-before.txt` 是依獨審意見補測、尚未修改 `src` 時的輸出（58 項中 5 項失敗）。修正後逐組次數不變。
+
+- 任務指令指定的 Skill 不在任何候選，或選到卻無法載入時，Solo 一律阻擋，不受模型回覆影響。
+- 只有理由是 `missing-capability` 且缺口都能自行完成的 `insufficient` 才放行。缺需求、確認或驗證證據時維持阻擋。
+- `unknown` 回覆也會列出已定位的缺口。

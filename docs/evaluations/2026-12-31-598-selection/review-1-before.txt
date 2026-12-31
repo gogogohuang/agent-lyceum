@@ -1,0 +1,108 @@
+$ npx vitest run test/selection-598.test.ts test/semantic-contract.test.ts test/solo-selection.test.ts test/semantic-selection.test.ts
+# src: 8318250f，獨審第 1 輪意見修正前。已移除絕對路徑與 sandbox 的 git 快取訊息。
+ RUN  v4.1.12 .
+ ❯ test/semantic-contract.test.ts (14 tests | 1 failed) 37ms
+   × #598 decides from classified gaps and keeps older replies readable 3ms
+ ❯ test/solo-selection.test.ts (5 tests | 1 failed) 11ms
+   × #598 keeps located gaps on unknown replies and the evidence reason beside them 3ms
+ ❯ test/selection-598.test.ts (14 tests | 3 failed) 10725ms
+   × #598 never releases a gap that native work cannot cover or an instruction does not ground 15ms
+   × #598 blocks an absent directive Skill even when the model answers selected without gaps 6ms
+   × #598 blocks an absent directive Skill even when the model answers no_match without gaps 4ms
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 5 ⎯⎯⎯⎯⎯⎯⎯
+ FAIL  test/selection-598.test.ts > #598 never releases a gap that native work cannot cover or an instruction does not ground
+AssertionError: expected '未載入 Skill（必要 Skill 不足） · 第 1 輪 · 任務指定…' to contain '任務指定的 Skill 未載入'
+Expected: "任務指定的 Skill 未載入"
+Received: "未載入 Skill（必要 Skill 不足） · 第 1 輪 · 任務指定的 Skill 無法載入"
+ ❯ test/selection-598.test.ts:153:23
+    151|   const out = await select(find("same-unit/without-skill"), judge("str…
+    152|   expect(out.failure).toContain("必要 Skill 不足");
+    153|   expect(out.failure).toContain("任務指定的 Skill 未載入");
+       |                       ^
+    154| });
+    155|
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/5]⎯
+ FAIL  test/selection-598.test.ts > #598 blocks an absent directive Skill even when the model answers selected without gaps
+ FAIL  test/selection-598.test.ts > #598 blocks an absent directive Skill even when the model answers no_match without gaps
+AssertionError: the given combination of arguments (undefined and string) is invalid for this assertion. You can use an array, a map, an object, a set, a string, or a weakset instead of a string
+ ❯ test/selection-598.test.ts:166:27
+    164|   expect((await select(item, invoke)).failure).toBeUndefined();
+    165|   const blocked = await select(item, invoke, { explicit: ["absent"] });
+    166|   expect(blocked.failure).toContain("必要 Skill 不足");
+       |                           ^
+    167|   expect(blocked.failure).toContain("任務指定的 Skill 未載入");
+    168|   expect(blocked.trace).toContainEqual(expect.objectContaining({ unit:…
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/5]⎯
+ FAIL  test/semantic-contract.test.ts > #598 decides from classified gaps and keeps older replies readable
+AssertionError: expected 'selected' to be 'insufficient' // Object.is equality
+Expected: "insufficient"
+Received: "selected"
+ ❯ test/semantic-contract.test.ts:313:65
+    311|   // Unresolved evidence is a separate reason to stop. Native work doe…
+    312|   for (const basis of ["missing-verification", "missing-confirmation",…
+    313|     expect(await decide({ ...partial, basis, missing: [gap] })).toBe("…
+       |                                                                 ^
+    314|   // No details, a mandatory or doubtful gap, special abilities and ev…
+    315|   expect(await decide({ ...partial, missing: [] })).toBe("insufficient…
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/5]⎯
+ FAIL  test/solo-selection.test.ts > #598 keeps located gaps on unknown replies and the evidence reason beside them
+AssertionError: expected [ …(5) ] to deeply equal [ [ 'unknown', …(2) ], …(4) ]
+- Expected
++ Received
+@@ -1,36 +1,24 @@
+  [
+    [
+      "unknown",
+-     "必要能力不足（專門知識，必要性未知，來源 s8）",
+-     [
+-       {
+-         "capability": "domain-expertise",
+-         "need": "unknown",
+-         "ref": "s8",
+-       },
+-     ],
++     "必要能力不足",
++     undefined,
+    ],
+    [
+      "unknown",
+-     "必要能力不足（缺少的能力與來源未知）",
+-     "unknown",
++     "必要能力不足",
++     undefined,
+    ],
+    [
+      "unknown",
+-     "證據不足，具體原因未知（專門知識，必要性未知，來源 s8）",
+-     [
+-       {
+-         "capability": "domain-expertise",
+-         "need": "unknown",
+-         "ref": "s8",
+-       },
++     "證據不足，具體原因未知",
++     undefined,
+    ],
+-   ],
+    [
+      "insufficient",
+-     "證據不足，缺驗證結果（專門知識，必要性未知，來源 s8）",
++     "必要能力不足（專門知識，必要性未知，來源 s8）",
+      [
+        {
+          "capability": "domain-expertise",
+          "need": "unknown",
+          "ref": "s8",
+ ❯ test/solo-selection.test.ts:88:61
+     86|   const located = [{ capability: "domain-expertise", need: "unknown", …
+     87|   const detail = "（專門知識，必要性未知，來源 s8）";
+     88|   expect(rows.map((r) => [r.outcome, r.reason, r.missing])).toEqual([
+       |                                                             ^
+     89|     ["unknown", "必要能力不足" + detail, located],
+     90|     ["unknown", "必要能力不足（缺少的能力與來源未知）", "unknown"],
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/5]⎯
+ Test Files  3 failed | 1 passed (4)
+      Tests  5 failed | 53 passed (58)
+   Start at  20:08:44
+   Duration  11.37s (transform 783ms, setup 0ms, import 1.24s, tests 10.87s, environment 0ms)
+exit 1

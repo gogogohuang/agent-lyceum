@@ -305,9 +305,12 @@ it("#598 decides from classified gaps and keeps older replies readable", async (
     const r = await decideSemantics(raw, mock(plan, { ...choice, ...fields }));
     return r.gap ?? selectionOutcome(r);
   };
-  const partial = { outcome: "insufficient", selected: ["c0"] };
+  const partial = { outcome: "insufficient", selected: ["c0"], basis: "missing-capability" };
   expect(await decide({ ...partial, missing: [gap] })).toBe("selected");
-  expect(await decide({ outcome: "insufficient", selected: [], missing: [gap] })).toBe("no_match");
+  expect(await decide({ ...partial, selected: [], missing: [gap] })).toBe("no_match");
+  // Unresolved evidence is a separate reason to stop. Native work does not answer it.
+  for (const basis of ["missing-verification", "missing-confirmation", "missing-requirements", "unknown", "PRIVATE"])
+    expect(await decide({ ...partial, basis, missing: [gap] })).toBe("insufficient");
   // No details, a mandatory or doubtful gap, special abilities and evidence-only claims all keep blocking.
   expect(await decide({ ...partial, missing: [] })).toBe("insufficient");
   expect(await decide({ outcome: "insufficient", selected: [] })).toBe("insufficient");

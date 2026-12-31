@@ -150,7 +150,55 @@ it("#598 never releases a gap that native work cannot cover or an instruction do
   // A Skill named by the task directive is mandatory whatever the model says.
   const out = await select(find("same-unit/without-skill"), judge("strict"), { explicit: ["absent"] });
   expect(out.failure).toContain("必要 Skill 不足");
-  expect(out.failure).toContain("任務指定的 Skill 無法載入");
+  expect(out.failure).toContain("任務指定的 Skill 未載入");
+});
+
+it.each(["selected", "no_match"] as const)("#598 blocks an absent directive Skill even when the model answers %s without gaps", async (outcome) => {
+  const item = find("same-unit/without-skill");
+  const invoke: SemanticInvoker = async (r) => {
+    if (r.purpose === "evaluate") return judge("strict")(r);
+    const ids = r.candidates.filter((c) => c.description === "mandatory method" ||
+      (outcome === "selected" && /^(Implement features|Write regression)/.test(c.description))).map((c) => c.id);
+    return receipt({ purpose: "select", outcome: ids.length ? "selected" : "no_match", selected: ids, deferred: [], basis: "fixed", cites: ["s0"], missing: [] });
+  };
+  expect((await select(item, invoke)).failure).toBeUndefined();
+  const blocked = await select(item, invoke, { explicit: ["absent"] });
+  expect(blocked.failure).toContain("必要 Skill 不足");
+  expect(blocked.failure).toContain("任務指定的 Skill 未載入");
+  expect(blocked.trace).toContainEqual(expect.objectContaining({ unit: "task", missing: [{ capability: "named-skill", need: "required", ref: "directive" }] }));
+  // Unchanged inputs stay quiet. Installing the Skill anywhere is new evidence.
+  const again = await select(item, invoke, { explicit: ["absent"], previous: blocked.block });
+  expect([again.calls, again.block]).toEqual([0, blocked.block]);
+  const dir = path.join(home, ".claude/skills/absent");
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, "SKILL.md");
+  const text = "---\nname: absent\ndescription: mandatory method\nlyceum: {portable: true}\n---\n";
+  // Chosen but undeliverable: the body can change without changing the inventory, so never pin this block.
+  fs.writeFileSync(file, text + "execute scripts/check\n");
+  const undelivered = await select(item, invoke, { explicit: ["absent"], previous: blocked.block });
+  expect(undelivered.calls).toBeGreaterThan(0);
+  expect(undelivered.failure).toContain("任務指定的 Skill 未載入");
+  expect(undelivered.block).toBeUndefined();
+  fs.writeFileSync(file, text + "Follow the method.\n");
+  const delivered = await select(item, invoke, { explicit: ["absent"] });
+  expect(delivered.failure).toBeUndefined();
+  expect(delivered.sources.map((s) => s.id)).toContain("skill:absent");
+});
+
+it("#598 offers a directive Skill from a later inventory and leaves an inapplicable one to the delivery check", async () => {
+  const item = find("same-unit/with-skill");
+  const pick = (match: RegExp): SemanticInvoker => async (r) => {
+    if (r.purpose === "evaluate") return judge("strict")(r);
+    const ids = r.candidates.filter((c) => match.test(c.description)).map((c) => c.id);
+    return receipt({ purpose: "select", outcome: ids.length ? "selected" : "no_match", selected: ids, deferred: [], basis: "fixed", cites: ["s0"], missing: [] });
+  };
+  // The project Skill satisfies the local stage before the bundled one is seen.
+  const found = await select(item, pick(/^(Migrate project|Write regression)/), { explicit: ["regression-test"] });
+  expect(found.failure).toBeUndefined();
+  expect(found.sources.map((s) => s.id).sort()).toEqual(["skill:config-migration-docs", "skill:regression-test"]);
+  const declined = await select(item, pick(/^Migrate project/), { explicit: ["regression-test"] });
+  expect(declined.failure).toBeUndefined();
+  expect(declined.notes).toContain("required skill unavailable: regression-test");
 });
 
 it("#598 rejudges a block from older rules once, then stays quiet while nothing changed", async () => {

@@ -287,10 +287,14 @@ export async function prepareSemanticMethods(
         const header = headers[index]!;
         return [header.name, { header, version: candidates[index]!.version }];
       });
-      if (outcome !== "no_match" && outcome !== "insufficient" && choice?.outcome !== "insufficient") break;
+      // For Solo, a success must not hide a directive Skill that a later inventory may offer.
+      const unseen = !!retry && outcome === "selected" && explicit.some((name) => !headers.some((h) => h.name === name));
+      if (outcome !== "no_match" && outcome !== "insufficient" && choice?.outcome !== "insufficient" && !unseen) break;
     }
     for (const [name, pick] of picks) chosen.set(name, pick);
   }
+  // An absent directive Skill may be installed at any stage, so bind them all.
+  if (retry && explicit.some((name) => !chosen.has(name))) order.forEach(inventory);
   if (retry && inventories.size) retry.key = fingerprint();
   return { results, plans, stages, roots, chosen };
 }

@@ -188,7 +188,7 @@ it.each([options, claude])(
           expect(system).toContain("If any missing entry is required or unknown, even with a partial match, return insufficient");
           expect(schema.required).toContain("missing");
           // Changing these instructions requires bumping SELECTION_RULES, then this pair.
-          expect([SELECTION_RULES, createHash("sha256").update(system).digest("hex")]).toEqual([2, "6a33023902b45c08b5904afc39e1b14db72ad334e1e7389a2d4d83bc32ccd61a"]);
+          expect([SELECTION_RULES, createHash("sha256").update(system).digest("hex")]).toEqual([3, "6a33023902b45c08b5904afc39e1b14db72ad334e1e7389a2d4d83bc32ccd61a"]);
         }
         expect(system).not.toContain("SESSION_SECRET");
         expect(system).not.toContain("private assessment");

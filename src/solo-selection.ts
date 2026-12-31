@@ -88,10 +88,17 @@ const needs: Record<MissingCapability["need"], string> = { required: "必要", u
 const gapDetail = (gaps: { capability: MissingCapability["capability"]; need: MissingCapability["need"]; ref: string }[]) =>
   "（" + (gaps.map(g => [capabilities[g.capability], needs[g.need], "來源 " + g.ref].join("，")).join("；") || "缺少的能力與來源未知") + "）";
 
-function insufficientReason(basis: string | undefined, gaps: Parameters<typeof gapDetail>[0]) {
-  if (gaps.length || basis === "missing-capability") return "必要能力不足" + gapDetail(gaps);
-  return reasons.get(basis ?? "") ?? "能力不足，具體原因未知";
+function blockReason(unknown: boolean, basis = "", gaps: Parameters<typeof gapDetail>[0]) {
+  const reason = reasons.get(basis) ?? (unknown ? "證據不足，具體原因未知"
+    : gaps.length ? "必要能力不足" : "能力不足，具體原因未知");
+  return reason + (gaps.length || basis === "missing-capability" ? gapDetail(gaps) : "");
 }
+
+/** A directive names its Skill outside the semantic sources, so it has no unit and no source ref. */
+export const directiveGap = {
+  unit: "task", stage: "delivery", outcome: "insufficient" as const, reason: "任務指定的 Skill 未載入",
+  missing: [{ capability: "named-skill" as const, need: "required" as const, ref: "directive" }],
+};
 
 export function selectionTrace(units: readonly Unit[], results: SemanticResult[], stages: {stage: string}[]) {
   const rows: SemanticResult[] = results.length ? results : Array.from({length: units.length || 1}, () =>
@@ -100,10 +107,9 @@ export function selectionTrace(units: readonly Unit[], results: SemanticResult[]
     const b = r.binding;
     const outcome = selectionOutcome(r) ?? r.gap ?? "unknown";
     // Closed labels and existing refs only. Never the model's wording.
-    const missing = outcome === "insufficient"
+    const missing = outcome === "insufficient" || outcome === "unknown"
       ? blockingGaps(r).map(({ capability, need, source }) => ({ capability, need, ref: source })) : undefined;
-    const reason = missing ? insufficientReason(r.selection?.basis, missing)
-      : outcome === "unknown" ? reasons.get(r.selection?.basis ?? "") ?? "證據不足，具體原因未知"
+    const reason = missing ? blockReason(outcome === "unknown", r.selection?.basis, missing)
       : r.gap === "snapshot" ? "來源快照無效"
       : r.gap ? r.reason === "invalid or missing response" || r.reason === "missing receipt"
         ? "回覆讀取失敗，原因未知" : "執行環境錯誤"

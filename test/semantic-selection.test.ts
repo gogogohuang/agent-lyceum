@@ -540,7 +540,7 @@ it("#598 offers every inventory before settling for native work and delivers the
   const out = await semanticRuntimeSkills(input(), [unit()], async (r) => ({
     model: "gpt-6.3-astra", callId: r.purpose + r.candidates.length, usage: null,
     answer: r.purpose === "evaluate" ? { purpose: r.purpose, outcome: "unknown", groups: [], ...reason }
-      : { purpose: r.purpose, outcome: "insufficient", selected: [r.candidates.at(-1)!.id], deferred: [], ...reason,
+      : { purpose: r.purpose, outcome: "insufficient", selected: [r.candidates.at(-1)!.id], deferred: [], ...reason, basis: "missing-capability",
           missing: [{ capability: "documentation", need: "native", source: "s0" }] },
   }));
   expect(out.stages.map((s) => s.stage)).toEqual(["local", "portable", "builtin"]);
