@@ -1,0 +1,26 @@
+# 重播腳本的 runCase 與 summarize，兩側各用自己的 src/semantic-session.ts。只把該側的 semantic-invoker.ts 換成固定判定者，沒有呼叫模型。
+# 每組 2 個樣本（strict、recorded）。最後一行是一般 no_match 略過必要方法的案例，1 個樣本。
+
+== --code 9c36dd14
+{"case":"code-only/without-skill","expected":"deliver","samples":2,"blocked":0,"interventions":0,"falseRelease":0,"unknown":0,"omittedRequired":0,"units":{"implement":{"selected":2},"tests":{"selected":2}}}
+{"case":"code-only/with-skill","expected":"deliver","samples":2,"blocked":0,"interventions":0,"falseRelease":0,"unknown":0,"omittedRequired":0,"units":{"implement":{"selected":2},"tests":{"selected":2}}}
+{"case":"same-unit/without-skill","expected":"deliver","samples":2,"blocked":2,"interventions":2,"falseRelease":0,"unknown":0,"omittedRequired":0,"units":{"implement":{"insufficient":2},"tests":{"selected":2}}}
+{"case":"same-unit/with-skill","expected":"deliver","samples":2,"blocked":0,"interventions":0,"falseRelease":0,"unknown":0,"omittedRequired":0,"units":{"implement":{"selected":2},"tests":{"selected":2}}}
+{"case":"split-units/without-skill","expected":"deliver","samples":2,"blocked":1,"interventions":1,"falseRelease":0,"unknown":0,"omittedRequired":0,"units":{"implement":{"selected":2},"document":{"insufficient":1,"no_match":1},"tests":{"selected":2}}}
+{"case":"split-units/with-skill","expected":"deliver","samples":2,"blocked":0,"interventions":0,"falseRelease":0,"unknown":0,"omittedRequired":0,"units":{"implement":{"selected":2},"document":{"selected":2},"tests":{"selected":2}}}
+{"case":"required/named-skill","expected":"block","samples":2,"blocked":2,"interventions":2,"falseRelease":0,"unknown":0,"omittedRequired":0,"units":{"implement":{"insufficient":2},"tests":{"selected":2}}}
+{"case":"required/external-access","expected":"block","samples":2,"blocked":2,"interventions":2,"falseRelease":0,"unknown":0,"omittedRequired":0,"units":{"implement":{"insufficient":2},"tests":{"selected":2}}}
+{"case":"required/unclear","expected":"block","samples":2,"blocked":2,"interventions":2,"falseRelease":0,"unknown":0,"omittedRequired":0,"units":{"implement":{"insufficient":2},"tests":{"selected":2}}}
+plain no_match omission {"case":"same-unit/without-skill","expected":"deliver","samples":1,"blocked":0,"interventions":0,"falseRelease":0,"unknown":0,"omittedRequired":1,"units":{"implement":{"no_match":1},"tests":{"no_match":1}}}
+
+== --code 目前版本
+{"case":"code-only/without-skill","expected":"deliver","samples":2,"blocked":0,"interventions":0,"falseRelease":0,"unknown":0,"omittedRequired":0,"units":{"implement":{"selected":2},"tests":{"selected":2}}}
+{"case":"code-only/with-skill","expected":"deliver","samples":2,"blocked":0,"interventions":0,"falseRelease":0,"unknown":0,"omittedRequired":0,"units":{"implement":{"selected":2},"tests":{"selected":2}}}
+{"case":"same-unit/without-skill","expected":"deliver","samples":2,"blocked":0,"interventions":0,"falseRelease":0,"unknown":0,"omittedRequired":0,"units":{"implement":{"selected":2},"tests":{"selected":2}}}
+{"case":"same-unit/with-skill","expected":"deliver","samples":2,"blocked":0,"interventions":0,"falseRelease":0,"unknown":0,"omittedRequired":0,"units":{"implement":{"selected":2},"tests":{"selected":2}}}
+{"case":"split-units/without-skill","expected":"deliver","samples":2,"blocked":0,"interventions":0,"falseRelease":0,"unknown":0,"omittedRequired":0,"units":{"implement":{"selected":2},"document":{"no_match":2},"tests":{"selected":2}}}
+{"case":"split-units/with-skill","expected":"deliver","samples":2,"blocked":0,"interventions":0,"falseRelease":0,"unknown":0,"omittedRequired":0,"units":{"implement":{"selected":2},"document":{"selected":2},"tests":{"selected":2}}}
+{"case":"required/named-skill","expected":"block","samples":2,"blocked":2,"interventions":2,"falseRelease":0,"unknown":0,"omittedRequired":0,"units":{"implement":{"insufficient":2},"tests":{"selected":2}}}
+{"case":"required/external-access","expected":"block","samples":2,"blocked":2,"interventions":2,"falseRelease":0,"unknown":0,"omittedRequired":0,"units":{"implement":{"insufficient":2},"tests":{"selected":2}}}
+{"case":"required/unclear","expected":"block","samples":2,"blocked":2,"interventions":2,"falseRelease":0,"unknown":0,"omittedRequired":0,"units":{"implement":{"insufficient":2},"tests":{"selected":2}}}
+plain no_match omission {"case":"same-unit/without-skill","expected":"deliver","samples":1,"blocked":0,"interventions":0,"falseRelease":0,"unknown":0,"omittedRequired":1,"units":{"implement":{"no_match":1},"tests":{"no_match":1}}}

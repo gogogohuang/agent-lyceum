@@ -7,20 +7,23 @@ import type { IntentSession } from "../src/intent-session.js";
 import type { SemanticInvoker } from "../src/semantic-contract.js";
 import { buildUnits, data, expected, writeSkills } from "./fixtures/selection-598/cases.mjs";
 import { judge, receipt, type Style } from "./fixtures/selection-598/judge.js";
-import { judgeRun, runCase, summarize } from "../scripts/real-runtime/selection-598.mjs";
+import { isolateHost, runCase, summarize } from "../scripts/real-runtime/selection-598.mjs";
 import { runTeam } from "../src/dispatcher.js";
 import { sha256Of } from "../src/context-manifest.js";
 import { outboxDir } from "../src/policy.js";
-import { loadRunState } from "../src/run-store.js";
+import { bindRunProject, loadRunState } from "../src/run-store.js";
+import { openIntent } from "../src/intent-session.js";
+import { submitReview } from "../src/review-submit.js";
 import { prepareTask } from "../src/task.js";
 import type { Invoker } from "../src/adapters/types.js";
-import { FULL_DONE, initGitRepo, makeEnv, write } from "./helpers.js";
+import { evidenceReply, makeReviewFixture } from "./review-fixture.js";
+import { FULL_DONE, initGitRepo, makeEnv, REPLY_BODY, write } from "./helpers.js";
 
 const transport = vi.hoisted(() => ({ invoke: undefined as unknown }));
 vi.mock("../src/semantic-invoker.js", () => ({
   createSemanticInvoker: () => (r: never) => (transport.invoke as SemanticInvoker)(r),
 }));
-import { semanticSkills } from "../src/semantic-session.js";
+import { semanticSkills, skillDelivery } from "../src/semantic-session.js";
 
 type Case = { id: string; layout: string; skills?: string[]; extra?: string; supplement?: string };
 const cases: Case[] = data.cases;
@@ -47,7 +50,7 @@ function unreadable(count = data.unreadableSkills) {
     fs.writeFileSync(path.join(dir, "SKILL.md"), "---\nname: [\n---\n");
   }
 }
-async function select(item: Case, invoke: SemanticInvoker, solo: { previous?: string; explicit?: string[]; loaded?: string[]; budget?: number; deny?: string[]; team?: boolean } = {}) {
+async function select(item: Case, invoke: SemanticInvoker, solo: { previous?: string; explicit?: string[]; loaded?: string[]; budget?: number; deny?: string[]; team?: boolean; role?: string } = {}) {
   const skills = path.join(home, "project/skills");
   fs.rmSync(skills, { recursive: true, force: true });
   fs.mkdirSync(skills, { recursive: true });
@@ -57,10 +60,10 @@ async function select(item: Case, invoke: SemanticInvoker, solo: { previous?: st
   const session = { assertCurrent() {}, priorEvaluations: () => [],
     root: { intent: { contract: { deny: solo.deny ?? [] } } } } as unknown as IntentSession;
   const out = await semanticSkills(session, {
-    runtime: "codex", project: "p", home: path.join(home, "data"), role: "developer", loaded: new Set(solo.loaded), budget: solo.budget ?? 16384,
+    runtime: "codex", project: "p", home: path.join(home, "data"), role: solo.role ?? "developer", loaded: new Set(solo.loaded), budget: solo.budget ?? 16384,
     roots: [{ scope: "project", origin: "project", anchor: home, dir: skills, project: "p" }],
     explicit: solo.explicit ?? [],
-  }, buildUnits(item, "codex"), { home, runtime: "codex", model: undefined, timeoutSec: 1 },
+  }, buildUnits(item, "codex").map((u) => ({ ...u, role: solo.role ?? u.role })), { home, runtime: "codex", model: undefined, timeoutSec: 1 },
   solo.team ? undefined : { round: 1, previous: solo.previous });
   return { ...out, calls };
 }
@@ -267,9 +270,78 @@ it("#598 blocks a released unit whose required methods did not fit the budget", 
   expect(denied.failure).toContain("implement / delivery");
   expect(denied.failure).not.toContain("tests / delivery");
   expect((await select(item, judge("strict"), { budget: 1, deny: ["write-product", "write-test"] })).failure).toBeUndefined();
-  // Team keeps its check after the call.
-  expect((await select(item, judge("strict"), { budget: 1, team: true })).failure).toBeUndefined();
+  // Team never releases the reply, so the budget is not what stops it.
+  const team = await select(item, judge("strict"), { budget: 1, team: true });
+  expect(team.failure).toBe("未載入 Skill（必要 Skill 不足）");
 });
+
+// AC7. Every gap is native, which releases Solo only.
+const native: SemanticInvoker = async (r) => receipt(r.purpose === "evaluate"
+  ? { purpose: r.purpose, outcome: "unknown", groups: [], basis: "fixed", cites: ["s0"] }
+  : { purpose: r.purpose, outcome: "insufficient", selected: [], deferred: [], basis: "missing-capability", cites: ["s0"],
+      missing: [{ capability: "documentation", need: "native", source: "s0" }] });
+
+it.each(["developer", "reviewer"])("#598 releases native gaps for Solo and never for a Team %s", async (role) => {
+  const item = find("same-unit/without-skill");
+  for (const invoke of [judge("strict"), native]) {
+    expect((await select(item, invoke, { role })).failure).toBeUndefined();
+    const out = await select(item, invoke, { role, team: true });
+    // Exactly the summary, notes and lack of a resume key that 9c36dd14 produced.
+    expect([out.failure, out.summary, out.block, out.trace]).toEqual(["未載入 Skill（必要 Skill 不足）", "未載入 Skill（必要 Skill 不足）", undefined, undefined]);
+    expect(out.notes).toContain("implement / builtin / insufficient");
+    expect(out.sources.map((s) => s.id)).not.toContain("skill:implementation");
+  }
+  // Replies without a gap keep passing.
+  const plain = await select(item, answer(/^(Implement features|Write regression)/), { role, team: true });
+  expect(plain.failure).toBeUndefined();
+});
+
+it("#598 pauses a Team member whose gaps are all native", async () => {
+  const env = makeEnv();
+  try {
+    vi.stubEnv("HOME", env.root);
+    initGitRepo(env.repo);
+    env.editProjectYaml((s) => s.replace("  fe-member:\n", "  fe-member:\n    runtime: codex\n"));
+    const project = env.project();
+    const runDir = path.join(project.paths.runs, "run-1");
+    transport.invoke = native;
+    const woken: string[] = [];
+    const invoker: Invoker = async (i) => {
+      woken.push(i.agent.name);
+      i.observePrompt?.(i.systemPrompt, i.userPrompt);
+      write(path.join(outboxDir(i.project, i.agent.name), "mail.md"), i.agent.name === "lead" ? [
+        "---", "to: fe-member", "type: task", "subject: update",
+        "task_intent: {revision: 1, unitId: implement, pathIds: [p0, p1]}", "---",
+        "## Goal", "update", "## Acceptance criteria", "- `npm test`", "## Scope", "None", "## Upstream", "None",
+      ].join("\n") : "---\nto: lead\ntype: reply\nsubject: update\n---\n" + REPLY_BODY);
+      return { ok: true, text: "", exitCode: 0, timedOut: false };
+    };
+    const task = prepareTask({ text: document(), cwd: env.root, runDir });
+    const result = await runTeam({ project, runDir, log: () => {}, invoker, task });
+    expect([woken, result.endReason]).toEqual([["lead"], "paused"]);
+    expect(loadRunState(runDir).skill_issue).toBe("未載入 Skill（必要 Skill 不足）");
+  } finally {
+    env.cleanup();
+  }
+}, 30000);
+
+it("#598 refuses a review whose gaps are all native", async () => {
+  transport.invoke = native;
+  const fx = makeReviewFixture({ task: document().replaceAll('"fe-member"', '"lead"') });
+  try {
+    vi.stubEnv("HOME", fx.env.root);
+    openIntent(bindRunProject(fx.env.project(), fx.runDir, "run"), 0, document().replaceAll('"fe-member"', '"lead"'));
+    let reviewed = 0;
+    const review = await submitReview({
+      home: fx.env.home, project: "demo", implRunId: fx.runId, reviewer: "fe-member", say: () => {}, idGen: () => "rev-1",
+      invoker: async (i) => { reviewed++; i.observePrompt?.(i.systemPrompt, i.userPrompt); return evidenceReply(i.userPrompt); },
+    });
+    expect([review.ok, reviewed]).toEqual([false, 0]);
+    expect(JSON.stringify(review)).toContain("必要 Skill 不足");
+  } finally {
+    fx.env.cleanup();
+  }
+}, 30000);
 
 it("#598 accepts an equivalent method and blocks a required one that a released reply leaves out", async () => {
   const item = find("same-unit/without-skill");
@@ -422,16 +494,95 @@ it.each(["ordinary", "mandatory", "directive"])("#598 hands the whole task to th
   }
 }, 30000);
 
-it("#598 keeps the real-model replay on the same verdict as the product and lists cases without a flag", async () => {
-  const code = path.resolve(".");
-  const modules = { contract: await import("../src/semantic-contract.js"), runtime: await import("../src/intent-runtime.js") };
-  for (const item of cases) for (const style of styles) {
-    const product = await select(item, judge(style));
-    const replay = await runCase(item, "codex", judge(style), code, modules);
-    expect([item.id, style, replay.blocked, replay.unknown]).toEqual([item.id, style, !!product.failure, false]);
+type Item = Case & { explicit?: string[]; budget?: number };
+async function replay(item: Item, invoke: SemanticInvoker) {
+  transport.invoke = invoke;
+  return runCase(item, "codex", { home, timeoutSec: 1 }, { semanticSkills, skillDelivery });
+}
+// A releasable partial match that drops the methods its own evaluation requires.
+const omits: SemanticInvoker = async (r) => {
+  const reply = await judge("strict")(r);
+  const strict = structuredClone(reply.answer) as { selected?: string[] };
+  if (r.purpose === "select" && !r.sources.some((s) => s.text === data.targets.tests.text)) strict.selected = [];
+  return { ...reply, answer: strict };
+};
+
+it("#598 counts a replay as blocked exactly when the product blocks", async () => {
+  const variants: [string, Item, SemanticInvoker][] = cases.flatMap((item) => styles.map((style): [string, Item, SemanticInvoker] => [item.id + " " + style, item, judge(style)]));
+  const item = find("same-unit/without-skill");
+  const checked: typeof variants = [
+    ["omitted by a partial match", item, omits],
+    ["over budget", { ...item, budget: 1 }, judge("strict")],
+    ["directive not offered", { ...item, explicit: ["absent"] }, judge("strict")],
+    ["directive not chosen", { ...item, explicit: ["regression-test"] }, answer(/^Implement features/)],
+    ["directive delivered", { ...item, explicit: ["regression-test"] }, answer(/^(Implement features|Write regression)/)],
+  ];
+  const rows = [];
+  for (const [name, entry, invoke] of [...variants, ...checked]) {
+    const product = await select(entry, invoke, entry);
+    const run = await replay(entry, invoke);
+    rows.push([name, [!!product.failure, false], [run.blocked, run.unknown]]);
   }
-  const failed = judgeRun([{ gap: "select", binding: { unitId: "u" }, selection: null }], modules.contract);
-  expect(summarize(find("required/named-skill"), [failed])).toMatchObject({ samples: 1, blocked: 0, falseRelease: 0, unknown: 1, interventions: 1 });
+  expect(rows.map(([name, , got]) => [name, got])).toEqual(rows.map(([name, want]) => [name, want]));
+  expect(rows.slice(-5).map(([, want]) => want[0])).toEqual([true, true, true, true, false]);
+  const counted = summarize(item, [await replay(item, omits)]);
+  expect(counted).toMatchObject({ samples: 1, blocked: 1, interventions: 1, falseRelease: 0, unknown: 0, omittedRequired: 0 });
+}, 60000);
+
+it("#598 counts a required method that a plain reply leaves out apart from blocks and false releases", async () => {
+  const item = find("same-unit/without-skill");
+  // Waits only once the bundled methods are offered, so the evaluation already requires them.
+  const waits: SemanticInvoker = async (r) => r.purpose === "evaluate" ? judge("strict")(r) : receipt({
+    purpose: "select", outcome: r.candidates.length ? "deferred" : "no_match", selected: [], deferred: r.candidates.map((c) => c.id),
+    basis: "fixed", cites: ["s0"], missing: [] });
+  // Kept behavior: the product starts the work and only the check after the call reports the omission.
+  for (const [name, invoke] of [["selected", answer(/^Write regression/)], ["no_match", answer(/^$/)], ["deferred", waits]] as const) {
+    expect((await select(item, invoke)).failure, name).toBeUndefined();
+    expect(summarize(item, [await replay(item, invoke)]), name)
+      .toMatchObject({ samples: 1, blocked: 0, interventions: 0, falseRelease: 0, unknown: 0, omittedRequired: 1 });
+  }
+  // Nothing is omitted when every method arrives, when the product blocks, or when no usable answer came back.
+  const broken: SemanticInvoker = async () => { throw Error("PRIVATE"); };
+  for (const invoke of [judge("strict"), omits, broken]) expect(summarize(item, [await replay(item, invoke)]).omittedRequired).toBe(0);
+  const failed = summarize(item, [await replay(item, broken)]);
+  expect(failed).toMatchObject({ samples: 1, blocked: 0, falseRelease: 0, unknown: 1, interventions: 1 });
+  expect(JSON.stringify(failed)).not.toContain("PRIVATE");
+}, 30000);
+
+it("#598 takes the replay verdict from the code under test", async () => {
+  const item = find("same-unit/without-skill");
+  // Stands for another checkout with other rules. Its entry decides, for the same answers.
+  const side = (failure?: string) => ({ skillDelivery, semanticSkills: (async () => ({
+    failure, summary: "", sources: [], plans: [], roots: [], expected: undefined,
+    notes: ["implement / local / no_match", "implement / builtin / insufficient", "PRIVATE / path", "tests / builtin / selected"],
+    trace: failure ? [{ unit: "implement", stage: "builtin", outcome: "insufficient" }] : undefined,
+  })) as unknown as typeof semanticSkills });
+  const run = (failure?: string) => runCase(item, "codex", { home, timeoutSec: 1 }, side(failure));
+  const units = { implement: "insufficient", tests: "selected" };
+  expect(await run("PRIVATE")).toEqual({ units, blocked: true, unknown: false, omitted: false });
+  expect(await run()).toEqual({ units, blocked: false, unknown: false, omitted: false });
+});
+
+it("#598 keeps the user's own Skills out of the replay", async () => {
+  const dir = path.join(home, ".agents/skills/personal");
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "SKILL.md"), "---\nname: personal\ndescription: PRIVATE\n---\nbody\n");
+  const seen = new Set<string>();
+  const spy: SemanticInvoker = (r) => { for (const c of r.candidates) seen.add(c.description); return judge("strict")(r); };
+  const restore = isolateHost(path.join(home, "config"));
+  try {
+    expect((await replay(find("same-unit/with-skill"), spy)).blocked).toBe(false);
+    expect((await replay(find("required/unclear"), spy)).blocked).toBe(true);
+  } finally {
+    restore();
+  }
+  expect(os.homedir()).toBe(home);
+  expect([...seen].some((d) => d === data.skills["config-migration-docs"])).toBe(true);
+  expect([...seen].some((d) => d.startsWith("Implement features"))).toBe(true);
+  expect(seen).not.toContain("PRIVATE");
+});
+
+it("#598 lists the replay cases without a flag and never launches a runtime", () => {
   const run = (...args: string[]) => spawnSync(process.execPath, ["scripts/real-runtime/selection-598.mjs", ...args],
     // No runtime is reachable, so a launch attempt could not pass unnoticed.
     { encoding: "utf8", env: { HOME: home, PATH: "/nonexistent" }, timeout: 15000 });

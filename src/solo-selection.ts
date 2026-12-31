@@ -125,7 +125,7 @@ export function selectionTrace(units: readonly Unit[], results: SemanticResult[]
     ({ binding: null, evaluation: null, selection: null, receipts: [], gap: "snapshot" }));
   return rows.map((r, i) => {
     const b = r.binding;
-    const outcome = selectionOutcome(r) ?? r.gap ?? "unknown";
+    const outcome = selectionOutcome(r, true) ?? r.gap ?? "unknown";
     // Closed labels and existing refs only. Never the model's wording.
     const missing = outcome === "insufficient" || outcome === "unknown"
       ? blockingGaps(r).map(({ capability, need, source }) => ({ capability, need, ref: source })) : undefined;

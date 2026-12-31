@@ -1,6 +1,5 @@
 $ SELECTION_598_REPORT=1 npx vitest run --reporter=verbose test/selection-598.test.ts
-# src: 修正後，含獨審第 1 至 3 輪意見。已移除絕對路徑與 sandbox 的 git 快取訊息。
- RUN  v4.1.12 .
+# src：修正後，含獨審第 1 至 3 輪與最後一次獨審第 2、3 項意見。已移除絕對路徑與 sandbox 的 git 快取訊息。
 stdout | test/selection-598.test.ts > #598 delivers ordinary work and blocks every missing requirement under the same fixed judgments
 {"case":"code-only/without-skill","expected":"deliver","samples":2,"blocked":0,"interventions":0,"falseRelease":0,"unknown":0}
 {"case":"code-only/with-skill","expected":"deliver","samples":2,"blocked":0,"interventions":0,"falseRelease":0,"unknown":0}
@@ -11,31 +10,37 @@ stdout | test/selection-598.test.ts > #598 delivers ordinary work and blocks eve
 {"case":"required/named-skill","expected":"block","samples":2,"blocked":2,"interventions":2,"falseRelease":0,"unknown":0}
 {"case":"required/external-access","expected":"block","samples":2,"blocked":2,"interventions":2,"falseRelease":0,"unknown":0}
 {"case":"required/unclear","expected":"block","samples":2,"blocked":2,"interventions":2,"falseRelease":0,"unknown":0}
- ✓ test/selection-598.test.ts > #598 keeps the documentation obligation identical and varies one factor per group 3ms
- ✓ test/selection-598.test.ts > #598 delivers ordinary work and blocks every missing requirement under the same fixed judgments 1056ms
- ✓ test/selection-598.test.ts > #598 replays the published stage outcomes of 'A1' in the old reply format 101ms
- ✓ test/selection-598.test.ts > #598 replays the published stage outcomes of 'A2' in the old reply format 110ms
- ✓ test/selection-598.test.ts > #598 replays the published stage outcomes of 'A3' in the old reply format 108ms
- ✓ test/selection-598.test.ts > #598 replays the published stage outcomes of 'B1' in the old reply format 96ms
- ✓ test/selection-598.test.ts > #598 names the missing capability and its source without citing unrelated warnings 101ms
- ✓ test/selection-598.test.ts > #598 never releases a gap that native work cannot cover or an instruction does not ground 52ms
- ✓ test/selection-598.test.ts > #598 blocks an absent directive Skill even when the model answers selected without gaps 38ms
- ✓ test/selection-598.test.ts > #598 blocks an absent directive Skill even when the model answers no_match without gaps 36ms
- ✓ test/selection-598.test.ts > #598 offers a directive Skill from a later inventory before settling on a local one 7ms
- ✓ test/selection-598.test.ts > #598 blocks an offered directive Skill that a selected answer leaves out 41ms
- ✓ test/selection-598.test.ts > #598 blocks an offered directive Skill that a no_match answer leaves out 42ms
- ✓ test/selection-598.test.ts > #598 blocks an offered directive Skill that a deferred answer leaves out 30ms
- ✓ test/selection-598.test.ts > #598 keeps one block when a chosen directive Skill waits on another missing capability 13ms
- ✓ test/selection-598.test.ts > #598 blocks a released unit whose required methods did not fit the budget 36ms
- ✓ test/selection-598.test.ts > #598 accepts an equivalent method and blocks a required one that a released reply leaves out 11ms
- ✓ test/selection-598.test.ts > #598 rejudges a load failure when the chosen method is repaired 20ms
- ✓ test/selection-598.test.ts > #598 rejudges a block from older rules once, then stays quiet while nothing changed 9ms
- ✓ test/selection-598.test.ts > #598 hands the whole task to the native agent unless a Skill is mandatory (ordinary) 11219ms
- ✓ test/selection-598.test.ts > #598 hands the whole task to the native agent unless a Skill is mandatory (mandatory) 9349ms
- ✓ test/selection-598.test.ts > #598 hands the whole task to the native agent unless a Skill is mandatory (directive) 8768ms
- ✓ test/selection-598.test.ts > #598 keeps the real-model replay on the same verdict as the product and lists cases without a flag 361ms
+ ✓ test/selection-598.test.ts > #598 keeps the documentation obligation identical and varies one factor per group 2ms
+ ✓ test/selection-598.test.ts > #598 delivers ordinary work and blocks every missing requirement under the same fixed judgments 453ms
+ ✓ test/selection-598.test.ts > #598 replays the published stage outcomes of 'A1' in the old reply format 44ms
+ ✓ test/selection-598.test.ts > #598 replays the published stage outcomes of 'A2' in the old reply format 45ms
+ ✓ test/selection-598.test.ts > #598 replays the published stage outcomes of 'A3' in the old reply format 44ms
+ ✓ test/selection-598.test.ts > #598 replays the published stage outcomes of 'B1' in the old reply format 43ms
+ ✓ test/selection-598.test.ts > #598 names the missing capability and its source without citing unrelated warnings 44ms
+ ✓ test/selection-598.test.ts > #598 never releases a gap that native work cannot cover or an instruction does not ground 12ms
+ ✓ test/selection-598.test.ts > #598 blocks an absent directive Skill even when the model answers selected without gaps 17ms
+ ✓ test/selection-598.test.ts > #598 blocks an absent directive Skill even when the model answers no_match without gaps 15ms
+ ✓ test/selection-598.test.ts > #598 offers a directive Skill from a later inventory before settling on a local one 4ms
+ ✓ test/selection-598.test.ts > #598 blocks an offered directive Skill that a selected answer leaves out 15ms
+ ✓ test/selection-598.test.ts > #598 blocks an offered directive Skill that a no_match answer leaves out 14ms
+ ✓ test/selection-598.test.ts > #598 blocks an offered directive Skill that a deferred answer leaves out 11ms
+ ✓ test/selection-598.test.ts > #598 keeps one block when a chosen directive Skill waits on another missing capability 6ms
+ ✓ test/selection-598.test.ts > #598 blocks a released unit whose required methods did not fit the budget 14ms
+ ✓ test/selection-598.test.ts > #598 releases native gaps for Solo and never for a Team developer 9ms
+ ✓ test/selection-598.test.ts > #598 releases native gaps for Solo and never for a Team reviewer 9ms
+ ✓ test/selection-598.test.ts > #598 pauses a Team member whose gaps are all native 3060ms
+ ✓ test/selection-598.test.ts > #598 refuses a review whose gaps are all native 1291ms
+ ✓ test/selection-598.test.ts > #598 accepts an equivalent method and blocks a required one that a released reply leaves out 6ms
+ ✓ test/selection-598.test.ts > #598 rejudges a load failure when the chosen method is repaired 9ms
+ ✓ test/selection-598.test.ts > #598 rejudges a block from older rules once, then stays quiet while nothing changed 5ms
+ ✓ test/selection-598.test.ts > #598 hands the whole task to the native agent unless a Skill is mandatory (ordinary) 4689ms
+ ✓ test/selection-598.test.ts > #598 hands the whole task to the native agent unless a Skill is mandatory (mandatory) 4483ms
+ ✓ test/selection-598.test.ts > #598 hands the whole task to the native agent unless a Skill is mandatory (directive) 4477ms
+ ✓ test/selection-598.test.ts > #598 counts a replay as blocked exactly when the product blocks 135ms
+ ✓ test/selection-598.test.ts > #598 counts a required method that a plain reply leaves out apart from blocks and false releases 20ms
+ ✓ test/selection-598.test.ts > #598 takes the replay verdict from the code under test 2ms
+ ✓ test/selection-598.test.ts > #598 keeps the user's own Skills out of the replay 9ms
+ ✓ test/selection-598.test.ts > #598 lists the replay cases without a flag and never launches a runtime 82ms
  Test Files  1 passed (1)
-      Tests  23 passed (23)
-   Start at  21:01:50
-   Duration  33.47s (transform 1.44s, setup 0ms, import 1.75s, tests 31.61s, environment 0ms)
-exit 0
+      Tests  31 passed (31)
+   Duration  19.76s (transform 475ms, setup 0ms, import 619ms, tests 19.07s, environment 0ms)

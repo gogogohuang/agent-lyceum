@@ -1,7 +1,7 @@
 import { directiveGap, requiredGap, selectionTrace } from "./solo-selection.js";
 import { writeAction, type SelectionRetry } from "./intent-runtime.js";
 import type { IntentSession } from "./intent-session.js";
-import { selectionOutcome, type SemanticSnapshot } from "./semantic-contract.js";
+import { selectionOutcome, type SemanticResult, type SemanticSnapshot } from "./semantic-contract.js";
 import { createSemanticInvoker } from "./semantic-invoker.js";
 import { semanticExpectation } from "./intent-expectation.js";
 import { semanticRuntimeSkills, type runtimeSkills } from "./runtime-skills.js";
@@ -14,8 +14,9 @@ export async function semanticSkills(
   solo?: { round: number; previous?: string; issue?: string },
 ): Promise<ReturnType<typeof runtimeSkills> & { failure?: string; summary: string; block?: string; trace?: (ReturnType<typeof selectionTrace>[number] | ReturnType<typeof directiveGap> | ReturnType<typeof requiredGap>)[] }> {
   session.assertCurrent();
+  const outcomeOf = (r: SemanticResult) => selectionOutcome(r, !!solo);
   const retry: SelectionRetry | undefined = solo && { previous: solo.previous, model: options.model, budget: input.budget, loaded: input.loaded };
-  const auto = await semanticRuntimeSkills(input, units, createSemanticInvoker(options), session.priorEvaluations(), retry);
+  const auto = await semanticRuntimeSkills(input, units, createSemanticInvoker({ ...options, solo: !!solo }), session.priorEvaluations(), retry);
   session.assertCurrent();
   if (retry?.key && retry.previous === retry.key && !auto.results.length) {
     const summary = solo?.issue ?? "未載入 Skill（必要 Skill 不足）";
@@ -23,7 +24,7 @@ export async function semanticSkills(
   }
   const plans = auto.plans;
   if (!plans.length) plans.push(semanticExpectation({ binding: null, evaluation: null, receipts: [] }));
-  const gap = auto.results.find(r => r.gap || selectionOutcome(r) === "unknown");
+  const gap = auto.results.find(r => r.gap || outcomeOf(r) === "unknown");
   const failure = !auto.results.length ? "未載入 Skill（選取失敗，invalid snapshot）"
     : gap ? "未載入 Skill（選取失敗，" + (gap.gap ?? "select") + " / " + (gap.reason ?? "unknown") + "）"
     : undefined;
@@ -31,9 +32,9 @@ export async function semanticSkills(
   const final = new Map(auto.results.map(r => [JSON.stringify([r.binding?.taskId, r.binding?.unitId]), r]));
   // Solo cannot start before every directive Skill has loaded, whatever the model answers. Being
   // offered or chosen is not enough. Only a contract that denies the bundled method's action waives it.
-  // A Team shares directives with roles that may not use the Skill, so there only a waived gap blocks.
+  // A Team shares directives with roles that may not use the Skill, so there they never block.
   const absent = auto.notes.flatMap(n => /^required skill unavailable: (.+)$/s.exec(n)?.[1] ?? []);
-  const chosen = (outcome: string) => new Set([...final.values()].filter(r => selectionOutcome(r) === outcome)
+  const chosen = (outcome: string) => new Set([...final.values()].filter(r => outcomeOf(r) === outcome)
     .flatMap(r => r.selection?.selected.flatMap(id => r.binding?.candidates[Number(id.slice(1))]?.name ?? []) ?? []));
   const attempted = chosen("selected"), held = chosen("insufficient");
   const denied = (name: string, origin: string | undefined) => {
@@ -49,7 +50,7 @@ export async function semanticSkills(
   // reply that omits one stays with the check after the call, a released insufficient does not.
   const present = new Set([...input.loaded, ...auto.sources.map(s => s.id.slice(6))].map(name => "skill:" + name));
   const required = !solo ? [] : [...final.values()].flatMap(r => {
-    const outcome = selectionOutcome(r);
+    const outcome = outcomeOf(r);
     const plan = plans[auto.results.indexOf(r)];
     if (r.gap || !plan || outcome === "insufficient" || outcome === "unknown") return [];
     const picked = new Set(r.selection?.selected.map(id => "skill:" + r.binding?.candidates[Number(id.slice(1))]?.name));
@@ -62,12 +63,10 @@ export async function semanticSkills(
   });
   const undelivered = absent.some(name => attempted.has(name)) || required.some(r => r.failed);
   const deliveries = [...directives, ...required.map(r => r.gap)];
-  const mandated = deliveries.length > 0 || (!solo && absent.length > 0 &&
-    [...final.values()].some(r => r.selection?.outcome === "insufficient" && selectionOutcome(r) !== "insufficient"));
-  const insufficient = mandated || [...final.values()].some(r => selectionOutcome(r) === "insufficient");
+  const insufficient = deliveries.length > 0 || [...final.values()].some(r => outcomeOf(r) === "insufficient");
   let summary = failure ?? (insufficient ? "未載入 Skill（必要 Skill 不足）"
     : auto.sources.length ? "Skill 選取完成"
-    : [...final.values()].every(r => selectionOutcome(r) === "no_match")
+    : [...final.values()].every(r => outcomeOf(r) === "no_match")
       ? "沒有適合的 Skill" : "未選取 Skill");
   // Warnings carry no Skill identity, so they cannot be tied to a blocked unit.
   const warnings = auto.notes.filter(n => /^(Cannot (list|access) |Invalid or unreadable )/.test(n)).length;

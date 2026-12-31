@@ -129,8 +129,8 @@ function respond(stdout: string, code = 0) {
 // Codex 0.180.0 (config.schema.json): features rejects any other key,
 // skills included.
 const codexFeatures = ["apps", "memories", "multi_agent", "shell_tool", "unified_exec", "view_image"];
-it.each([options, claude])(
-  "isolates each $runtime launch and returns only transport identity and usage",
+it.each([{ ...options, solo: true }, { ...claude, solo: true }, options, claude])(
+  "isolates each $runtime launch and returns only transport identity and usage (solo: $solo)",
   async (config) => {
     vi.stubEnv("SSL_CERT_FILE", "/untrusted.pem");
     vi.stubEnv("NODE_OPTIONS", "SESSION_SECRET");
@@ -183,7 +183,11 @@ it.each([options, claude])(
         expect(system).toContain("cumulative");
         expect(system.includes("need.quote")).toBe(!index);
         if (!index) expect(schema.properties.groups.items.required).toContain("need");
-        if (index) {
+        if (index && !("solo" in config)) {
+          // Team and reviewer calls keep the instructions and reply format of 9c36dd14.
+          expect(createHash("sha256").update(system).digest("hex")).toBe("e473a1a7efee1837de208fb26b987988f3eea28d5890a3f0615f17e4e46e816e");
+          expect(schema.properties).not.toHaveProperty("missing");
+        } else if (index) {
           expect(system).toContain("needs no skill, whatever its file type");
           expect(system).toContain("If any missing entry is required or unknown, even with a partial match, return insufficient");
           expect(schema.required).toContain("missing");

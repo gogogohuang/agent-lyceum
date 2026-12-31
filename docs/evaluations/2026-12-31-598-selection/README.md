@@ -67,7 +67,18 @@ node scripts/real-runtime/selection-598.mjs --runtime codex --runs 5 --allow-mod
 node scripts/real-runtime/selection-598.mjs --runtime codex --runs 5 --allow-model-calls
 ```
 
-輸出每組一行，只有次數與各單元的判定分布。`unknown` 是沒有取得可用回覆，不計入 `blocked`，但計入 `interventions`。候選固定為案例的專案 Skill 與內建 Skill，不讀取使用者的全域 Skill。
+腳本直接呼叫 `--code` 那一側的 `semanticSkills`，也就是產品在 Solo 實作前使用的入口。是否受阻由該側程式決定，腳本沒有另一份規則。輸出每組一行，只有次數與各單元的判定分布：
+
+| 欄位 | 意義 |
+| --- | --- |
+| `blocked` | 產品在實作前暫停的次數，含指定 Skill 與必要群組未送達。9c36dd14 沒有這兩項實作前檢查，因此依它自己的規則計算 |
+| `unknown` | 沒有取得可用回覆而暫停的次數，不計入 `blocked` |
+| `interventions` | 產品暫停的總次數，等於 `blocked` 加 `unknown`，每次需一次續跑 |
+| `falseRelease` | 預期阻擋卻放行的次數 |
+| `omittedRequired` | 產品放行，但 evaluation 判為 required 的方法被一般回覆略過的次數。用該側自己的 `skillDelivery` 判定，不併入 `blocked` 或 `falseRelease`。已選到但載入失敗的不算 |
+| `units` | 各單元最後一個階段的判定。`undelivered` 表示因方法未送達而受阻，任務指令指定的 Skill 記在 `task` |
+
+候選固定為案例的專案 Skill 與內建 Skill，不讀取使用者的全域 Skill。載入預算固定為產品預設的 16384 bytes，實際 Run 會先扣除其他選用內容，可能更小。
 
 ## 輸入缺口
 
@@ -84,7 +95,7 @@ node scripts/real-runtime/selection-598.mjs --runtime codex --runs 5 --allow-mod
 SELECTION_598_REPORT=1 npx vitest run test/selection-598.test.ts
 ```
 
-`before.txt` 是修改 `src` 前的輸出（11 項中 7 項失敗），`after.txt` 是目前版本的輸出（23 項通過）。首次修正後曾以當時的測試檔在 9c36dd14 重跑，逐組次數與 `before.txt` 相同。之後判定者、案例與預期值都沒有修改。
+`before.txt` 是修改 `src` 前的輸出（11 項中 7 項失敗），`after.txt` 是目前版本的輸出（31 項通過）。首次修正後曾以當時的測試檔在 9c36dd14 重跑，逐組次數與 `before.txt` 相同。之後判定者、案例與預期值都沒有修改。
 
 ## 獨審第 1 輪修正
 
@@ -112,4 +123,24 @@ SELECTION_598_REPORT=1 npx vitest run test/selection-598.test.ts
 - 群組內任一等效方法已在提示中就算滿足。契約禁止該內建方法的動作時視為不適用。
 - 任務指令沒有對應的語意來源，紀錄的 `ref` 改為 `unknown`，摘要寫明「來源未知」。
 - 載入失敗的受阻鍵改為涵蓋所有候選檔案的摘要，續跑時才能辨認任一候選的修復。代價是無關候選的內容改變也會重新判定一次。
-- 未改變：判定者認為必要、選取者卻以 `selected` 或 `no_match` 略過且沒有回報缺口時，仍進入實作，執行後才由送達檢查標為未完成。這是 9c36dd14 的既有行為，由授權範圍外的 `test/semantic-integration.test.ts` 與 `test/intent-blind.test.ts` 固定。
+
+## 最後一次獨審的修正
+
+`review-4-before.txt` 是補測後、尚未修改 `src` 與腳本時的輸出。修正後逐組次數不變，Solo 的判定、指令、受阻鍵與診斷也不變，規則版本仍為 4。
+
+**放行規則只用於 Solo**
+
+- `selectionOutcome` 必須指明是否為 Solo，只有 Solo 會把缺口全為 native 的 `insufficient` 轉為放行。Team 與 reviewer 收到 `insufficient` 一律阻擋，與 9c36dd14 相同。
+- Team 與 reviewer 的選取指令和回覆格式也改回 9c36dd14 的內容，否則模型仍會依放行規則作答。
+- 測試涵蓋選取入口、完整 Team Run（成員未被喚醒，Run 暫停）與實際的 reviewer 提交（審查者未被呼叫）。
+
+**重播腳本採用產品的判定**
+
+- 修前腳本只看選取結果，部分匹配漏選必要方法、超出預算與指定 Skill 未送達都誤計為放行。現在改為呼叫產品入口。
+- `replay-sides.txt` 以固定判定者對 9c36dd14 與目前版本執行同一個腳本。兩側逐組次數與上方「固定判定回放」的表格相同。
+
+## 已知限制
+
+evaluation 判為 required 的方法，若被一般的 `selected`、`no_match` 或 `deferred` 回覆略過，Solo 仍會進入實作，執行後才由送達檢查標為未完成。這是 9c36dd14 的既有行為，由授權範圍外的 `test/semantic-integration.test.ts` 與 `test/intent-blind.test.ts` 固定。
+
+使用者已決定這一輪不修改，等真實模型重播的 `omittedRequired` 數據再決定。

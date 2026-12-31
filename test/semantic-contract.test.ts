@@ -301,13 +301,18 @@ it("requires explicit lifecycle fields on live calls and rejects private or malf
 
 it("#598 decides from classified gaps and keeps older replies readable", async () => {
   const gap = { capability: "documentation", need: "native", source: "s0" };
-  const decide = async (fields: object) => {
+  const decide = async (fields: object, solo = true) => {
     const r = await decideSemantics(raw, mock(plan, { ...choice, ...fields }));
-    return r.gap ?? selectionOutcome(r);
+    return r.gap ?? selectionOutcome(r, solo);
   };
   const partial = { outcome: "insufficient", selected: ["c0"], basis: "missing-capability" };
   expect(await decide({ ...partial, missing: [gap] })).toBe("selected");
   expect(await decide({ ...partial, selected: [], missing: [gap] })).toBe("no_match");
+  // Only Solo releases. Elsewhere the reply decides, and a stated blocking gap still counts.
+  expect(await decide({ ...partial, missing: [gap] }, false)).toBe("insufficient");
+  expect(await decide({ ...partial, selected: [], missing: [gap] }, false)).toBe("insufficient");
+  expect(await decide({ missing: [gap] }, false)).toBe("selected");
+  expect(await decide({ missing: [{ ...gap, need: "required" }] }, false)).toBe("insufficient");
   // Unresolved evidence is a separate reason to stop. Native work does not answer it.
   for (const basis of ["missing-verification", "missing-confirmation", "missing-requirements", "unknown", "PRIVATE"])
     expect(await decide({ ...partial, basis, missing: [gap] })).toBe("insufficient");

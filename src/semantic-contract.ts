@@ -204,8 +204,10 @@ const consistent = (r: z.infer<typeof selectionFields>, partial: boolean) =>
 export const selectionReply = selectionFields
   .extend({ missing: z.array(missingCapability).max(32) })
   .refine((r) => consistent(r, true));
+/** The format without gaps, asked of Team and reviewer calls. */
+export const plainSelectionReply = selectionFields.refine((r) => consistent(r, false));
 /** Replies recorded before missing existed stay readable, with the gap unknown. */
-export const selectionAnswer = z.union([selectionReply, selectionFields.refine((r) => consistent(r, false))]);
+export const selectionAnswer = z.union([selectionReply, plainSelectionReply]);
 export type SemanticEvaluation = z.infer<typeof legacyReply> | z.infer<typeof evaluationReply>;
 export type SemanticSelection = z.infer<typeof selectionAnswer>;
 
@@ -298,14 +300,16 @@ export function blockingGaps({ selection, binding }: Pick<SemanticResult, "selec
 }
 /** The outcome that decides expansion, delivery and blocking. The model classifies each gap,
  * this rule decides. An insufficient reply is released only when it names a capability as its
- * sole reason and the agent covers every gap. Missing evidence or details keep blocking. */
+ * sole reason and the agent covers every gap. Missing evidence or details keep blocking.
+ * Only the Solo selection before the call may release. Team and reviewers keep the reply. */
 export function selectionOutcome(
   result: Pick<SemanticResult, "selection" | "binding">,
+  solo: boolean,
 ): SemanticSelection["outcome"] | undefined {
   const s = result.selection;
   if (!s || !missingCapabilities(s)?.length || s.outcome === "unknown") return s?.outcome;
   if (blockingGaps(result).length) return "insufficient";
-  if (s.outcome !== "insufficient" || s.basis !== "missing-capability") return s.outcome;
+  if (!solo || s.outcome !== "insufficient" || s.basis !== "missing-capability") return s.outcome;
   return s.selected.length ? "selected" : "no_match";
 }
 

@@ -300,7 +300,7 @@ export async function prepareSemanticMethods(
       plans.push(plan);
       results.push(result);
       const choice = result.selection;
-      const outcome = selectionOutcome(result);
+      const outcome = selectionOutcome(result, !!retry);
       notes.push([unit.unitId, stage, outcome ?? result.gap].join(" / "));
       // No match applies only to this inventory. A partial match also needs
       // another stage, but deferral and uncertainty must not widen discovery.
