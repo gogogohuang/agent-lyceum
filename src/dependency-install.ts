@@ -377,9 +377,19 @@ function moveModules(from: string, to: string) {
     fs.renameSync(from, to);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error;
+    requireSafe(fs.lstatSync(from).isDirectory(), "Linked or unsafe node_modules");
+    // Reserve the root exclusively. Node 24+ rejects copying onto even an
+    // empty existing directory with errorOnExist, so copy its children.
     fs.mkdirSync(to);
     try {
-      fs.cpSync(from, to, { recursive: true, verbatimSymlinks: true, force: false, errorOnExist: true });
+      for (const name of fs.readdirSync(from)) {
+        fs.cpSync(path.join(from, name), path.join(to, name), {
+          recursive: true,
+          verbatimSymlinks: true,
+          force: false,
+          errorOnExist: true,
+        });
+      }
     } catch {
       fs.rmSync(to, { recursive: true, force: true });
       throw new Stop("Cross-device dependency copy failed");

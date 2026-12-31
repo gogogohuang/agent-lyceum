@@ -739,17 +739,21 @@ test.each(["success", "interrupted"])("cross-device installation: %s", (mode) =>
   const install = () => prepareDependencies({ ...f, policy: { ...f.policy, version: "10.0.0" } }, ["."]);
   if (mode === "interrupted") {
     const copy = fs.cpSync;
-    const fail = vi
-      .spyOn(fs, "cpSync")
-      .mockImplementationOnce(copy)
-      .mockImplementationOnce(() => {
+    let interrupted = false;
+    const fail = vi.spyOn(fs, "cpSync").mockImplementation((from, to, options) => {
+      if (!interrupted && (to === modules || String(to).startsWith(modules + "/"))) {
+        interrupted = true;
         write(join(modules, "partial"), "incomplete");
         throw new Error("interrupted");
-      });
+      }
+      copy(from, to, options);
+    });
     onTestFinished(() => {
       fail.mockRestore();
     });
     expect(install).toThrow(/copy failed/);
+    expect(interrupted).toBe(true);
+    expect(fs.readFileSync(join(modules, "old"), "utf8")).toBe("old");
     expect(fs.readlinkSync(join(modules, "relative"))).toBe("old");
     expect(existsSync(join(modules, "partial"))).toBe(false);
     expect(existsSync(join(f.home, "install-incomplete.json"))).toBe(true);
@@ -758,6 +762,43 @@ test.each(["success", "interrupted"])("cross-device installation: %s", (mode) =>
   expect(existsSync(join(f.home, "install-incomplete.json"))).toBe(false);
   expect(existsSync(join(f.cwd, "node_modules/.bin/tsc"))).toBe(true);
 });
+
+test.each(["occupied", "linked destination", "linked source", "backup failure"])(
+  "cross-device protection: %s",
+  (mode) => {
+    const f = setup();
+    const modules = join(f.cwd, "node_modules");
+    const outside = join(f.home, "outside");
+    write(join(outside, "sentinel"), "outside");
+    if (mode === "backup failure") write(join(modules, "old"), "old");
+    const rename = fs.renameSync;
+    const spy = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if (to !== modules && !String(to).endsWith("/previous-modules")) return rename(from, to);
+      if (mode === "occupied") write(join(modules, "existing"), "keep");
+      if (mode === "linked destination") fs.symlinkSync(outside, modules);
+      if (mode === "linked source") {
+        rename(from, String(from) + ".original");
+        fs.symlinkSync(outside, from);
+      }
+      throw Object.assign(new Error("cross-device"), { code: "EXDEV" });
+    });
+    onTestFinished(() => { spy.mockRestore(); });
+    if (mode === "backup failure") {
+      const fail = vi.spyOn(fs, "cpSync").mockImplementationOnce(() => { throw new Error("backup failed"); });
+      onTestFinished(() => { fail.mockRestore(); });
+    }
+    const install = () => prepareDependencies({ ...f, policy: { ...f.policy, version: "10.0.0" } }, ["."]);
+    expect(install).toThrow(mode === "linked source" ? /unsafe node_modules/ :
+      mode === "backup failure" ? /copy failed/ : /EEXIST/);
+    expect(existsSync(join(f.home, "install-incomplete.json"))).toBe(true);
+    expect(fs.readdirSync(outside)).toEqual(["sentinel"]);
+    expect(fs.readFileSync(join(outside, "sentinel"), "utf8")).toBe("outside");
+    if (mode === "occupied") expect(fs.readFileSync(join(modules, "existing"), "utf8")).toBe("keep");
+    if (mode === "linked destination") expect(fs.readlinkSync(modules)).toBe(outside);
+    if (mode === "linked source") expect(existsSync(modules)).toBe(false);
+    if (mode === "backup failure") expect(fs.readFileSync(join(modules, "old"), "utf8")).toBe("old");
+  },
+);
 
 test.each(["npm:foo@file:../foo", "npm:foo@https://example.invalid/pkg", "npm:owner/repo"])(
   "rejects non-registry alias %s",
