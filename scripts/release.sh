@@ -23,7 +23,7 @@ if [[ "$dry_run" == true && "$prefix" == v ]]; then
 fi
 git fetch -q origin main --tags
 next=$(bash scripts/next-version.sh "$bump" "$prefix")
-echo "將以 origin/main 發布 $prefix$next：$(git log -1 --format='%h %s' origin/main)"
+echo "將以 origin/main 發布 $prefix${next}：$(git log -1 --format='%h %s' origin/main)"
 if [[ "$dry_run" == false ]]; then
   read -r -p "確定要發布嗎？(y/N) " answer
   [[ "$answer" == [yY] ]] || die "已取消"

@@ -16,7 +16,7 @@ fi
 jobs=$(gh run view "$(jq -r .databaseId <<< "$run")" --json jobs)
 failed=$(jq -r '[.jobs[] | select(.name | test("^(test|macos)\\b")) | select(.conclusion == "failure" or .conclusion == "timed_out") | .name] | join(", ")' <<< "$jobs")
 if [[ -n "$failed" ]]; then
-  echo "❌ $sha 的 main CI 沒有通過（$failed），停止發版。請修正，或確認是機器問題後重跑該 CI" >&2
+  echo "❌ $sha 的 main CI 沒有通過（${failed}），停止發版。請修正，或確認是機器問題後重跑該 CI" >&2
   exit 1
 fi
 jq -r --argjson attempt "$(jq .attempt <<< "$run")" '
