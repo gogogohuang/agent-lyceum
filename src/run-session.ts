@@ -607,6 +607,8 @@ export class RunSession {
           duration_ms: Date.now() - Date.parse(a.since),
           ok: false,
           handling: a.handling,
+          ...(a.runtime ? { runtime: a.runtime } : {}),
+          ...(a.read_only === true ? { read_only: true as const } : {}),
           error: "interrupted",
         });
       }
@@ -2030,7 +2032,10 @@ export class RunSession {
         const handling = unread.map((m) => ({ from: m.meta.from, type: m.meta.type, subject: m.meta.subject, brief: briefOf(m.body), digest: digestOf(m.meta.type, m.body) }));
         // What the panel shows for the message being worked on is uncut; the wake record below keeps the short digest.
         const activeHandling = unread.map((m, i) => ({ ...handling[i]!, digest: digestOf(m.meta.type, m.body, true) }));
-        state.active[agent.name] = { round, since: new Date(started).toISOString(), handling: activeHandling };
+        state.active[agent.name] = {
+          round, since: new Date(started).toISOString(), handling: activeHandling,
+          ...(state.solo_agent ? { runtime: c.runtime, ...(readOnly ? { read_only: true as const } : {}) } : {}),
+        };
         // Write-ahead: until this attempt finishes and stores the thread's new counts, the old baseline is stale. A crash,
         // a kill or a throwing invoker then leaves it stale, so the next resume reports n/a rather than a wrong delta.
         const usageBaseline = c.runtime === "codex" ? state.usage_baselines?.[sessionKey] : undefined;

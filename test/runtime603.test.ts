@@ -1,3 +1,8 @@
+import { runTeam } from "../src/dispatcher.js";
+import { loadRunState } from "../src/run-store.js";
+import { prepareTask } from "../src/task.js";
+import { outboxDir } from "../src/policy.js";
+import { FULL_DONE, makeEnv, write } from "./helpers.js";
 import { historicalInvestigation } from "./fixtures/solo-evidence/historical.js";
 import { replay } from "../src/solo-evidence-replay.js";
 import { spawnSync } from "node:child_process";
@@ -80,6 +85,11 @@ it("keeps the pinned requirement and includes failed writable attempts across a 
 it.each([
   "## Acceptance criteria\n任務驗收明訂跨 Runtime。",
   "## Goal\n必須跨 Runtime 獨審。",
+  "## Goal\n必須跨 Runtime 獨審，不需截圖。",
+  "## Goal\nCross-runtime review is required, not optional.",
+  "## Acceptance criteria\nScreenshots are optional but cross-runtime review is required.",
+  "## Acceptance criteria\nCross-runtime review is required, not optional.",
+  "## Acceptance criteria\n不用截圖，但必須跨 Runtime 獨審。",
 ])("enforces explicit legacy requirements after the runtime switch: %s", async task => {
   switched(task, false);
   expect(facts().runtimePolicy).toMatchObject({ required: true, task: true, conflict: true });
@@ -94,6 +104,9 @@ it("ignores issue quotes and optional preferences", () => {
   expect(taskRequiresCrossRuntime("## Goal\n不要求跨 Runtime 獨審")).toBe(false);
   expect(taskRequiresCrossRuntime("## Acceptance criteria\n不要求跨 Runtime 獨審")).toBe(false);
   expect(taskRequiresCrossRuntime("## Acceptance criteria\nCross-runtime review is not required.")).toBe(false);
+  expect(taskRequiresCrossRuntime("## Acceptance criteria\nCross-runtime review is optional, tests are required.")).toBe(false);
+  expect(taskRequiresCrossRuntime("## Acceptance criteria\n必須截圖，不用做跨 Runtime 獨審。")).toBe(false);
+  expect(taskRequiresCrossRuntime("## Acceptance criteria\nPrefer a cross-runtime review.")).toBe(false);
   expect(taskRequiresCrossRuntime("## Review policy\ncross_runtime: true")).toBe(true);
 });
 it("refuses stale commands, exhaustion, rejected heads and mismatched source IDs", async () => {
@@ -199,4 +212,39 @@ it("replays the linked receipts offline without altering the original pipeline s
   expect(gateWithFacts(collectFacts(request)).ok).toBe(true);
   expect(replay(dir)).toMatchObject({ status: "PASS", matrix: { review: { approved: true } } });
   expect(fs.readFileSync(path.join(dir, "state.json"))).toEqual(state);
+});
+
+it("reviews a resumed Solo run with the interrupted writer still accounted for", async ({ onTestFinished }) => {
+  const env = makeEnv();
+  onTestFinished(env.cleanup);
+  const project = env.project();
+  const runDir = path.join(project.paths.runs, "interrupt");
+  const task = prepareTask({ text: "Ship this change.", cwd: env.root, runDir });
+  const opts = { project, runDir, soloAgent: "lead", log: () => {} };
+  const controller = new AbortController();
+  let snapshot!: ReturnType<typeof loadRunState>;
+  await runTeam({ ...opts, task, signal: controller.signal, invoker: async i => {
+    expect(i.agent.runtime).toBe("claude-code");
+    snapshot = loadRunState(runDir);
+    controller.abort();
+    return { ok: false, cancelled: true, text: "", exitCode: 1, timedOut: false };
+  } });
+  // Restore the active checkpoint as if the process had exited during invocation.
+  fs.writeFileSync(path.join(runDir, "state.json"), JSON.stringify(snapshot));
+  env.editProjectYaml(y => y.replace("  lead:\n", "  lead:\n    runtime: codex\n"));
+  const result = await runTeam({ ...opts, project: env.project(), resume: snapshot, invoker: async i => {
+    write(path.join(outboxDir(i.project, "lead"), "done.md"), "---\ntype: done\nsubject: Finished\noutcome: completed\n---\n" + FULL_DONE);
+    return { ok: true, text: "", exitCode: 0, timedOut: false };
+  } });
+  expect(result.endReason).toBe("done");
+  const { wakes } = loadRunState(runDir);
+  switched("Ship this change.", false);
+  t.setState(s => { s.wakes = wakes; });
+  t.refresh();
+  expect((await pipeline()).review).toBe("pass");
+  expect(gate().ok).toBe(true);
+  expect(wakes).toMatchObject([{ error: "interrupted", runtime: "claude-code" }, { ok: true, runtime: "codex" }]);
+  expect(facts().implRuntimes).toEqual(["claude-code", "codex"]);
+  t.setState(s => { s.solo_task_cross = true; });
+  expect(gate()).toMatchObject({ ok: false, reason: "runtime-policy" });
 });

@@ -22,12 +22,21 @@ export function taskRequiresCrossRuntime(text: string): boolean {
 }
 
 function mandated(text: string, directiveOnly = false) {
-  return text.split(/[。；\n]/).some(line => {
-    if (/(?:不需|無需|免除|不用|不要求|不強制|非必要|可選|偏好|optional|not required|prefer|no need|do not require)/i.test(line)) return false;
-    if (/(?:明訂|必須|要求|強制)\s*跨\s*runtime\s*$/i.test(line)) return true;
-    if (directiveOnly && !/(?:明訂|必須|要求|強制|require[ds]?|must)\s*(?:跨\s*runtime|cross[- ]runtime)/i.test(line)) return false;
-    return /(?:跨\s*runtime\s*(?:獨立\s*)?(?:獨審|審查|review)|cross[- ]runtime (?:independent )?review)/i.test(line);
-  });
+  // An exemption applies to the adjacent review, not to other deliverables.
+  const review = /跨\s*runtime\s*(?:(?:獨立\s*)?(?:獨審|審查|review)|$)|cross[- ]runtime (?:independent )?review/gi;
+  for (const clause of text.split(/[。；，,;.!?！？\n]/)) {
+    for (const match of clause.matchAll(review)) {
+      const before = clause.slice(Math.max(0, match.index - 80), match.index).trimEnd();
+      const end = match.index + match[0].length;
+      const after = clause.slice(end, end + 80).trimStart();
+      if (/(?:不需(?:要)?|無需|免除|不用|不要求|不強制|非必要|可選|偏好|optional|prefer|no need(?: for)?|do not require|not required)\s*(?:額外|再)?(?:進行|做|an?)?$/i.test(before)) continue;
+      if (/^(?:不需|無需|不用|不要求|不強制|非必要|可選|為可選|(?:is )?(?:optional|not required|preferred)\b)/i.test(after)) continue;
+      const explicit = /(?:明訂|必須|要求|強制|require[ds]?|must)$/i.test(before) ||
+        /^(?:(?:is )?(?:required|mandatory|not optional)\b|為必要)/i.test(after);
+      if (explicit || (!directiveOnly && !/runtime\s*$/i.test(match[0]))) return true;
+    }
+  }
+  return false;
 }
 
 export function runtimePolicy(project: ResolvedProject, state: RunState, parts: RequirementPart[] = [], next?: string) {

@@ -52,6 +52,9 @@ export interface SentTopic {
 }
 
 export interface ActiveWake {
+  /** Actual Solo attempt, retained if resume converts it to an interrupted wake. */
+  runtime?: Runtime;
+  read_only?: true;
   round: number;
   since: string;
   handling: WakeTopic[];
