@@ -88,6 +88,16 @@ it("keeps the pinned requirement and includes failed writable attempts across a 
 });
 it.each([
   "## Acceptance criteria\n任務驗收明訂跨 Runtime。",
+  "# Fix login\n必須跨 Runtime 獨審。",
+  "必須跨 Runtime 獨審\n## Scope\nsrc",
+  "## Requirements\nCross-runtime review is required.",
+  "## Goal\n需要跨 Runtime 獨審",
+  "## Goal\n必須通過跨 Runtime 獨審",
+  "## Goal\n必須進行跨 Runtime 獨審",
+  "## Goal\nThis task requires a cross-runtime review.",
+  "## Goal\nCross-runtime review must pass.",
+  "## Goal\nIt's mandatory. Cross-runtime review must pass. Don't skip.",
+  "## Goal\nMust obtain a cross-runtime review.",
   "## Goal\n必須跨 Runtime 獨審。",
   "## Goal\n需完整回歸及跨 Runtime 獨審",
   "## Goal\n須完整回歸及跨 Runtime 獨審",
@@ -106,6 +116,20 @@ it.each([
 it.each(["This does not require cross-runtime review", "No cross-runtime review is required",
   "不需完整回歸及跨 Runtime 獨審", "不必跨 Runtime 獨審", "無須跨 Runtime 獨審", "跨 Runtime 獨審並非必要"])("permits exemption: %s", clause => {
   expect(taskRequiresCrossRuntime("## Acceptance criteria\n" + clause)).toBe(false);
+});
+it.each([
+  "# Fix login\n> 必須跨 Runtime 獨審。",
+  "## Requirements\n'Cross-runtime review must pass.'",
+  "## Requirements\n“Cross-runtime review must pass.”",
+  "## Requirements\n~~~\n必須跨 Runtime 獨審\n~~~",
+  "## 來源\n必須進行跨 Runtime 獨審",
+  '## Intent Authority\n{"sources":[{"text":"Cross-runtime review must pass."}]}',
+  "## Goal\nThis task does not require a cross-runtime review.",
+  "## Goal\n不需要通過跨 Runtime 獨審",
+  "## Goal\nCross-runtime review must not be required.",
+  "## Requirements\nSupport cross-runtime review.",
+])("ignores quoted, descriptive or exempt review text: %s", task => {
+  expect(taskRequiresCrossRuntime(task)).toBe(false);
 });
 it("ignores issue quotes and optional preferences", () => {
   expect(taskRequiresCrossRuntime("## Acceptance criteria\n> Cross-runtime review is required")).toBe(false);
