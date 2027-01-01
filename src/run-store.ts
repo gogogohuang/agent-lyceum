@@ -183,6 +183,7 @@ export interface RunState {
   skill_delivery_issues?: Record<string, string>;
   /** Why `review` is `skipped` (spec 36 D-11). Absent otherwise and on older runs. */
   review_reason?: string;
+  runtime_skip?: string;
   solo_plans?: Plan[];
   review_rounds?: number;
   workflow?: WorkflowState;
@@ -389,6 +390,7 @@ const WireState = z
     selection_block: z.string().regex(/^[123]:[a-f0-9]{64}$/).optional(),
     skill_delivery_issues: z.record(z.string(), z.string()).optional(),
     review_reason: z.string().optional(),
+    runtime_skip: z.string().regex(/^[a-f0-9]{64}$/).optional(),
     solo_plans: z.array(PlanRecord).optional(),
     review_rounds: z.number().int().nonnegative().optional(),
     workflow: WorkflowState.optional(),

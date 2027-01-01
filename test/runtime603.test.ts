@@ -13,7 +13,7 @@ import { pathToFileURL } from "node:url";
 import { afterEach, expect, it, vi } from "vitest";
 import { collectFacts, gateWithFacts } from "../src/review-facts.js";
 import { readLedger } from "../src/review-ledger.js";
-import { supplementFor } from "../src/review-preflight.js";
+import { runtimeSkipFor, supplementFor } from "../src/review-preflight.js";
 import { submitReview } from "../src/review-submit.js";
 import { runPipelineReview } from "../src/solo-pipeline-run.js";
 import { taskRequiresCrossRuntime } from "../src/solo-runtime-policy.js";
@@ -61,7 +61,11 @@ it.each([undefined, false, true])("#603 runtime switch with task requirement and
   expect(await pipeline()).toMatchObject({ review: "skipped" });
   expect(gate().ok).toBe(false);
   expect(ledger()).toHaveLength(0);
-  expect(report()?.delivery?.state).not.toBe("deliverable");
+  t.refresh();
+  expect(t.run("review.mjs", ["candidates", "--run", RUN_ID]).out.data).toMatchObject({
+    submittable: true, available: [{ agent: "qa-member" }],
+  });
+  expect(report()?.delivery).toMatchObject({ state: "in_review", reason: "review_pending", evidence: { gate: "rejected" } });
 });
 it.each([undefined, false, true])("independent same-runtime session with setting %s", async setting => {
   switched("Ship this change.", setting);
@@ -85,6 +89,9 @@ it("keeps the pinned requirement and includes failed writable attempts across a 
 it.each([
   "## Acceptance criteria\n任務驗收明訂跨 Runtime。",
   "## Goal\n必須跨 Runtime 獨審。",
+  "## Goal\n需完整回歸及跨 Runtime 獨審",
+  "## Goal\n須完整回歸及跨 Runtime 獨審",
+  "## Acceptance criteria\n不可免除跨 Runtime 獨審",
   "## Goal\n必須跨 Runtime 獨審，不需截圖。",
   "## Goal\nCross-runtime review is required, not optional.",
   "## Acceptance criteria\nScreenshots are optional but cross-runtime review is required.",
@@ -96,7 +103,13 @@ it.each([
   expect((await pipeline()).review).toBe("skipped");
   expect(gate().ok).toBe(false);
 });
+it.each(["This does not require cross-runtime review", "No cross-runtime review is required",
+  "不需完整回歸及跨 Runtime 獨審", "不必跨 Runtime 獨審", "無須跨 Runtime 獨審", "跨 Runtime 獨審並非必要"])("permits exemption: %s", clause => {
+  expect(taskRequiresCrossRuntime("## Acceptance criteria\n" + clause)).toBe(false);
+});
 it("ignores issue quotes and optional preferences", () => {
+  expect(taskRequiresCrossRuntime("## Acceptance criteria\n> Cross-runtime review is required")).toBe(false);
+  expect(taskRequiresCrossRuntime("## Goal\n僅引用「需完整回歸及跨 Runtime 獨審」")).toBe(false);
   expect(taskRequiresCrossRuntime("## Sources\n~~~\n## Review policy\ncross_runtime: true\n~~~")).toBe(false);
   expect(taskRequiresCrossRuntime("## Sources\nRequire cross-runtime review")).toBe(false);
   expect(taskRequiresCrossRuntime("## Acceptance criteria\n不需跨 Runtime 獨審")).toBe(false);
@@ -141,8 +154,17 @@ it("keeps the original receipt on interruption or drift and consumes exactly one
   fs.appendFileSync(path.join(t.fx.runDir, "reviews", supplement + ".md"), "changed");
   expect(gate()).toMatchObject({ ok: false, reason: "invalid-evidence" });
 });
-it("uses the Skill with an isolated CLI fixture and a scripted reviewer to supplement once", async () => {
-  const id = await historical();
+it.each(["pass", "skip"])("uses the Skill with an isolated CLI fixture after a %s", async mode => {
+  if (mode === "skip") {
+    switched(required);
+    expect(await pipeline()).toMatchObject({ review: "skipped", rounds: 0 });
+  } else await historical();
+  const stateFile = path.join(t.fx.runDir, "state.json");
+  const before = fs.readFileSync(stateFile);
+  const id = mode === "skip" ? facts().state!.runtime_skip : ledger()[0]!.review_id;
+  expect(id).toBeTruthy();
+  const policy = mode === "skip" ? { runtime_skip: id } : { supplement: id };
+  const link = mode === "skip" ? { resumes_skip: id } : { supplements: id };
   const { root, repo, home, config } = t.fx.env;
   const bin = path.join(root, "bin");
   fs.mkdirSync(bin);
@@ -159,17 +181,21 @@ it("uses the Skill with an isolated CLI fixture and a scripted reviewer to suppl
     const r = spawnSync(process.execPath, [script(file), ...args, "--run", RUN_ID, "--project", "demo"], { cwd: repo, encoding: "utf8", env });
     return parseOne(r.stdout, r.stderr);
   };
-  expect(run("show").data).toMatchObject({ delivery: { state: "blocked" }, review_policy: { required: true, supplement: id } });
+  expect(run("show").data).toMatchObject({ delivery: { state: mode === "skip" ? "in_review" : "blocked" }, review_policy: { required: true, ...policy } });
   const candidates = run("candidates");
-  expect(candidates, JSON.stringify(candidates)).toMatchObject({ data: { submittable: true, review_policy: { supplement: id }, available: [{ agent: "qa-member" }] } });
+  expect(candidates, JSON.stringify(candidates)).toMatchObject({ data: { submittable: true, review_policy: policy, available: [{ agent: "qa-member" }] } });
   const args = ["submit", "--reviewer", "qa-member"];
   expect(run(...args).error?.code).toBe("consent_required");
   const result = run(...args, "--authorized");
-  expect(result, JSON.stringify(result)).toMatchObject({ data: { supplements: id, gate: { passed: true, head: t.fx.head } } });
-  expect(run("gate").data).toMatchObject({ passed: true, verified_head: t.fx.head, review: { supplements: id } });
+  expect(result, JSON.stringify(result)).toMatchObject({ data: { ...link, gate: { passed: true, head: t.fx.head } } });
+  expect(run("gate").data).toMatchObject({ passed: true, verified_head: t.fx.head, review: link });
   expect(run("show").data.delivery.state).toBe("deliverable");
   expect(run(...args, "--authorized").ok).toBe(false);
-  expect(ledger()).toHaveLength(2);
+  expect(ledger()).toHaveLength(mode === "skip" ? 1 : 2);
+  expect(ledger().at(-1)).toMatchObject(link);
+  expect(fs.readFileSync(stateFile)).toEqual(before);
+  expect(report()?.review).toBe("pass");
+  expect(report()?.needs_human_review).toBeFalsy();
 }, 120_000);
 
 it("revalidates writing evidence while the supplemental reviewer is answering", async () => {
@@ -247,4 +273,114 @@ it("reviews a resumed Solo run with the interrupted writer still accounted for",
   expect(facts().implRuntimes).toEqual(["claude-code", "codex"]);
   t.setState(s => { s.solo_task_cross = true; });
   expect(gate()).toMatchObject({ ok: false, reason: "runtime-policy" });
+});
+
+async function skipped() {
+  switched(required);
+  const result = await pipeline();
+  expect(result).toMatchObject({ review: "skipped", rounds: 0, reason: expect.stringMatching(/^runtime-policy:/) });
+  expect(supplementFor(facts())).toBeUndefined();
+  const token = runtimeSkipFor(facts());
+  expect(token).toBeTruthy();
+  return { ...input(), reviewer: "qa-member", supplement: "skip:" + token, say: () => {} };
+}
+
+it("requires the bound refusal and serializes competing first verdicts", async () => {
+  const opts = await skipped();
+  const invoker = vi.fn(async (i: { userPrompt: string }) => evidenceReply(i.userPrompt));
+  const submit = (supplement?: string) => submitReview({ ...opts, supplement, invoker });
+  expect((await submit()).ok).toBe(false);
+  expect((await submit("skip:wrong")).ok).toBe(false);
+  expect(invoker).not.toHaveBeenCalled();
+  const results = await Promise.all([submit(opts.supplement), submit(opts.supplement)]);
+  expect(results.filter(r => r.ok)).toHaveLength(1);
+  expect(invoker).toHaveBeenCalledTimes(1);
+  expect(gate().ok).toBe(true);
+  expect(runtimeSkipFor(facts())).toBeUndefined();
+  t.setState(s => { delete s.runtime_skip; });
+  expect(gate().ok).toBe(false);
+});
+
+it.each(["other skip", "missing binding", "budget", "verification", "commands", "head", "instructions", "tree"])("refuses runtime skip after %s drift", async change => {
+  const opts = await skipped();
+  if (change === "other skip") t.setState(s => { s.review_reason = "no-verdict"; });
+  if (change === "missing binding") t.setState(s => { delete s.runtime_skip; });
+  if (change === "budget") t.setState(s => { s.review_rounds = 2; });
+  if (change === "verification") t.setState(s => { s.verify![0]!.commands[0]!.ms++; });
+  if (change === "commands") t.fx.env.editProjectYaml(y => y.replace('"true"', '"false"'));
+  if (change === "head") t.fx.commitOnBranch("other", "moved");
+  if (change === "instructions") fs.appendFileSync(path.join(t.fx.runDir, "task.md"), "new requirement");
+  if (change === "tree") t.setState(s => { s.verify![0]!.diff_hash = t.fx.treeOf(t.fx.base); });
+  const invoker = vi.fn();
+  expect(runtimeSkipFor(facts())).toBeUndefined();
+  expect((await submitReview({ ...opts, invoker })).ok).toBe(false);
+  expect(invoker).not.toHaveBeenCalled();
+  expect(gate().ok).toBe(false);
+});
+
+it("stops after the replacement rejects the same head", async () => {
+  const opts = await skipped();
+  const invoker = vi.fn(async (i: { userPrompt: string }) => evidenceReply(i.userPrompt, "changes_requested"));
+  expect(await submitReview({ ...opts, invoker })).toMatchObject({ ok: true });
+  expect((await submitReview({ ...opts, invoker })).ok).toBe(false);
+  expect(invoker).toHaveBeenCalledTimes(1);
+  expect(ledger()).toHaveLength(1);
+  expect(gate().ok).toBe(false);
+});
+
+it("replays an authorized first review after runtime refusal", async ({ onTestFinished }) => {
+  const { env, dir, review, cleanup } = await historicalInvestigation(true, true, true);
+  onTestFinished(cleanup);
+  env.editProjectYaml(y => y.replace("other-reviewer:\n    runtime: claude-code", "other-reviewer:\n    runtime: codex")
+    .replace("verify:", "verify:\n  cross_runtime: true"));
+  expect(await review()).toMatchObject({ review: "skipped", rounds: 0 });
+  const request = { home: env.home, project: "demo", implRunId: "historical" };
+  const supplement = "skip:" + runtimeSkipFor(collectFacts(request));
+  const result = await submitReview({ ...request, supplement, reviewer: "qa-member", invoker: async i => evidenceReply(i.userPrompt) });
+  expect(result).toMatchObject({ ok: true });
+  expect(gateWithFacts(collectFacts(request)).ok).toBe(true);
+  expect(replay(dir)).toMatchObject({ status: "PASS", matrix: { review: { approved: true } } });
+});
+
+it.each([1, 2])("keeps the previous rejection under a %i-round limit", async max => {
+  switched(required);
+  const first = await submitReview({ ...input(), reviewer: "qa-member", say: () => {},
+    invoker: async i => evidenceReply(i.userPrompt, "changes_requested") });
+  expect(first.ok).toBe(true);
+  const original = ledger();
+  t.fx.fix("src/web/a.txt", "fixed");
+  expect(await pipeline()).toMatchObject({ review: "skipped", rounds: 1 });
+  const token = runtimeSkipFor(facts());
+  expect(token).toBeTruthy();
+  t.fx.env.editProjectYaml(y => y + "\nsolo: { pipeline: { enabled: true, reviewer: fe-member, max_review_rounds: " + max + " } }\n");
+  const invoker = vi.fn(async (i: { userPrompt: string }) => evidenceReply(i.userPrompt));
+  const r = await submitReview({ ...input(), supplement: "skip:" + token, reviewer: "qa-member", invoker, say: () => {} });
+  expect(r.ok).toBe(max === 2);
+  expect(invoker).toHaveBeenCalledTimes(max - 1);
+  expect(gate().ok).toBe(max === 2);
+  expect(ledger()).toHaveLength(max);
+  expect(ledger()[0]).toEqual(original[0]);
+});
+
+it.each(["attempt", "verification", "reviewer"])("voids a first review after concurrent %s drift", async change => {
+  const opts = await skipped();
+  const result = await submitReview({ ...opts, invoker: async i => {
+    if (change === "attempt") fs.writeFileSync(path.join(t.fx.runDir, "review-attempt"), "other");
+    if (change === "verification") t.setState(s => { s.verify![0]!.commands[0]!.ms++; });
+    if (change === "reviewer") t.fx.env.editProjectYaml(y => y.replace("qa-member: {}", "qa-member: {runtime: codex}"));
+    return evidenceReply(i.userPrompt);
+  } });
+  expect(result).toMatchObject({ ok: false, reason: "voided" });
+  expect(ledger()).toHaveLength(0);
+  expect(gate().ok).toBe(false);
+});
+
+it("does not offer a runtime skip without an eligible reviewer", async () => {
+  await skipped();
+  t.fx.env.editProjectYaml(y => y.replace("qa-member: {}", "qa-member: {runtime: codex}"));
+  t.refresh();
+  expect(t.run("review.mjs", ["candidates", "--run", RUN_ID]).out.data).toMatchObject({
+    submittable: false, available: [], blockers: [{ reason: "no_independent_reviewer" }],
+  });
+  expect(gate().ok).toBe(false);
 });

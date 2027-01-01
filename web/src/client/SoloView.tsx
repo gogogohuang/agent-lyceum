@@ -9,7 +9,9 @@ export function SoloView({ run, now, historical }: { historical?: boolean; run: 
   const runtime = [recent?.runtime, recent?.model].filter(Boolean).join(" / ");
   const rejected = run.delivery?.evidence?.gate === "rejected";
   const pending = rejected || awaitsReview(run);
-  const label = run.delivery?.details?.gateReason === "runtime-policy" ? "缺少跨 Runtime 獨審"
+  const deferred = run.review === "skipped" && run.delivery?.reason === "review_pending";
+  const label = deferred ? "待跨 Runtime 獨審"
+    : run.delivery?.details?.gateReason === "runtime-policy" ? "缺少跨 Runtime 獨審"
     : rejected && run.review === "pass" ? "原審查通過，交付 Gate 未通過"
     : historical ? "通過（歷史紀錄）" : run.review ? reviewLabels[run.review]
     : run.review_status ? (run.review_status === "passed" ? "通過" : "待審查") : "尚無紀錄";
@@ -47,7 +49,9 @@ export function SoloView({ run, now, historical }: { historical?: boolean; run: 
           ))}
         </dl>
       </div>
-      {pending && <p className="mt-3 rounded-lg bg-warn-soft p-3 text-sm text-warn">待人工審查。合併前請查看報告並確認交付內容。</p>}
+      {pending && <p className="mt-3 rounded-lg bg-warn-soft p-3 text-sm text-warn">
+        {deferred ? run.delivery?.next[0]?.text : "待人工審查。合併前請查看報告並確認交付內容。"}
+      </p>}
       {run.current_step && <p className="mt-3 text-sm">目前步驟　{run.current_step}</p>}
     </>
   );

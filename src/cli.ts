@@ -1386,7 +1386,7 @@ review
   .description("Review the committed head of a run with a committed result branch once, read-only, with a global-library or project agent.\n\n  - exits 0 when a verdict was recorded, whether it is pass, changes_requested or fail; the gate decides\n  - exits 1 when the review was refused, voided or failed: nothing is recorded\n  - exits 130 when cancelled")
   .requiredOption("--reviewer <agent>", "a global-library or project agent that reviews; the project's settings apply when it lists the agent")
   .option("-p, --project <name>")
-  .option("--supplement <review-id>", "authorize one missing cross-runtime review of this verified pass")
+  .option("--supplement <source>", "authorize one cross-runtime review for a pass ID or skip:<binding>")
   .action(async (runQuery: string, opts: { reviewer: string; project?: string; supplement?: string }) => {
     try {
       const pr = loadProject(opts.project);

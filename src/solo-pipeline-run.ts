@@ -53,6 +53,7 @@ export async function runPipelineReview(d: PipelineRunDeps): Promise<LoopResult>
   let reserved = 0;
   let busy = false;
   let binding: string | undefined;
+  let runtimeSkip: string | undefined;
   function currentSnapshot() {
     const marker = loadRunState(d.runDir).verify_done;
     if (!marker?.snapshotId) return;
@@ -135,7 +136,7 @@ export async function runPipelineReview(d: PipelineRunDeps): Promise<LoopResult>
       binding = reviewBinding(state);
       const r = await submit({ busyRetry, home: d.home, project: d.project, implRunId: d.implRunId, reviewer: d.reviewer, signal: d.signal, structured: true });
       if (r.ok) submitted = true;
-      else { skillIssue = r.skillIssue; busy = r.busy === true; }
+      else { runtimeSkip = r.runtimeSkip; skillIssue = r.skillIssue; busy = r.busy === true; }
       return r.ok ? { ok: true, text: r.text } : { ok: false, detail: `${r.reason}: ${r.detail}` };
     },
     readReply: (entry) => {
@@ -183,6 +184,8 @@ export async function runPipelineReview(d: PipelineRunDeps): Promise<LoopResult>
   state.needs_human_review = result.needsHumanReview;
   if (result.review === "skipped" && result.reason) state.review_reason = reasonCode(result.reason);
   else delete state.review_reason;
+  if (runtimeSkip && state.review_reason === "runtime-policy") state.runtime_skip = runtimeSkip;
+  else delete state.runtime_skip;
   if (skillIssue) state.skill_issue = skillIssue;
   else if (result.review !== "skipped" ||
     (submitted && state.skill_issue === initial.skill_issue && !state.skill_delivery_issues)) {

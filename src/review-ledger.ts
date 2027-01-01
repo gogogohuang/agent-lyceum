@@ -37,6 +37,7 @@ export const LedgerEntrySchema = z.discriminatedUnion("v", [
     .object({
       v: z.literal(2),
       ...LedgerFields,
+      resumes_skip: z.string().regex(/^[a-f0-9]{64}$/).optional(),
       supplements: z.string().regex(NAME_RE).optional(),
       runtime_policy: z.object({
         required: z.boolean(), pinned: z.boolean(), task: z.boolean(),
@@ -90,6 +91,11 @@ export function appendEntry(file: string, entry: LedgerEntry, soloLimit?: number
       const prior = deliveryEntries(cur.entries, parsed.impl_run_id, parsed.delivery_id).at(-1);
       if (!publishSupplement || prior?.review_id !== parsed.supplements || prior.head !== parsed.head || prior.verdict !== "pass")
         throw new ReviewLimitError("Supplement superseded by another submission");
+      publishSupplement();
+    } else if (parsed.v === 2 && parsed.resumes_skip) {
+      const prior = deliveryEntries(cur.entries, parsed.impl_run_id, parsed.delivery_id);
+      if (!publishSupplement || prior.some(e => e.head === parsed.head))
+        throw new ReviewLimitError("Policy skip superseded by another submission");
       publishSupplement();
     }
     appendJsonLine(file, parsed, { fsync: true });
@@ -157,4 +163,27 @@ export function linkedPass(entry: LedgerEntry, previous: LedgerEntry | undefined
     previous.verify_head === entry.verify_head && previous.input_digest === entry.input_digest &&
     previous.impl_runtime === entry.impl_runtime && previous.impl_runtime.split(",").includes(previous.reviewer_runtime) &&
     independentSoloReviewer(previous, state) && isDeepStrictEqual(previous.evidence, entry.evidence);
+}
+
+// Bind only a pre-call collision. A skipped stage is never a synthetic pass.
+// Usage is omitted from archived rows, so it cannot participate in replay.
+export function skipBinding(state: RunState, writers: string, prior: LedgerEntry[]) {
+  return sha256Of(JSON.stringify([
+    state.run_id, state.result_branch, state.deliveries?.at(-1), state.verify, state.verify_done,
+    writers, prior.map(row => ({ ...row, usage: undefined })),
+  ]));
+}
+
+export function matchesRuntimeSkip(state: RunState, writers: string, prior: LedgerEntry[]) {
+  const head = state.result_branch?.head;
+  return !!head && !!writers && state.solo_agent && state.end_reason === "done" && state.outcome === "completed" &&
+    state.review === "skipped" && state.review_reason === "runtime-policy" && state.needs_human_review === true &&
+    state.review_rounds === prior.length && prior.every(e => e.head !== head && e.base === state.result_branch?.base &&
+      e.verdict === "changes_requested") && state.runtime_skip === skipBinding(state, writers, prior);
+}
+
+export function linkedSkip(entry: LedgerEntry, state: RunState, prior: LedgerEntry[]) {
+  return entry.v === 2 && !entry.supplements && !!entry.resumes_skip && entry.resumes_skip === state.runtime_skip &&
+    entry.runtime_policy?.required === true && !entry.impl_runtime.split(",").includes(entry.reviewer_runtime) &&
+    matchesRuntimeSkip(state, entry.impl_runtime, prior);
 }

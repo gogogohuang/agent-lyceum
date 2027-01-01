@@ -178,6 +178,7 @@ export function resetReviewOnResume(state: RunState, followup: boolean): void {
     delete state.selection_block;
     delete state.skill_delivery_issues;
     delete state.review_reason;
+    delete state.runtime_skip;
     delete state.review_rounds;
     state.needs_human_review = undefined;
   }
@@ -2170,7 +2171,7 @@ export class RunSession {
             abandonClaim(runDir, claim.id);
             delete state.active[agent.name];
             state.wakes.push({ round, agent: agent.name, at: new Date().toISOString(), duration_ms: Date.now() - started,
-              handling, ok: false, error, kind: result.kind, runtime: c.runtime });
+              handling, ok: false, error, kind: result.kind, runtime: c.runtime, ...(readOnly ? { read_only: true as const } : {}) });
             state.failure = { agent: agent.name, attempts: calls, error };
             this.saveState();
             throw Error(error);

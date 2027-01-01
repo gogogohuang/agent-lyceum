@@ -10,7 +10,7 @@ import { criteria, digestOf } from "./review-evidence.js";
 import { collectFacts } from "./review-facts.js";
 import { crossRuntimeBlock, isSoloReviewPending } from "./review-gate.js";
 import { ledgerPath, readLedger } from "./review-ledger.js";
-import { reviewPreflight, supplementFor } from "./review-preflight.js";
+import { reviewPreflight, runtimeSkipFor, supplementFor } from "./review-preflight.js";
 import type { RunState } from "./run-store.js";
 import { reviewStampOf } from "./solo-review-status.js";
 import { replay } from "./solo-evidence-replay.js";
@@ -294,8 +294,15 @@ function reviewed(project: ResolvedProject, facts: DeliveryFacts, stamp?: string
     facts.policy.review_required ||= archive.matrix.review.required;
   }
   const check = c.facts.run && reviewPreflight(c, c.facts.run, ledgerPath(project.home, project.name), facts.run.review_failure === "busy");
-  const delivery = deriveDelivery({ ...facts, gate: c.facts, problem: c.problem, verify_changed: facts.verify_changed || (!!c.verifyError && c.facts.run?.verify?.passed),
+  const pendingSkip = runtimeSkipFor(c);
+  const run = pendingSkip || (c.state?.runtime_skip && evaluateReviewGate(c.facts).ok)
+    ? { ...facts.run, review: undefined, needs_human_review: false } : facts.run;
+  const delivery = deriveDelivery({ ...facts, run, gate: c.facts, problem: c.problem, verify_changed: facts.verify_changed || (!!c.verifyError && c.facts.run?.verify?.passed),
     submit_refusal: check && !check.ok ? check.reason : undefined });
+  if (pendingSkip && delivery.reason === "review_pending") {
+    delivery.detail = "原審查因 Runtime 相同而略過，此版本尚無審查結果";
+    delivery.next = [{ text: "用 review.mjs candidates 查詢可用人選，取得授權後審查同一版本" }];
+  }
   if (delivery.reason === "review_invalid" && delivery.details?.gateReason === "runtime-policy" && supplementFor(c)) {
     delivery.detail = "原審查與寫入使用相同 Runtime，仍需跨 Runtime 獨審";
     delivery.next = [{ text: "用 review.mjs candidates 查詢可用人選，取得授權後補審同一版本" }];
@@ -349,7 +356,7 @@ export function deliveryCollector(project: ResolvedProject, sharedStamp?: string
         facts.verify_changed = v.commands_digest !== digestOf(commands) || v.commands.length !== commands.length ||
           v.commands.some((c, i) => !commandPassed(c) || c.name !== commands[i]?.name || c.command_digest !== digestOf(commands[i]));
       }
-      if (state.verify_done || ledger.entries.some(e => e.impl_run_id === run.run_id) || (policy.review_required && !policy.in_run_review)) {
+      if (state.runtime_skip || state.verify_done || ledger.entries.some(e => e.impl_run_id === run.run_id) || (policy.review_required && !policy.in_run_review)) {
         stamp ??= reviewStampOf(project);
         return reviewed(project, facts, stamp);
       }

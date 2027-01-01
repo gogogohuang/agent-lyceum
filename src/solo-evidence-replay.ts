@@ -9,7 +9,7 @@ import { EvidenceMarker } from "./solo-evidence-stage.js";
 
 import { isDeepStrictEqual as equal } from "node:util";
 import { createHash } from "node:crypto";
-import { linkedPass, independentSoloReviewer, LedgerEntrySchema, LEDGER_FILE } from "./review-ledger.js";
+import { linkedSkip, linkedPass, independentSoloReviewer, LedgerEntrySchema, LEDGER_FILE } from "./review-ledger.js";
 import { countFindings, parseFindings } from "./review-findings.js";
 import { codeReview } from "./solo-evidence-review-context.js";
 import { bindEvidence, type EvidenceBinding, type EvidencePolicy } from "./solo-evidence.js";
@@ -76,7 +76,7 @@ function checkReview(root: string, read: (name: string) => string, state: RunSta
     return;
   }
   if (!record?.input_digest || data.verifyIndex === null || !/^[\w-][\w.-]*$/.test(id) ||
-      state.review_reason !== undefined || (state.result_branch &&
+      (state.result_branch &&
         (state.result_branch.head !== data.sourceSha || state.result_branch.base !== data.baseSha))) return invalid();
   // A run-local export only. Never consult the live project's ledger or Git objects.
   const entry = entries.at(-1);
@@ -89,6 +89,8 @@ function checkReview(root: string, read: (name: string) => string, state: RunSta
       !independentSoloReviewer(entry, state)) return invalid();
 
   const delivery = entries.filter(row => row.delivery_id === entry.delivery_id);
+  const resumed = linkedSkip(entry, state, delivery.slice(0, -1));
+  if (!resumed && (entry.resumes_skip || state.review_reason !== undefined)) return invalid();
   const original = entry.supplements ? delivery.at(-2) : undefined;
   if (entry.supplements && (!original || !linkedPass(entry, original, state))) return invalid();
   const pipeline = original ? delivery.slice(0, -1) : delivery;
@@ -96,7 +98,7 @@ function checkReview(root: string, read: (name: string) => string, state: RunSta
   const manual = entry.verdict !== "pass" && state.review === undefined &&
     state.review_rounds === undefined && state.needs_human_review === undefined;
   const summary = original ? "pass" : entry.verdict === "changes_requested" ? "exhausted" : entry.verdict;
-  if (!manual && (state.review !== summary || state.review_rounds !== pipeline.length ||
+  if (!resumed && !manual && (state.review !== summary || state.review_rounds !== pipeline.length ||
       state.needs_human_review !== (summary !== "pass"))) invalid();
   if (state.solo_plans) state.solo_plans = PlanRecord.array().parse(state.solo_plans);
   const limit = reviewLimit(state,delivery,2);

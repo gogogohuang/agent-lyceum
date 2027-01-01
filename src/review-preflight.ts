@@ -1,7 +1,10 @@
+import fs from "node:fs";
+import path from "node:path";
+import { readRegularFileNoFollow } from "./fs-util.js";
 import { evaluateReviewGate } from "./delivery-gate.js";
 import { matchesBusyHistory } from "./review-quota.js";
 import type { CollectedFacts } from "./review-facts.js";
-import { attemptsFor, deliveryEntries } from "./review-ledger.js";
+import { matchesRuntimeSkip, attemptsFor, deliveryEntries } from "./review-ledger.js";
 import type { SubmitRefusal } from "./review-submit.js";
 import { workflowReview } from "./solo-evidence-proof.js";
 
@@ -72,4 +75,22 @@ export function supplementFor(c: CollectedFacts): string | undefined {
       (state.review_rounds ?? 0) >= solo.retryLimit ||
       !reviewPreflight(c, facts.run, "review ledger").ok) return;
   return other.entry.review_id;
+}
+
+/** The pipeline refused the configured reviewer before invoking it. No verdict exists for this head. */
+export function runtimeSkipFor(c: CollectedFacts): string | undefined {
+  const { state, facts } = c;
+  if (!state?.runtime_skip || !facts.run || !facts.solo || !facts.crossRuntimeRequired || !c.implRuntime ||
+      state.skill_issue || !c.target || !reviewPreflight(c, facts.run, "review ledger").ok) return;
+  const gate = evaluateReviewGate(facts);
+  if (gate.ok || (gate.reason !== "no-entry" && gate.reason !== "wrong-version")) return;
+  const prior = deliveryEntries(facts.ledger.entries, state.run_id, facts.solo.delivery);
+  if (!matchesRuntimeSkip(state, c.implRuntime, prior)) return;
+  // Pre-call refusal never creates an attempt. A later attempt, even without
+  // a verdict, must not be overwritten by this authorization.
+  const previous = facts.ledger.entries.filter(e => e.impl_run_id === state.run_id).at(-1);
+  const marker = path.join(c.runDir, "review-attempt");
+  if (previous ? readRegularFileNoFollow(marker)?.toString() !== previous.review_id
+    : fs.lstatSync(marker, { throwIfNoEntry: false })) return;
+  return state.runtime_skip;
 }

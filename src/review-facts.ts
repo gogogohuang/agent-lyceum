@@ -16,7 +16,7 @@ import { evaluateReviewGate, type GateFacts, type GateReason } from "./delivery-
 import type { LedgerEntry } from "./review-ledger.js";
 import { NAME_RE } from "./paths.js";
 import { responseEvidence, collectRequirements, diffOrUndefined, inputDigest, type RequirementPart, RequirementsNotText, RequirementsTooLarge } from "./review-input.js";
-import { deliveryEntries, independentSoloReviewer, ledgerPath, readLedger } from "./review-ledger.js";
+import { linkedSkip, deliveryEntries, independentSoloReviewer, ledgerPath, readLedger } from "./review-ledger.js";
 import { loadRunState, type RunState } from "./run-store.js";
 import { readWakeMetricsForRun, roundFromWakeId } from "./wake-metrics-read.js";
 
@@ -285,7 +285,11 @@ export function collectFacts(input: { home: string; project: string; implRunId: 
       // Exclude only the stale summary, never a failure from the live evidence checks.
       const reconciling = !!finalizingReviewId && !solo.error && solo.reviewId === finalizingReviewId &&
         quotaReviewAction(state, runDir) === "reconcile";
-      if (!reconciling && (state.review === "skipped" || state.review === "exhausted")) {
+      const rows = deliveryEntries(ledger.entries, run.id, solo.delivery);
+      const latest = rows.at(-1);
+      const recovered = latest && latest.review_id === solo.reviewId && linkedSkip(latest, state, rows.slice(0, -1));
+      if (!recovered && latest?.v === 2 && latest.resumes_skip) solo.error = "Invalid runtime refusal binding";
+      if (!recovered && !reconciling && (state.review === "skipped" || state.review === "exhausted")) {
         const retry = state.review === "skipped" && state.review_rounds === 0 && state.review_reason === "verify-stale" &&
           state.verify_done && solo.delivery && evaluateReviewGate(out.facts).ok;
         solo.error = `Solo review was ${state.review}`;

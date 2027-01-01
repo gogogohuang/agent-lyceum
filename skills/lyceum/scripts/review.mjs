@@ -166,6 +166,10 @@ async function readReviewers(ctx, run, lead) {
 /** Gate reasons that one review of the current commit can settle. */
 const REVIEWABLE = ["no-entry", "wrong-version"];
 
+function runtimeSkip(run) {
+  return run.solo_agent && run.review === "skipped" && run.review_policy?.required && run.review_policy.runtime_skip;
+}
+
 /** Why the run cannot be reviewed whatever the reviewer, from its report alone. */
 function runProblem(run) {
   if (run.state === "running") return new Refusal("run_active", "The run is still working; there is nothing finished to review.", ["Ask again later: status.mjs show --run " + run.run_id]);
@@ -175,8 +179,8 @@ function runProblem(run) {
   if (run.review_retryable === true && run.review === "skipped" && run.review_failure === "busy") return unavailable("pipeline_unfinished", "The reviewer was busy before this round started.", [`After release and consent use launch.mjs resume --run ${run.run_id} --confirm-recover without a task file. Recheck the gate.`]);
   if (run.review_recovery_blocked && run.review === "skipped") return unavailable("pipeline_reviewed", run.review_recovery_blocked, [PERSON]);
   if (run.review_retryable === true && run.review === "skipped") return unavailable("pipeline_unfinished", "The runtime rejected the review before a verdict.", ["After restoring authentication or quota and obtaining consent, use launch.mjs resume --confirm-recover without a follow-up on this run."]);
-  if (run.review !== undefined && !(run.review === "pass" && run.review_policy?.supplement)) return unavailable("pipeline_reviewed", `The project's pipeline already ended its independent review of this delivery as "${run.review}". It is not submitted again.`, run.review === "pass" ? ["Check whether it still holds: status.mjs gate --run " + run.run_id] : [PERSON, FOLLOW_UP]);
-  if (run.needs_human_review) return unavailable("needs_human_review", "The run is flagged for a person's review; another model review does not replace that.", [PERSON]);
+  if (run.review !== undefined && !runtimeSkip(run) && !(run.review === "pass" && run.review_policy?.supplement)) return unavailable("pipeline_reviewed", `The project's pipeline already ended its independent review of this delivery as "${run.review}". It is not submitted again.`, run.review === "pass" ? ["Check whether it still holds: status.mjs gate --run " + run.run_id] : [PERSON, FOLLOW_UP]);
+  if (run.needs_human_review && !runtimeSkip(run)) return unavailable("needs_human_review", "The run is flagged for a person's review; another model review does not replace that.", [PERSON]);
   if (run.outcome !== "completed" && run.outcome !== "partial") return unavailable(`outcome_${run.outcome ?? "unknown"}`, `The run ended as ${run.outcome ?? "unknown"}, so there is no delivery to review.`, ["See references/recovery.md."]);
   if (run.delivery?.evidence?.review === "exhausted") return unavailable("budget_exhausted", "The review budget of this delivery is used up.", [PERSON]);
 }
@@ -191,7 +195,7 @@ function gateProblem(gate) {
 
 function pipelineProblem(run, who) {
   if (who.active) return new Refusal("run_active", "A process still works on this run (its pipeline may be reviewing it now).", ["Ask again later: status.mjs show --run " + run.run_id]);
-  if (!run.review_policy?.supplement && run.solo_agent && (who.pipelineReviewer || who.policy === true)) return unavailable("pipeline_unfinished", `The project's pipeline reviews this delivery with ${who.pipelineReviewer ?? "its configured reviewer"} and has not recorded a result.`, ["With the user's consent, resume the run without a follow-up: the pipeline then finishes its own review."]);
+  if (!runtimeSkip(run) && !run.review_policy?.supplement && run.solo_agent && (who.pipelineReviewer || who.policy === true)) return unavailable("pipeline_unfinished", `The project's pipeline reviews this delivery with ${who.pipelineReviewer ?? "its configured reviewer"} and has not recorded a result.`, ["With the user's consent, resume the run without a follow-up: the pipeline then finishes its own review."]);
 }
 
 async function inspect(ctx, id) {
@@ -214,7 +218,7 @@ async function inspect(ctx, id) {
     (d === undefined || (d.reason === "ready" && d.state === "deliverable" &&
       d.evidence?.verification === "passed" && d.evidence.review === "not_required"));
   const firstTeam = gate.reason === "no-entry" && !run.solo_agent && d?.reason !== "review_unavailable";
-  if (!problem && !supplement && !pending && !firstSolo && !firstTeam) {
+  if (!problem && !supplement && !runtimeSkip(run) && !pending && !firstSolo && !firstTeam) {
     problem = unavailable("preflight_unknown", "The review budget or eligibility cannot be confirmed for this revision.", [PERSON]);
   }
   return { run, lead, gate, who, problem };
@@ -262,9 +266,11 @@ async function submit(ctx, id, reviewer, authorized) {
   }
 
   const supplement = run.review_policy?.supplement;
-  if (supplement) await needFlags(ctx, ["review", "submit"], ["--supplement"]);
+  const skip = runtimeSkip(run);
+  const source = skip ? "skip:" + skip : supplement;
+  if (source) await needFlags(ctx, ["review", "submit"], ["--supplement"]);
   const r = await submitOnce(ctx, ["review", "submit", run.run_id, "--reviewer", reviewer,
-    ...(supplement ? ["--supplement", supplement] : []), ...inProject(ctx)]);
+    ...(source ? ["--supplement", source] : []), ...inProject(ctx)]);
   const started = /^Reviewing \S+ of run /m.test(r.stderr);
   if (r.code === 130) throw new Refusal("cancelled", "The review was cancelled; nothing was recorded.", ["Submit again only when the user asks for it."], { reviewer_started: started });
   if (r.code === null) throw new Refusal("launch_unknown", "The review process ended without an answer; a review may have been recorded.", ["Do not submit again yet. Check first: status.mjs gate --run " + run.run_id], { reviewer_started: started });
@@ -276,7 +282,7 @@ async function submit(ctx, id, reviewer, authorized) {
   const gate = await readGate(ctx, run.run_id);
   return {
     submitted: true,
-    ...(supplement ? { supplements: supplement } : {}),
+    ...(skip ? { resumes_skip: skip } : supplement ? { supplements: supplement } : {}),
     review: { verdict: field("verdict"), review_id: field("review_id"), runtime: field("runtime"), reviewer },
     // The verdict alone decides nothing.
     gate: gate ? gateView(gate) : { passed: false, reason: "gate-unreadable", detail: "The review was recorded, but the gate gave no answer that can be used. Ask it again: status.mjs gate --run " + run.run_id },
