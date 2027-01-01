@@ -1,3 +1,4 @@
+import { runtimePolicy } from "./solo-runtime-policy.js";
 import { reviewReport } from "./readonly-run.js";
 import { reviewLimit } from "./solo-plan.js";
 import { isCommitId } from "./attribution.js";
@@ -10,7 +11,7 @@ import { commandPassed } from "./verify.js";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { loadGlobal, loadProjectRaw, projectForRun, type ResolvedProject, resolveProject } from "./config.js";
+import { loadGlobal, projectForRun, type ResolvedProject, resolveProject } from "./config.js";
 import { evaluateReviewGate, type GateFacts, type GateReason } from "./delivery-gate.js";
 import type { LedgerEntry } from "./review-ledger.js";
 import { NAME_RE } from "./paths.js";
@@ -51,6 +52,7 @@ export interface CollectedFacts {
   implRuntimes: string[];
   /** The run's lead and every agent that woke in it, by role, sorted: none of them may review the run. */
   implAgents: string[];
+  runtimePolicy?: ReturnType<typeof runtimePolicy>;
   policy: { verifyRequired: boolean; crossRuntimeRequired: boolean };
   runDir: string;
   /** The implementation run's lead (its solo agent, else the project's lead). */
@@ -117,7 +119,7 @@ export function historicalSoloEvidence(state: RunState, dir: string, repo: strin
 const roleOf = (agent: string): string => agent.split("--")[0] ?? agent;
 
 /**
- * Every runtime the run's code may have been written on (spec 35 G-07, G-08): the runtimes of all successful wakes that were
+ * Every runtime the run's code may have been written on (spec 35 G-07, G-08): the runtimes of all Solo attempts or successful Team wakes that were
  * not read-only, of any agent (lead and members), sorted. The wake's metrics row says what it ran on, else the wake record
  * (which has it only with a fallback chain); only Team runs may fall back to current configuration when neither is recorded.
  */
@@ -144,15 +146,18 @@ export function implRuntimesOf(state: RunState, project: ResolvedProject, runDir
   }
   const ran = new Map(rows.map((r) => [roundFromWakeId(r.wakeId, state.run_id), r.runtime]));
   const set = new Set<string>();
-  // A reconciled timeout contributed the saved code even though the writer
-  // failed. The verification wake itself has no write grant.
-  const verified = state.solo_agent && state.recovery
-    ? wakes.find(w => w.ok && w.read_only && w.timeout_result) : undefined;
+  // A failed writable attempt can leave edits for a retry or fallback.
+  if (state.solo_agent) {
+    if (!diagnostics.missingFile && Object.values(diagnostics).some(Boolean)) return [];
+    const agents = new Map(wakes.map(w => [w.round, w.agent]));
+    if (rows.some(row => agents.get(roundFromWakeId(row.wakeId, state.run_id) ?? -1) !== row.agentId)) return [];
+  }
   for (const w of wakes) {
-    if (w.read_only || (!w.ok && !(verified && w.round < verified.round))) continue;
+    if (w.read_only || (!state.solo_agent && !w.ok)) continue;
     const observed = ran.get(w.round);
     if (state.solo_agent && ((!observed && !w.runtime) || (observed && w.runtime && observed !== w.runtime))) return [];
     const rt = observed ?? w.runtime ?? project.agents[w.agent]?.runtime ?? project.agents[roleOf(w.agent)]?.runtime;
+    if (state.solo_agent && !RUNTIMES.some(r => r === rt)) return [];
     if (rt) set.add(rt);
   }
   return [...set].sort();
@@ -164,11 +169,10 @@ export function implRuntimesOf(state: RunState, project: ResolvedProject, runDir
  */
 export function collectFacts(input: { home: string; project: string; implRunId: string }, finalizingReviewId?: string): CollectedFacts {
   const project = resolveProject(input.home, input.project);
-  const raw = loadProjectRaw(input.home, input.project);
   const projectDir = project.dir;
   const policy = {
     verifyRequired: (project.verify?.commands.length ?? 0) > 0,
-    crossRuntimeRequired: raw.verify?.cross_runtime === true || project.verify?.require_solo_review === true,
+    crossRuntimeRequired: project.crossRuntimeSetting === true || project.verify?.require_solo_review === true,
   };
   const ledger = readLedger(ledgerPath(input.home, input.project));
   const runDir = path.join(project.paths.runs, input.implRunId);
@@ -216,6 +220,8 @@ export function collectFacts(input: { home: string; project: string; implRunId: 
     out.facts.inputDigest = inputDigest(parts);
     const solo = out.facts.solo;
     if (solo) {
+      out.runtimePolicy = runtimePolicy(project, state, parts);
+      policy.crossRuntimeRequired = out.facts.crossRuntimeRequired = out.runtimePolicy.required;
       let runProject: ResolvedProject;
       try {
         runProject = projectForRun(project, state);

@@ -7,7 +7,12 @@ const reviewLabels = { pass: "通過", fail: "未通過", exhausted: "已用完�
 export function SoloView({ run, now, historical }: { historical?: boolean; run: Run; now: number }) {
   const recent = run.wakes.filter((wake) => wake.agent === run.solo_agent).at(-1);
   const runtime = [recent?.runtime, recent?.model].filter(Boolean).join(" / ");
-  const pending = awaitsReview(run);
+  const rejected = run.delivery?.evidence?.gate === "rejected";
+  const pending = rejected || awaitsReview(run);
+  const label = run.delivery?.details?.gateReason === "runtime-policy" ? "缺少跨 Runtime 獨審"
+    : rejected && run.review === "pass" ? "原審查通過，交付 Gate 未通過"
+    : historical ? "通過（歷史紀錄）" : run.review ? reviewLabels[run.review]
+    : run.review_status ? (run.review_status === "passed" ? "通過" : "待審查") : "尚無紀錄";
   const gone = run.live === false && run.state === "running";
   return (
     <>
@@ -21,7 +26,7 @@ export function SoloView({ run, now, historical }: { historical?: boolean; run: 
           <div className="text-sm">
             <p className="text-xs text-ink/80">獨立審查</p>
             <p className={cn("mt-1 font-semibold", pending || run.review_status === "pending" ? "text-warn" : (run.review === "pass" || run.review_status === "passed") && "text-signal")}>
-              {historical ? "通過（歷史紀錄）" : run.review ? reviewLabels[run.review] : run.review_status ? (run.review_status === "passed" ? "通過" : "待審查") : "尚無紀錄"}
+              {label}
             </p>
             {!historical && run.review_recovery && (
               <p className="mt-1 text-warn">

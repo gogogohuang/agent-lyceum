@@ -1,7 +1,7 @@
 import { currentPlan, type Plan } from "./solo-plan.js";
 import { quotaReviewAction, reviewRecovery } from "./review-quota.js";
 import { collectFacts } from "./review-facts.js";
-import { reviewPreflight } from "./review-preflight.js";
+import { reviewPreflight, supplementFor } from "./review-preflight.js";
 import { ledgerPath } from "./review-ledger.js";
 import { pauseRequested } from "./run-pause.js";
 import { sessionHistory } from "./session-history.js";
@@ -232,6 +232,7 @@ export interface RunReport {
   review?: "pass" | "exhausted" | "fail" | "skipped";
   /** For display: a Solo run that is `partial` only because of its cross-runtime review. `outcome` keeps what was recorded. */
   review_status?: SoloReviewStatus;
+  review_policy?: NonNullable<ReturnType<typeof collectFacts>["runtimePolicy"]> & { writers: string[]; supplement?: string };
   pr_number?: string;
   verification?: string;
   started_at: string;
@@ -440,6 +441,12 @@ export function buildRunReport(run: { dir: string; state: RunState }, project?: 
   if (lastVerify) lastVerifyOf.set(report, lastVerify); // human output only: `status --json` stays as it was
   const override = activeRoundOverride(s);
   if (override) roundOverrideOf.set(report, override);
+  if (detail && !opts.summary && project && s.solo_agent && s.result_branch && s.end_reason === "done") {
+    try {
+      const c = collectFacts({ home: project.home, project: project.name, implRunId: s.run_id });
+      if (c.runtimePolicy) report.review_policy = { ...c.runtimePolicy, writers: c.implRuntimes, supplement: supplementFor(c) };
+    } catch { /* An unreadable ledger also blocks delivery below. */ }
+  }
   if (project) report.delivery = opts.summary?.delivery ?? (opts.collect ?? deliveryCollector(project))(report, s);
   return report;
 }

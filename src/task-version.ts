@@ -38,7 +38,7 @@ const headings: Record<string, string> = {
   "來源": "sources", "source": "sources", "acceptance": "acceptance criteria",
 };
 
-function sections(text: string) {
+export function taskSections(text: string) {
   const result = new Map<string, string[]>();
   let lines: string[] = [];
   result.set("", lines);
@@ -66,7 +66,7 @@ type Host = { intent: IntentContract; authority: IntentAuthority };
 const { readHostIntent }: { readHostIntent(text: string, previous?: Host): Host | null } = intentSource;
 
 function parseDocument(text: string, source: string, host?: Host) {
-  const parts = sections(text.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, ""));
+  const parts = taskSections(text.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, ""));
   const body = (name: string) => parts.get(name)?.join("\n").trim();
   const items = (name: string) => parts.get(name)?.map(item).filter(Boolean);
   const raw = body("intent");

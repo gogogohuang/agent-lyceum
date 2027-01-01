@@ -184,6 +184,8 @@ export interface RunState {
   review_rounds?: number;
   workflow?: WorkflowState;
   verify_done?: z.infer<typeof EvidenceMarker>;
+  solo_project_cross?: true;
+  solo_task_cross?: true;
   solo_pin?: { runtime: Runtime; model?: string; effort?: Effort };
   /** Original task followed by distinct explicit requests. Absent on legacy runs. */
   deliveries?: string[];
@@ -388,6 +390,8 @@ const WireState = z
     review_rounds: z.number().int().nonnegative().optional(),
     workflow: WorkflowState.optional(),
     verify_done: EvidenceMarker.optional(),
+    solo_project_cross: z.literal(true).optional(),
+    solo_task_cross: z.literal(true).optional(),
     solo_pin: z.object({ runtime: z.enum(RUNTIMES), model: z.string().optional(), effort: z.enum(EFFORTS).optional() }).optional(),
     deliveries: z.array(z.string().regex(/^[a-f0-9]{64}$/)).min(1).optional(),
     verify: z.array(z.any()).optional(),

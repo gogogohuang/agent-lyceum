@@ -1,3 +1,4 @@
+import { evaluateReviewGate } from "./delivery-gate.js";
 import { matchesBusyHistory } from "./review-quota.js";
 import type { CollectedFacts } from "./review-facts.js";
 import { attemptsFor, deliveryEntries } from "./review-ledger.js";
@@ -39,7 +40,10 @@ export function reviewPreflight(c: CollectedFacts, run: NonNullable<CollectedFac
   }
   let workflow: ReturnType<typeof workflowReview>;
   try {
-    workflow = workflowReview(c.runDir, c.state, head, c.projectDir, current);
+    const previous = current.at(-1);
+    const supplement = solo && previous?.head === head && previous.verdict === "pass" && c.policy.crossRuntimeRequired &&
+      c.implRuntimes.includes(previous.reviewer_runtime);
+    workflow = workflowReview(c.runDir, c.state, head, c.projectDir, supplement ? current.slice(0, -1) : current);
   } catch (error) {
     return no("verify-stale", String((error as Error)?.message ?? error).split("\n")[0] ?? "");
   }
@@ -47,7 +51,25 @@ export function reviewPreflight(c: CollectedFacts, run: NonNullable<CollectedFac
     return no("verify-stale", "This head was rejected. Fix the change and verify a new head before review.");
   }
   if ((solo || c.policy.crossRuntimeRequired) && !c.implRuntime) {
-    return no("runtime-policy", `Review requires known implementation runtimes, but run ${run.id} recorded no successful writing wake, so its runtimes are unknown.`);
+    return no("runtime-policy", `Review requires known implementation runtimes, but run ${run.id} has missing or conflicting writing runtime evidence.`);
   }
   return { ok: true, head, base, changesRequested, workflow };
+}
+
+/** Only waive the runtime comparison to establish that every other gate rule holds. */
+export function supplementFor(c: CollectedFacts): string | undefined {
+  const { state, facts } = c;
+  const solo = facts.solo;
+  if (!solo || !state || state.end_reason !== "done" || state.needs_human_review ||
+      (state.review !== undefined && state.review !== "pass") || !facts.run || !c.target ||
+      (state.outcome !== "completed" && state.outcome !== "partial") || !facts.crossRuntimeRequired) return;
+  const gate = evaluateReviewGate(facts);
+  if (gate.ok || gate.reason !== "runtime-policy") return;
+  const other = evaluateReviewGate({ ...facts, crossRuntimeRequired: false });
+  if (!other.ok || other.entry.v !== 2 || other.entry.supplements) return;
+  const rows = deliveryEntries(facts.ledger.entries, state.run_id, solo.delivery);
+  if (rows.some(row => row.head === c.head && row.verdict !== "pass") ||
+      (state.review_rounds ?? 0) >= solo.retryLimit ||
+      !reviewPreflight(c, facts.run, "review ledger").ok) return;
+  return other.entry.review_id;
 }

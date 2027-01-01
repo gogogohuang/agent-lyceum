@@ -1,3 +1,4 @@
+import { taskRequiresCrossRuntime } from "./solo-runtime-policy.js";
 import { checkVersion, checkWorkspace, ignoredSnapshot, hasReadOnlyAuthority, recordAuthority, runAccess } from "./readonly-run.js";
 import { currentPlan } from "./solo-plan.js";
 import { revisionProblem, revisionQuestion } from "./revision-workflow.js";
@@ -610,6 +611,8 @@ export class RunSession {
         });
       }
       if (state.usage_baselines) state.usage_wakes = state.wakes.length; // only a run holding a baseline carries it
+      if (soloName && base.crossRuntimeSetting) state.solo_project_cross = true;
+      if (soloName && !opts.reviewFix && opts.followup && taskRequiresCrossRuntime(opts.followup.text)) state.solo_task_cross = true;
       resetReviewOnResume(state, !!opts.followup);
       if (opts.followup) {
         if (workflow) {
@@ -675,10 +678,12 @@ export class RunSession {
       }
       if (soloName) {
         state.deliveries = [requestId(task!.content)];
+        if (base.crossRuntimeSetting) state.solo_project_cross = true;
+        if (taskRequiresCrossRuntime(task!.content)) state.solo_task_cross = true;
         const { runtime, model, effort } = base.agents[soloName]!;
         if (runtime && project.pipeline.enabled && project.pipeline.reviewer) state.solo_pin = { runtime, model, effort };
       }
-      if (workflow && workflow.name !== "investigate") reviewPreflight(base, runDir, state, undefined, say);
+      if ((workflow && workflow.name !== "investigate") || state.solo_task_cross || (state.solo_project_cross && base.verify?.commands.length)) reviewPreflight(base, runDir, state, undefined, say);
       if (soloName && project.pipeline.enabled) state.recovery = startRecovery(runDir, policyDigest(base, soloName), captureRunModels(base, soloName));
       const seed = parseSteps(task!.content, false);
       if (seed.length) state.steps = seed;
@@ -1218,7 +1223,7 @@ export class RunSession {
       // A failed inspection cannot establish that the delivery left the repository unchanged.
       changed = true;
     }
-    if (changed && project.verify?.require_solo_review) return SOLO_REVIEW_PENDING;
+    if (changed && (project.verify?.require_solo_review || state.solo_task_cross || state.solo_project_cross)) return SOLO_REVIEW_PENDING;
     return crossRuntimeBlock(project, {
       ...state,
       implementers: changed ? [{ agent: project.lead, at: new Date().toISOString() }] : [],

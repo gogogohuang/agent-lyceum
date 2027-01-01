@@ -15,6 +15,11 @@ describe("web: a solo run's review", () => {
     expect(isOpen(ended(run))).toBe(true);
     expect(runLabel(ended({ ...run, review_recovery: "reconcile" }))).toBe("待核對既有獨審");
   });
+  it("keeps a same-runtime pass open when the live gate rejects it", () => {
+    const run = ended({ review: "pass", delivery: { state: "blocked", evidence: { gate: "rejected" }, details: { gateReason: "runtime-policy" } } });
+    expect(runLabel(run)).toBe("受阻");
+    expect(isOpen(run)).toBe(true);
+  });
   it("a reviewed pass says so and leaves the open list", () => {
     expect(runLabel(ended({ review: "pass" }))).toBe("完成（審查通過）");
     expect(awaitsReview(ended({ review: "pass" }))).toBe(false);

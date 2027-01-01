@@ -7,7 +7,7 @@ import { z } from "zod";
 import { isRealDir, readRegularFileCappedNoFollow, readRegularFileNoFollow } from "./fs-util.js";
 import { checkVerdict, countFindings, parseFindings, type Verdict } from "./review-findings.js";
 import type { RequirementPart } from "./review-input.js";
-import type { LedgerEntry } from "./review-ledger.js";
+import { linkedPass, type LedgerEntry } from "./review-ledger.js";
 import type { VerifyRecord } from "./run-store.js";
 
 export const digestOf = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -152,14 +152,7 @@ export function evidenceError(
 }
 
 export function storedError(dir: string, entry: LedgerEntry, target: Target, repo: string, commandCount: number, report?: ReportChecks, state?: RunState, prior?: LedgerEntry[]): string | undefined {
-  if (
-    entry.v !== 2 ||
-    !entry.evidence ||
-    !entry.reviewer_runtime.trim() ||
-    entry.raw_verdict !== entry.verdict ||
-    entry.verdict_adjusted !== false
-  )
-    return "missing independent evidence";
+  if (entry.v !== 2 || !entry.reviewer_runtime.trim()) return "missing independent evidence";
   const id = entry.review_id;
   if (
     !/^[\w-][\w.-]*$/.test(id) ||
@@ -167,6 +160,20 @@ export function storedError(dir: string, entry: LedgerEntry, target: Target, rep
     readRegularFileNoFollow(path.join(dir, "review-attempt"))?.toString() !== id
   )
     return "missing or superseded review attempt";
+  if (entry.supplements) {
+    const source = prior?.at(-1);
+    if (!state || !source || !linkedPass(entry, source, state)) return "Missing or changed supplement source";
+    prior = prior!.slice(0, -1);
+    const error = checkStoredReply(dir, source, target, repo, commandCount, undefined, state, prior);
+    if (error) return error;
+  }
+  return checkStoredReply(dir, entry, target, repo, commandCount, report, state, prior);
+}
+
+function checkStoredReply(dir: string, entry: LedgerEntry, target: Target, repo: string, commandCount: number, report?: ReportChecks, state?: RunState, prior?: LedgerEntry[]): string | undefined {
+  const id = entry.review_id;
+  if (entry.v !== 2 || !entry.evidence || entry.raw_verdict !== entry.verdict || entry.verdict_adjusted !== false ||
+      !/^[\w-][\w.-]*$/.test(id)) return "missing independent evidence";
   const file = path.join(dir, "reviews", id + ".md");
   const capped = entry.evidence.code ? readRegularFileCappedNoFollow(file,262144,{singleLink:true}) : undefined;
   const bytes = capped ? (capped.ok && !capped.truncated ? capped.buf : undefined) : readRegularFileNoFollow(file);

@@ -1,3 +1,4 @@
+import { taskRequiresCrossRuntime } from "./solo-runtime-policy.js";
 import { reviewReport } from "./readonly-run.js";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -9,7 +10,7 @@ import { criteria, digestOf } from "./review-evidence.js";
 import { collectFacts } from "./review-facts.js";
 import { crossRuntimeBlock, isSoloReviewPending } from "./review-gate.js";
 import { ledgerPath, readLedger } from "./review-ledger.js";
-import { reviewPreflight } from "./review-preflight.js";
+import { reviewPreflight, supplementFor } from "./review-preflight.js";
 import type { RunState } from "./run-store.js";
 import { reviewStampOf } from "./solo-review-status.js";
 import { replay } from "./solo-evidence-replay.js";
@@ -258,18 +259,19 @@ function inputs(dir: string, root = true): string {
 }
 
 // Reuse only the digest while the committed instructions and run inputs are unchanged.
-const requirements = new Map<string, { key: string; digest: string; at: number }>();
+const requirements = new Map<string, { key: string; digest: string; cross: boolean; at: number }>();
 function currentDigest(project: ResolvedProject, id: string, head: string) {
   const dir = path.join(project.paths.runs, id);
   const key = JSON.stringify([project.dir, head, inputs(dir)]);
   const hit = requirements.get(dir);
-  if (hit?.key === key && Date.now() - hit.at < 300_000) return hit.digest;
+  if (hit?.key === key && Date.now() - hit.at < 300_000) return hit;
   const { parts } = collectRequirements(dir, project.dir, head);
   if (!criteria(parts).length) return undefined;
   const digest = inputDigest(parts);
   if (requirements.size >= 512) requirements.delete(requirements.keys().next().value!);
-  requirements.set(dir, { key, digest, at: Date.now() });
-  return digest;
+  const snapshot = { key, digest, at: Date.now(), cross: parts.some(p => !p.label.startsWith("repo:") && taskRequiresCrossRuntime(p.bytes.toString())) };
+  requirements.set(dir, snapshot);
+  return snapshot;
 }
 
 function reviewed(project: ResolvedProject, facts: DeliveryFacts, stamp?: string): Delivery {
@@ -282,6 +284,7 @@ function reviewed(project: ResolvedProject, facts: DeliveryFacts, stamp?: string
   const hit = recent.get(dir);
   if (key && hit?.stamp === key && Date.now() - hit.at < 300_000) return hit.delivery;
   const c = collectFacts({ home: project.home, project: project.name, implRunId });
+  if (c.state?.solo_agent) facts.policy.review_required ||= c.policy.crossRuntimeRequired;
   if (c.state?.verify_done) {
     const archive = replay(dir);
     if (!("matrix" in archive) || archive.status !== "PASS" || archive.sourceSha !== c.head ||
@@ -293,6 +296,10 @@ function reviewed(project: ResolvedProject, facts: DeliveryFacts, stamp?: string
   const check = c.facts.run && reviewPreflight(c, c.facts.run, ledgerPath(project.home, project.name), facts.run.review_failure === "busy");
   const delivery = deriveDelivery({ ...facts, gate: c.facts, problem: c.problem, verify_changed: facts.verify_changed || (!!c.verifyError && c.facts.run?.verify?.passed),
     submit_refusal: check && !check.ok ? check.reason : undefined });
+  if (delivery.reason === "review_invalid" && delivery.details?.gateReason === "runtime-policy" && supplementFor(c)) {
+    delivery.detail = "原審查與寫入使用相同 Runtime，仍需跨 Runtime 獨審";
+    delivery.next = [{ text: "用 review.mjs candidates 查詢可用人選，取得授權後補審同一版本" }];
+  }
   if (key) {
     if (recent.size >= 512) recent.delete(recent.keys().next().value!);
     recent.set(dir, { stamp: key, at: Date.now(), delivery });
@@ -310,7 +317,7 @@ export function deliveryCollector(project: ResolvedProject, sharedStamp?: string
     const rb = state.result_branch;
     const v = state.verify?.at(-1);
     const awaiting = isSoloReviewPending(state.outcome_note);
-    const policy = { verify_configured: configured, review_required: !!(awaiting || state.review || (state.solo_agent && (project.pipeline.enabled || project.verify?.require_solo_review))), in_run_review: false };
+    const policy = { verify_configured: configured, review_required: !!(awaiting || state.review || (state.solo_agent && (state.solo_task_cross || state.solo_project_cross || project.pipeline.enabled || project.crossRuntimeSetting || project.verify?.require_solo_review))), in_run_review: false };
     const gate: GateFacts = {
       report: reviewReport(state),
       verifyRequired: policy.verify_configured, crossRuntimeRequired: policy.review_required,
@@ -349,7 +356,9 @@ export function deliveryCollector(project: ResolvedProject, sharedStamp?: string
       refs ??= branches(project);
       Object.assign(gate.run!, refs.get(rb.branch));
       if (state.solo_agent && v?.passed && !facts.verify_unbound && !facts.verify_changed && gate.run!.branchTip === rb.head) {
-        facts.verify_changed = v.head !== rb.head || v.input_digest !== currentDigest(project, run.run_id, rb.head);
+        const current = currentDigest(project, run.run_id, rb.head);
+        facts.verify_changed = v.head !== rb.head || v.input_digest !== current?.digest;
+        if (current?.cross) policy.review_required = gate.crossRuntimeRequired = true;
       }
       return deriveDelivery(facts);
     } catch {

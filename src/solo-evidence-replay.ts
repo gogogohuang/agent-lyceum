@@ -9,7 +9,7 @@ import { EvidenceMarker } from "./solo-evidence-stage.js";
 
 import { isDeepStrictEqual as equal } from "node:util";
 import { createHash } from "node:crypto";
-import { independentSoloReviewer, LedgerEntrySchema, LEDGER_FILE } from "./review-ledger.js";
+import { linkedPass, independentSoloReviewer, LedgerEntrySchema, LEDGER_FILE } from "./review-ledger.js";
 import { countFindings, parseFindings } from "./review-findings.js";
 import { codeReview } from "./solo-evidence-review-context.js";
 import { bindEvidence, type EvidenceBinding, type EvidencePolicy } from "./solo-evidence.js";
@@ -80,7 +80,7 @@ function checkReview(root: string, read: (name: string) => string, state: RunSta
         (state.result_branch.head !== data.sourceSha || state.result_branch.base !== data.baseSha))) return invalid();
   // A run-local export only. Never consult the live project's ledger or Git objects.
   const entry = entries.at(-1);
-  const writers = new Set(state.wakes.filter(w => w.ok && !w.read_only).map(w => w.runtime));
+  const writers = new Set(state.wakes.filter(w => !w.read_only).map(w => w.runtime));
   if (entry?.v !== 2 || entry.delivery_id !== state.deliveries?.at(-1) || entry.review_id !== id ||
       entry.base !== data.baseSha || entry.head !== data.sourceSha ||
       entry.input_digest !== record.input_digest || entry.evidence?.tree !== data.tree ||
@@ -89,19 +89,22 @@ function checkReview(root: string, read: (name: string) => string, state: RunSta
       !independentSoloReviewer(entry, state)) return invalid();
 
   const delivery = entries.filter(row => row.delivery_id === entry.delivery_id);
+  const original = entry.supplements ? delivery.at(-2) : undefined;
+  if (entry.supplements && (!original || !linkedPass(entry, original, state))) return invalid();
+  const pipeline = original ? delivery.slice(0, -1) : delivery;
   // Manual submissions have no pipeline summary. Never relax the approval gate.
   const manual = entry.verdict !== "pass" && state.review === undefined &&
     state.review_rounds === undefined && state.needs_human_review === undefined;
-  const summary = entry.verdict === "changes_requested" ? "exhausted" : entry.verdict;
-  if (!manual && (state.review !== summary || state.review_rounds !== delivery.length ||
-      state.needs_human_review !== (entry.verdict !== "pass"))) invalid();
+  const summary = original ? "pass" : entry.verdict === "changes_requested" ? "exhausted" : entry.verdict;
+  if (!manual && (state.review !== summary || state.review_rounds !== pipeline.length ||
+      state.needs_human_review !== (summary !== "pass"))) invalid();
   if (state.solo_plans) state.solo_plans = PlanRecord.array().parse(state.solo_plans);
   const limit = reviewLimit(state,delivery,2);
   if (delivery.length > limit || (reportKind && state.reopened?.at(-1)?.review_fix && delivery.length !== limit)) invalid();
   let workflow: ReturnType<typeof codeReview> | undefined;
   if (code) {
-    if (record.head !== data.sourceSha || entries.length !== delivery.length || delivery.length !== (state.reopened?.at(-1)?.review_fix ? limit : 1)) return invalid();
-    workflow = codeReview(root, state, policy, binding, delivery.slice(0, -1), "offline");
+    if (record.head !== data.sourceSha || entries.length !== delivery.length || pipeline.length !== (state.reopened?.at(-1)?.review_fix ? limit : 1)) return invalid();
+    workflow = codeReview(root, state, policy, binding, pipeline.slice(0, -1), "offline");
     if (!equal(workflow.code, entry.evidence.code)) invalid();
   }
   let previousEpoch = 0;
@@ -113,7 +116,7 @@ function checkReview(root: string, read: (name: string) => string, state: RunSta
     let documents = [data.task, ...data.followups];
     const receipt = row.evidence.report;
     if (reportKind) {
-      if (!receipt || receipt.epoch <= previousEpoch || receipt.epoch > data.epoch ||
+      if (!receipt || (receipt.epoch <= previousEpoch && !(original && row === entry && receipt.epoch === previousEpoch)) || receipt.epoch > data.epoch ||
           (row === entry && receipt.epoch !== data.epoch)) return invalid();
       previousEpoch = receipt.epoch;
       const get = (name: string) => read(`evidence/${receipt.epoch}/${receipt.snapshotId}/${name}`);
@@ -134,7 +137,7 @@ function checkReview(root: string, read: (name: string) => string, state: RunSta
     } else if (receipt) invalid();
     const checks = reviewCriteria(documents.map(t => ({ label: "task", bytes: Buffer.from(t) })));
     if (row.delivery_id === entry.delivery_id) {
-      if (row !== entry) {
+      if (row !== entry && row !== original) {
         if (row.verdict === "pass" || row.base !== entry.base || (code && row === delivery.at(-2) && row.head !== state.verify_done?.initial)) invalid();
         if (reportKind) {
           if (row.verdict !== "changes_requested" || receipt?.content === entry.evidence.report?.content ||
@@ -144,7 +147,7 @@ function checkReview(root: string, read: (name: string) => string, state: RunSta
     } else if (!row.delivery_id || !state.deliveries?.includes(row.delivery_id)) invalid();
     if (row.reply_sha256 !== createHash("sha256").update(text).digest("hex") ||
         !equal(row.findings, countFindings(parseFindings(text)))) invalid();
-    if (code && row !== entry) continue; // resolvePrior checked the frozen task and command count.
+    if (code && row !== entry && row !== original) continue; // resolvePrior checked the frozen task and command count.
     if (workflow?.check(text, row.verdict)) invalid();
     if (evidenceError(text, row.verdict, { head: row.head, tree: row.evidence.tree, input_digest: row.input_digest,
       verify_index: row.evidence.verify_index, verify_digest: row.evidence.verify_digest, required: checks },

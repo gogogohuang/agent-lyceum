@@ -608,6 +608,17 @@ describe("submitReview", () => {
       return { implRunId: loadRunState(runDir).run_id, outcome: summary.outcome, woken };
     }
 
+    it("pins explicit cross-runtime policy before a later project opt-out", async () => {
+      setup({ crossRuntime: true, reviewerRuntime: "claude-code" });
+      const { implRunId } = await defaultRun();
+      fx.env.editProjectYaml(y => y.replace("cross_runtime: true", "cross_runtime: false"));
+      const c = collectFacts({ home: fx.env.home, project: "demo", implRunId });
+      expect(c.runtimePolicy).toMatchObject({ required: true, pinned: true, setting: false, conflict: true });
+      const { seen, invoker } = recorder(i => evidenceReply(i.userPrompt));
+      expect(await submit(invoker, { implRunId })).toMatchObject({ ok: false, reason: "runtime-policy" });
+      expect(seen).toHaveLength(0);
+    });
+
     it("a reviewers: entry keeps the default run solo, and only its review of the run's commit passes the gate", async () => {
       setup({ crossRuntime: true, reviewerRuntime: "claude-code" });
       addReviewers("  fe-member: { model: gpt-5 }");

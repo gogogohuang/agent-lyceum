@@ -1386,12 +1386,13 @@ review
   .description("Review the committed head of a run with a committed result branch once, read-only, with a global-library or project agent.\n\n  - exits 0 when a verdict was recorded, whether it is pass, changes_requested or fail; the gate decides\n  - exits 1 when the review was refused, voided or failed: nothing is recorded\n  - exits 130 when cancelled")
   .requiredOption("--reviewer <agent>", "a global-library or project agent that reviews; the project's settings apply when it lists the agent")
   .option("-p, --project <name>")
-  .action(async (runQuery: string, opts: { reviewer: string; project?: string }) => {
+  .option("--supplement <review-id>", "authorize one missing cross-runtime review of this verified pass")
+  .action(async (runQuery: string, opts: { reviewer: string; project?: string; supplement?: string }) => {
     try {
       const pr = loadProject(opts.project);
       const implRunId = runIdFor(pr, runQuery);
       const prior = listRuns(pr, Infinity).find(r => r.state.run_id === implRunId);
-      if (prior?.state.solo_agent && pr.pipeline.enabled && (prior.state.review_reason === "call-failed" || prior.state.review === "pass" || (prior.state.review_rounds ?? 0) > 0)) {
+      if (!opts.supplement && prior?.state.solo_agent && pr.pipeline.enabled && (prior.state.review_reason === "call-failed" || prior.state.review === "pass" || (prior.state.review_rounds ?? 0) > 0)) {
         if (pipelineReviewPending(pr, prior.state, prior.dir)) fail(`Recover the independent review with consent: agent-lyceum resume ${implRunId} -p ${pr.name} without follow-up text.`);
         if (prior.state.review === "exhausted") fail("This delivery exhausted its review budget. Seek human review.");
         fail("This Solo pipeline has already ended its review. Check the gate and seek human review.");
@@ -1399,7 +1400,7 @@ review
       const cancel = cancelOnSignals();
       let r: Awaited<ReturnType<typeof submitReview>>;
       try {
-        r = await submitReview({ home: home(), project: pr.name, implRunId, reviewer: opts.reviewer, signal: cancel.signal });
+        r = await submitReview({ home: home(), project: pr.name, implRunId, reviewer: opts.reviewer, supplement: opts.supplement, signal: cancel.signal });
       } finally {
         cancel.dispose();
       }
@@ -1433,7 +1434,7 @@ review
         console.log(opts.json ? JSON.stringify({ ...res, required: false, report: c.facts.report }) : res.detail);
         return;
       }
-      if (opts.json) console.log(JSON.stringify(res.ok ? { ...res, acceptance: c.acceptance } : res));
+      if (opts.json) console.log(JSON.stringify({ ...res, review_policy: c.runtimePolicy, ...(res.ok ? { acceptance: c.acceptance } : {}) }));
       else if (res.ok) console.log(`ok: run ${implRunId} head ${res.entry.head} passed review ${res.entry.review_id} (reviewer runtime ${res.entry.reviewer_runtime})`);
       else {
         console.log(`reject ${res.reason}: ${res.detail}`);

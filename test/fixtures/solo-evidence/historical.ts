@@ -113,7 +113,7 @@ ${JSON.stringify(configured ? [row, { nonce: row.nonce, id: "unit", method: "com
         return { ok: true, text, exitCode: 0, timedOut: false };
       } }),
     });
-    return { dir: realpathSync(runDir), task, sha, phases, review, cleanup: () => env.cleanup() };
+    return { env, dir: realpathSync(runDir), task, sha, phases, review, cleanup: () => env.cleanup() };
   } catch (error) {
     env.cleanup();
     throw error;

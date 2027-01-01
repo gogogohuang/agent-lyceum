@@ -357,10 +357,11 @@ function view(ctx, run, gate, pipeline) {
     task: { summary: run.task_summary ?? null, mode: modeOf(run), agent: run.solo_agent ?? null, started_at: run.started_at ?? null, ended_at: run.ended_at ?? null },
     state: run.state,
     delivery,
+    ...(run.review_policy ? { review_policy: run.review_policy } : {}),
     delivery_source: own ? "cli" : "derived",
     current: { step: run.current_step ?? null, active: live ? active : [], ...(!live && active.length ? { was_active: active } : {}), queued_mail: run.queue?.length ?? 0 },
     blockers: blockersOf(run, delivery),
-    next: own?.next?.length ? own.next.map((n) => step(n.text, n.command)) : nextSteps(ctx, run, delivery),
+    next: run.review_policy?.supplement && delivery.state === "blocked" ? nextSteps(ctx, run, { reason: "review_not_independent" }) : own?.next?.length ? own.next.map((n) => step(n.text, n.command)) : nextSteps(ctx, run, delivery),
     evidence: {
       ...delivery.evidence,
       ...(gate ? { gate_answer: gate.ok ? { passed: true } : { passed: false, reason: gate.reason, detail: gate.detail } } : {}),
@@ -422,7 +423,7 @@ async function gateOp(ctx, wanted) {
     return { passed: false, reason: g.reason, detail: g.detail, ...(optional ? { required: false } : {}) };
   }
   const { review_id, verdict, reviewer_runtime, head, verify_head, at } = g.entry;
-  return { passed: true, head, review: { review_id, verdict, reviewer_runtime, at }, verified_head: verify_head };
+  return { passed: true, head, review: { review_id, verdict, reviewer_runtime, at, supplements: g.entry.supplements }, verified_head: verify_head };
 }
 
 // ---- the web page ----

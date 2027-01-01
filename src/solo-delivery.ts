@@ -1,6 +1,8 @@
+import { taskParts } from "./review-input.js";
+import { runtimePolicy } from "./solo-runtime-policy.js";
 import { reviewLimit } from "./solo-plan.js";
 import { resolveCallAgent } from "./call.js";
-import { loadProjectRaw, type ResolvedProject } from "./config.js";
+import type { ResolvedProject } from "./config.js";
 import { implRuntimesOf } from "./review-facts.js";
 import { deliveryEntries, ledgerPath, readLedger, requestId } from "./review-ledger.js";
 import type { RunState } from "./run-store.js";
@@ -47,19 +49,20 @@ export function reviewPreflight(p: ResolvedProject, dir: string, state: RunState
   if (!p.verify?.commands.length) problems.push("missing required verification commands");
   const history = implRuntimesOf(state, p, dir);
   const candidate = p.agents[name]?.runtime;
-  if (!history.length && state.wakes.some(w => w.ok && !w.read_only)) problems.push("unknown writing runtime history");
+  if (!history.length && state.wakes.some(w => !w.read_only)) problems.push("unknown writing runtime history");
   if (history.length && candidate && !history.includes(candidate)) problems.push("implementation runtime changed; restore " + history.join(","));
   const reviewer = p.pipeline.reviewer;
   if (name === reviewer || state.wakes.some(w => w.agent === reviewer)) problems.push("reviewer is an implementer");
+  const policy = runtimePolicy(p, state, state.wakes.length ? taskParts(dir) : [], text);
   let runtime: string | undefined;
   try {
     runtime = resolveCallAgent(p.home, reviewer, p.name).runtime;
-    const cross = loadProjectRaw(p.home, p.name).verify?.cross_runtime === true;
+    const cross = policy.required;
     if (!runtime || (cross && (runtime === candidate || history.includes(runtime)))) problems.push("no independent reviewer runtime");
   } catch (e) {
     problems.push((e as Error).message);
   }
-  const info = `${legacy}Solo review: remaining=${remaining} history=${history.join(",") || "none"} next=${candidate} reviewer=${reviewer}/${runtime ?? "unknown"}`;
+  const info = `${legacy}Solo review: remaining=${remaining} history=${history.join(",") || "none"} next=${candidate} reviewer=${reviewer}/${runtime ?? "unknown"} cross_runtime=${JSON.stringify(policy)}`;
   if (problems.length) throw new Error(`${info}. ${problems.join(". ")}. Restore the original runtime and an independent reviewer, or seek human review.`);
   say(info);
 }
