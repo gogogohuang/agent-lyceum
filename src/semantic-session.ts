@@ -12,7 +12,7 @@ export async function semanticSkills(
   units: readonly Omit<SemanticSnapshot, "candidates">[],
   options: Parameters<typeof createSemanticInvoker>[0],
   solo?: { round: number; previous?: string; issue?: string },
-): Promise<ReturnType<typeof runtimeSkills> & { failure?: string; summary: string; block?: string; trace?: (ReturnType<typeof selectionTrace>[number] | ReturnType<typeof directiveGap> | ReturnType<typeof requiredGap>)[] }> {
+): Promise<ReturnType<typeof runtimeSkills> & { failure?: string; summary: string; block?: string; waived?: string[]; trace?: (ReturnType<typeof selectionTrace>[number] | ReturnType<typeof directiveGap> | ReturnType<typeof requiredGap>)[] }> {
   session.assertCurrent();
   const outcomeOf = (r: SemanticResult) => selectionOutcome(r, !!solo);
   const retry: SelectionRetry | undefined = solo && { previous: solo.previous, model: options.model, budget: input.budget, loaded: input.loaded, injected: input.injectedTexts,
@@ -66,6 +66,9 @@ export async function semanticSkills(
         ? [{ names: ids.filter(tried).flatMap(id => candidate(id)?.name ?? []), gap: requiredGap(r.binding?.unitId ?? "", failed ? "failed" : "unselected", r.needs?.[i]) }] : [];
     });
   });
+  // The check after the call must not report what the contract already ruled out before it.
+  const refused = !solo ? [] : [...new Set([...absent.filter(waived), ...[...final.values()].flatMap(r => r.binding?.candidates ?? [])
+    .filter(c => denied(c.name, c.scope)).map(c => c.name)])].map(name => "skill:" + name);
   const undelivered = new Set([...absent.filter(name => attempted.has(name)), ...required.flatMap(r => r.names)]);
   // A loaded Skill can be why another did not fit, so shrinking it is a repair as well.
   const displaced = auto.notes.some(n => undelivered.has(/^(?:budget|already injected): (.+)$/s.exec(n)?.[1] ?? ""));
@@ -88,6 +91,7 @@ export async function semanticSkills(
     trace: trace && [...trace, ...deliveries],
     block: !auto.results.some(r => r.gap) && (insufficient || gap) ? undelivered.size ? retry?.deliveryKey?.(failedFiles()) : retry?.key : undefined,
     failure: failure || insufficient ? summary : undefined, summary,
+    waived: refused,
     sources: auto.sources,
     roots: auto.roots,
     expected: undefined,
@@ -107,10 +111,12 @@ const unmet = (group: Pick<ReturnType<typeof semanticExpectation>["groups"][numb
 
 // Check what reached the adapter, including substitutions within a required group.
 // Selection alone isn't proof that a skill survived prompt construction.
+// waived lists the methods that the contract denies, so their absence is no gap.
 export function skillDelivery(
   row: import("./context-calls.js").ContextCall | undefined,
   plans: ReturnType<typeof runtimeSkills>["plans"],
   explicit: readonly string[] = [],
+  waived: readonly string[] = [],
 ) {
   const loaded = row?.sources.filter(s => s.kind === "skill" && s.sent === "full").map(s => s.id) ?? [];
   // Later inventories can replace a local requirement with an equivalent.
@@ -120,8 +126,8 @@ export function skillDelivery(
     const b = plan.semantic?.binding;
     final.set(b ? JSON.stringify([b.taskId, b.unitId]) : index, plan);
   });
-  const missing = explicit.some(name => !loaded.includes("skill:" + name)) ||
-    [...final.values()].some(plan => plan.groups.some(group => unmet(group, new Set(loaded))));
+  const missing = explicit.some(name => !loaded.includes("skill:" + name) && !waived.includes("skill:" + name)) ||
+    [...final.values()].some(plan => plan.groups.some(group => unmet(group, new Set(loaded)) && !(group.ids.length && group.ids.every(id => waived.includes(id)))));
   const issue = missing ? row ? "未載入 Skill（必要 Skill 未載入）" : "未載入 Skill（缺少必要 Skill 載入紀錄）" : undefined;
   return { loaded, issue };
 }

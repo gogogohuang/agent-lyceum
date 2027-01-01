@@ -1047,3 +1047,38 @@ it("#615 blocks a required method that another unit chose but that did not load"
   expect([again.calls, again.block]).toEqual([0, small.block]);
   expect((await select(item, crossed, { previous: small.block })).failure).toBeUndefined();
 });
+
+it("#615 agrees before and after the work on a method that the contract denies", async () => {
+  const item = find("same-unit/without-skill");
+  const delivered = (out: Awaited<ReturnType<typeof select>>) =>
+    ({ sources: out.sources.map((s) => ({ kind: "skill", sent: "full", id: s.id })) }) as unknown as Parameters<typeof skillDelivery>[0];
+  // Named by the task and required by the evaluation, or only the latter.
+  for (const explicit of [["regression-test"], []]) {
+    const out = await select(item, answer(/^$/), { explicit, deny: ["write-test"] });
+    expect([out.failure, ids(out)]).toEqual([undefined, ["skill:implementation"]]);
+    expect(skillDelivery(delivered(out), out.plans, explicit, out.waived).issue).toBeUndefined();
+    // Nothing else is waived: a permitted method that did not arrive is still reported.
+    expect(skillDelivery({ sources: [] } as never, out.plans, explicit, out.waived).issue).toContain("必要 Skill 未載入");
+  }
+});
+
+it.each(["implement", "tests"])("#615 loads the method that settles overlapping requirements when %s accepts either", async (wide) => {
+  const item = find("same-unit/without-skill");
+  const either: SemanticInvoker = async (r) => {
+    const reply = await judge("strict")(r);
+    if (r.purpose === "select") return answer(/^$/)(r);
+    const unit = r.sources.some((s) => s.text === data.targets.tests.text) ? "tests" : "implement";
+    const id = (text: string) => r.candidates.find((c) => c.description.startsWith(text))?.id;
+    const both = [id("Implement features"), id("Write regression")];
+    if (unit !== wide || both.includes(undefined)) return reply;
+    const own = both[wide === "tests" ? 1 : 0]!, other = both[wide === "tests" ? 0 : 1]!;
+    const answered = structuredClone(reply.answer) as { groups: { mode: string; ids: string[] }[] };
+    for (const g of answered.groups) g.ids = g.ids.includes(own) ? [own, other] : g.ids.filter((x) => x !== other);
+    answered.groups = answered.groups.filter((g) => g.ids.length);
+    return receipt(answered);
+  };
+  // The loader counts two separator bytes.
+  const sizes = (await select(item, answer(/^$/))).sources.map((s) => Buffer.byteLength(s.text!) + 2);
+  const out = await select(item, either, { budget: Math.max(...sizes) });
+  expect([out.failure, ids(out)]).toEqual([undefined, [wide === "tests" ? "skill:implementation" : "skill:regression-test"]]);
+});

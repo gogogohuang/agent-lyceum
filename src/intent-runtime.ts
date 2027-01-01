@@ -347,7 +347,7 @@ export async function prepareSemanticMethods(
     chosen.set(header.name, { header, version: header.origin === "builtin" ? (release.get(header.name) ?? null) : null });
   };
   const last: SemanticResult[] = [];
-  const omitted: { header: ResolvedSkill; ids: string[]; note: string }[] = [];
+  const omitted: { header: ResolvedSkill; ids: string[]; usable: number; note: string }[] = [];
   for (const unit of units) {
     const history = [...prior];
     let previousSize = -1;
@@ -408,7 +408,7 @@ export async function prepareSemanticMethods(
       if (group.mode !== "required") continue;
       const offered = group.ids.flatMap((id) => headers[Number(id.slice(1))] ?? []);
       const header = offered.find((h) => !denied(h));
-      if (header) omitted.push({ header, ids: offered.map((h) => h.name),
+      if (header) omitted.push({ header, ids: offered.map((h) => h.name), usable: offered.filter((h) => !denied(h)).length,
         note: [unit.unitId, stage, "required by " + (result.needs?.[i]?.ref ?? "unknown") + " but not selected, loading: "].join(" / ") });
     }
   }
@@ -421,8 +421,9 @@ export async function prepareSemanticMethods(
       (g.mode === "prohibited" || g.mode === "forbidden") && g.ids.some((id) => r.binding?.candidates[Number(id.slice(1))]?.name === name)));
     for (const header of prefix.filter((h) => explicit.includes(h.name)))
       if (!present(header.name) && !denied(header) && !prohibited(header.name)) reconcile(header, "directive Skill not selected, loading: ");
-    // Any unit's choice may already cover the group, so compare after all of them.
-    for (const { header, ids, note } of omitted) if (!ids.some(present)) reconcile(header, note);
+    // Any unit's choice may already cover the group, so compare after all of them. A group without
+    // an alternative goes first. Its method may settle a wider group and save the budget.
+    for (const { header, ids, note } of omitted.sort((a, b) => a.usable - b.usable)) if (!ids.some(present)) reconcile(header, note);
   }
   if (retry && inventories.size) {
     retry.key = fingerprint();

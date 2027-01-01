@@ -33,7 +33,7 @@ export function judgeRun(out, skillDelivery) {
   const unknown = blocked && (!trace.length || trace.some((row) => ["unknown", "snapshot", "evaluate", "select"].includes(row.outcome)));
   // The product's own check after the call. A chosen method that did not load was not left out by the reply.
   const chosen = [...out.sources.map((s) => s.id), ...out.notes.flatMap((n) => notLoaded.exec(n)?.[1] ?? []).map((name) => "skill:" + name)];
-  const omitted = !blocked && !!skillDelivery({ sources: chosen.map((id) => ({ kind: "skill", sent: "full", id })) }, out.plans).issue;
+  const omitted = !blocked && !!skillDelivery({ sources: chosen.map((id) => ({ kind: "skill", sent: "full", id })) }, out.plans, [], out.waived).issue;
   return { units, unknown, blocked, omitted };
 }
 
