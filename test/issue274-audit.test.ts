@@ -338,7 +338,12 @@ describe("inventory", () => {
       run_id: id(n), project: "demo", started_at: "2026-11-01T00:00:00Z", ended_at: "2026-11-01T00:01:00Z", outcome: "completed", end_reason: "done", rounds: 1, max_rounds: 20, wakes: [], ...extra }));
     const open = { ended_at: undefined, outcome: undefined, end_reason: undefined };
     state(1, { solo_agent: "lead" });
-    state(2, { solo_agent: "lead", review_target: { from: "a".repeat(40), to: "b".repeat(40) }, wakes: [{ round: 1, at: "2026-11-01T00:00:00Z", agent: "lead", ok: true, read_only: true }] });
+    const wake = { round: 1, at: "2026-11-01T00:00:00Z", agent: "lead", ok: true, read_only: true };
+    const review = {
+      solo_agent: "lead", review_target: { base: "a".repeat(40), head: "b".repeat(40) },
+      readonly_epochs: 1, wakes: [{ ...wake, workspace_check: "clean" }],
+    };
+    state(2, review);
     state(3, { tidy: true });
     state(4, { tidy: true, ...open });
     state(5, { tidy: true, ...open, pid: process.pid });
@@ -355,6 +360,12 @@ describe("inventory", () => {
     expect(r.overlap.added).toEqual({ directories: 6, kinds: { task: 1, review: 0, tidy: 2, inFlight: 1, unreadableState: 1, withoutState: 1, unclassified: 0 } });
     expect(r.overlap.compared).toEqual([{ id: "P01-R01", changed: [] }]);
     expect(r.baseline.kinds).toMatchObject({ review: 1, tidy: 0 });
+
+    state(8, { ...review, readonly_epochs: undefined });
+    state(9, { ...review, wakes: [wake] });
+    expect(classifyRuns(e.home, "demo").slice(-2)).toMatchObject([
+      { id: id(8), kind: "task" }, { id: id(9), kind: "task" },
+    ]);
   });
 
   it("names the kind of an earlier run only when the earlier counters settle it", () => {

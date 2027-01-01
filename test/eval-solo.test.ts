@@ -105,12 +105,32 @@ it("excludes tidy and pure review before windowing but keeps reopened implementa
   const target = { base: "a".repeat(40), head: "b".repeat(40) };
   seed("impl", "fix", { review_target: target });
   seed("tidy", "fix", { tidy: true });
-  seed("review", "fix", { review_target: target, wakes: [{ round: 1, error: "interrupted" }, { round: 2, read_only: true }] });
+  seed("review", "fix", {
+    review_target: target, reopened: [], readonly_epochs: 1, rounds: 1,
+    wakes: [{ round: 1, agent: "lead", at: "2026-12-17T00:00:00Z", ok: true, read_only: true, workspace_check: "clean" }],
+  });
   const loaded = loadEvalRuns(env.project().paths.runs, "lead");
   const input = { ...loaded, runs: loaded.runs.sort((a, b) => a.id.localeCompare(b.id)), ledger: { entries: [], corrupt: false } };
   expect(buildSoloReport(input).runs).toEqual(["impl"]);
   expect(buildSoloReport({ ...input, window: 1 }).runs).toEqual(["impl"]);
   expect(() => buildSoloReport({ ...input, run: "review" })).toThrow(/Unknown/);
+});
+
+it("keeps an interrupted review in both Solo and task counts after a clean read-only wake", () => {
+  env = makeEnv();
+  seed("review", "fix", {
+    review_target: { base: "a".repeat(40), head: "b".repeat(40) },
+    reopened: [], readonly_epochs: 1,
+    wakes: [
+      { round: 1, agent: "lead", at: "2026-12-17T00:00:00Z", ok: false, error: "interrupted" },
+      { round: 2, agent: "lead", at: "2026-12-17T00:00:02Z", ok: true, read_only: true, workspace_check: "clean" },
+    ],
+  });
+  const input = { ...loadEvalRuns(env.project().paths.runs, "lead"), ledger: { entries: [], corrupt: false } };
+  expect(buildSoloReport(input).runs).toEqual(["review"]);
+  const report = buildTaskReport(input);
+  expect(report.tasks.map(t => t.id)).toEqual(["review"]);
+  expect(report.reviewRuns).toEqual([]);
 });
 
 it("counts only matching manifests and never substitutes a later round for the first", () => {

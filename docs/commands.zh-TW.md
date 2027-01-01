@@ -649,6 +649,10 @@ node "$LYCEUM_CLI" tidy -p demo --undo-reuse <report-id>
 
 ## review
 
+唯讀 PR 審查由 Skill 用 `gh pr view` 固定完整的 base 和 head，Core 在結案時重新核對兩者。原始 Host 授權與每次追加需求都必須唯讀，每次喚醒也必須唯讀、工作區乾淨且 HEAD 不變。證據不足或中斷時無法確認寫入狀態，就保留實作檢查。
+
+`status --json` 的 `delivery.report` 分別列出審查是否完成（`complete`）、受審變更是否通過（`changes`）與實作測試執行情形（`tests`）。報告完成仍可要求修改，版本已變時審查結論失效。唯讀報告完成後，`review gate --json` 以 exit 0 回傳 `required: false`、`reason: "not-required"` 與 `ok: false`。這表示免做實作獨審，不代表核准受審變更或執行過測試。
+
 **用法：** `review submit <run> --reviewer <agent> [-p name]` · `review gate <run> [-p name] [--json]`
 
 對有已提交 result branch 的 run 所提交的內容做一次獨立、唯讀的審查，並用一個 gate 檢查交付時確實有這次審查。適用於一個 agent 做完事的專案（`run --agent`）。流程、ledger 與限制見[運作方式](how-it-works.zh-TW.md#independent-review-gate)。這裡的命令都不改動 run：它仍是 `partial`，`state.json` 與 `state.reviews` 不會被寫入。

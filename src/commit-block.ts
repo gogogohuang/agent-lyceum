@@ -17,5 +17,5 @@ const REFUSED = /\bpermission\b|not permitted|\bdenied\b|read-only file system|\
  * once whether anything else is left, so a false match costs one wake-up.
  */
 export function mentionsCommitBlock(body: string): boolean {
-  return GIT_WRITE.test(body) && REFUSED.test(body);
+  return body.split(/[。！？!?；;\r\n]|\.\s/u).some(part => GIT_WRITE.test(part) && REFUSED.test(part));
 }

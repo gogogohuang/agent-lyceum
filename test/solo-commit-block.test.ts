@@ -1,3 +1,4 @@
+import { mentionsCommitBlock } from "../src/commit-block.js";
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -188,4 +189,8 @@ describe("a Solo agent whose sandbox cannot commit", { timeout: 60_000 }, () => 
     expect(t.state().outcome).toBe("partial");
     expect(t.log()).not.toContain("commit-block");
   });
+});
+
+it("AC3 separates review refusals from submitting a report", () => {
+  expect(["拒絕。僅提交審查報告。", "拒絕\n\n僅提交審查報告。"].map(mentionsCommitBlock)).toEqual([false, false]);
 });

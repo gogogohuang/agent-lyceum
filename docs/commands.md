@@ -655,6 +655,10 @@ Only the lead decides a proposal: it accepts it by creating a **new** record and
 
 ## review
 
+For a read-only PR request, the Skill pins the full base and head using `gh pr view`. Core checks both refs again at completion. The original Host Authority and every follow-up must authorize only reads. All wakes must be read-only with a clean workspace and unchanged HEAD. Missing evidence or an interrupted wake with unknown effects keeps implementation checks in force.
+
+For these reports, `status --json` exposes `delivery.report.complete`, `changes` and `tests` separately. A completed report can reject the PR. A version change invalidates the verdict. The implementation tests are skipped. For a completed read-only report, `review gate --json` returns `required: false`, `reason: "not-required"` and `ok: false` with exit 0. Only an actual passing review entry authorizes an implementation delivery.
+
 **Usage:** `review submit <run> --reviewer <agent> [-p name]` · `review gate <run> [-p name] [--json]`
 
 An independent, read-only review of what a run with a committed result branch committed, and a gate that checks the delivery has that review. It is for a project where one agent did the work (`run --agent`). [How it works](how-it-works.md#independent-review-gate) has the flow, the ledger and the limits. Nothing here changes the run: it stays `partial`, and `state.json` and `state.reviews` are not written.

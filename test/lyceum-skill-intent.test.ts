@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it, expect } from "vitest";
+import { hostSnapshot } from "../skills/lyceum/scripts/intent-scope.mjs";
 import { assess, contractFingerprint, verify } from "../skills/lyceum/scripts/intent.mjs";
 const spec = {
   request: "Preserve email",
@@ -190,4 +191,44 @@ it("does not fall back to a wider legacy scope on unsupported or missing rules",
     const intent = { ...spec, exclude: [value] };
     expect(assess(intent, report, ["login/a.ts"]).outside).toEqual(["login/a.ts"]);
   }
+});
+
+it("REQ6 accepts only an empty read-only delivery", () => {
+  const intent = { ...spec, allow: [], exclude: [], contract: { version: 1, paths: [], readOnly: true } };
+  const evidence = { ...report, contractFingerprint: contractFingerprint(intent) };
+  expect(assess(intent, evidence, []).verdict).toBe("pass");
+  expect(assess(intent, evidence, ["report.md"]).verdict).toBe("fail");
+});
+
+it("REQ6 verifies the unchanged checkout and preserves actual changed paths", () => {
+  const dir = mkdtempSync(join(tmpdir(), "readonly-intent-"));
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.invalid", ...args],
+    { cwd: dir, encoding: "utf8" }).trim();
+  const intent = { ...spec, allow: [], exclude: [], contract: { version: 1, paths: [], readOnly: true } };
+  try {
+    git("init", "-q", "-b", "main");
+    git("commit", "-qm", "base", "--allow-empty");
+    const base = git("rev-parse", "HEAD");
+    let ignoredBaseline = hostSnapshot(dir);
+    const check = (head: string) => verify(dir, intent, { ...report, ignoredBaseline, base, head, contractFingerprint: contractFingerprint(intent) }, base, head);
+    git("remote", "add", "origin", join(dir, "local.git"));
+    writeFileSync(join(dir, ".git/info/exclude"), "dist/\n");
+    mkdirSync(join(dir, "dist"));
+    writeFileSync(join(dir, "dist/existing"), "old");
+    expect(check(base).verdict).toBe("fail");
+    ignoredBaseline = hostSnapshot(dir);
+    expect(check(base).verdict).toBe("pass");
+    writeFileSync(join(dir, "dist/existing"), "updated");
+    expect(check(base).verdict).toBe("fail");
+    ignoredBaseline = hostSnapshot(dir);
+    rmSync(join(dir, "dist/existing"));
+    expect(check(base).verdict).toBe("fail");
+    ignoredBaseline = hostSnapshot(dir);
+    expect(check(base).verdict).toBe("pass");
+    writeFileSync(join(dir, "left.txt"), "x");
+    expect(check(base).verdict).toBe("fail");
+    git("add", ".");
+    git("commit", "-qm", "change");
+    expect(check(git("rev-parse", "HEAD"))).toMatchObject({ verdict: "fail", outside: ["left.txt"] });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

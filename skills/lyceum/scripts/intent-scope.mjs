@@ -1,5 +1,6 @@
 // Shared by the installed Skill and Core. No package or runtime dependencies.
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { lstatSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -101,7 +102,7 @@ export function deliveryMatcher(intent) {
   const values = [...allow, ...exclude];
   if (
     contract?.version !== 1 ||
-    contract.readOnly !== false ||
+    typeof contract.readOnly !== "boolean" ||
     !Array.isArray(rules) ||
     rules.length !== values.length ||
     new Set(rules.map((p) => p?.id)).size !== values.length ||
@@ -110,6 +111,7 @@ export function deliveryMatcher(intent) {
     rules.some((p) => !values.includes(p?.value) || !["literal", "directory", "glob"].includes(p.kind))
   )
     return null;
+  if (contract.readOnly) return () => false;
   return scopeMatcher(
     rules.filter((p) => allow.includes(p.value)),
     rules.filter((p) => exclude.includes(p.value)),
@@ -142,17 +144,53 @@ export function safePath(root, value, kind = "literal") {
   }
 }
 
-export function committedChanges(cwd, base, head) {
+// Enumerate files inside ignored directories. Never read their contents or
+// follow symlinks. Persist only a digest, including metadata for in-place edits.
+export function ignoredSnapshot(git) {
+  const files = git(["ls-files", "--others", "--ignored", "--exclude-standard", "--full-name", "-z", "--", ":/"]);
+  if (!files) return "empty";
+  if (!files.endsWith("\0") || files.includes("\ufffd")) throw Error("Incomplete ignored paths");
+  const root = git(["rev-parse", "--show-toplevel"]).replace(/\n$/, "");
+  const hash = createHash("sha256");
+  for (const file of files.slice(0, -1).split("\0")) {
+    const st = lstatSync(join(root, file), { bigint: true });
+    hash.update(JSON.stringify([file, String(st.ino), String(st.mode), String(st.size), String(st.ctimeNs), String(st.mtimeNs)]));
+  }
+  return hash.digest("hex");
+}
+
+export function checkWorkspace(git, base, baseline = "empty") {
+  if (!base || !baseline) return "unknown";
+  try {
+    if (git(["rev-parse", "HEAD"]).trim() !== base ||
+        git(["status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"])) return "changed";
+    return ignoredSnapshot(git) === baseline ? "clean" : "changed";
+  } catch {
+    return "unknown";
+  }
+}
+
+function hostGit(cwd) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)));
-  const git = (...args) =>
+  return (args) =>
     new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
       execFileSync("git", ["--no-replace-objects", ...args], {
         cwd,
         env,
         timeout: 20000,
+        maxBuffer: 256 * 1024 * 1024,
         stdio: ["ignore", "pipe", "pipe"],
       }),
     );
+}
+
+export function hostSnapshot(cwd) {
+  return ignoredSnapshot(hostGit(cwd));
+}
+
+export function committedChanges(cwd, base, head, readOnly = false, baseline) {
+  const reader = hostGit(cwd);
+  const git = (...args) => reader(args);
   for (const rev of [base, head]) {
     if (
       typeof rev !== "string" ||
@@ -184,5 +222,6 @@ export function committedChanges(cwd, base, head) {
     // No rename detection: both deleted and added names must be covered.
     if (!/^:(000000|100644|100755) (000000|100644|100755) /.test(fields[i]) || !safePath(root, path)) unsafe.add(path);
   }
-  return { paths, unsafe };
+  const workspace = readOnly ? checkWorkspace(reader, base, baseline) : undefined;
+  return { paths, unsafe, ...(workspace ? { workspace } : {}) };
 }

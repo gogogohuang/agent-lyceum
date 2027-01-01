@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { runAccess } from "./readonly-run.js";
 import { dependencyConsent } from "./dependency-install.js";
 import { requestPause } from "./run-pause.js";
 import { withRecoveredModels } from "./recovery-models.js";
@@ -471,7 +472,7 @@ async function driveRun(pr: ResolvedProject, runDir: string, first: RunSummary, 
 
 /** A finished solo run whose pipeline review is pending or eligible for same-run review recovery, in a project that has the pipeline on. */
 function pipelineReviewPending(pr: ResolvedProject, state: RunState, dir: string): boolean {
-  return state.workflow?.name !== "investigate" && pr.pipeline.enabled && !!pr.pipeline.reviewer && state.solo_agent !== undefined && (state.review === undefined || !!eligibleReviewRecovery(pr, state, dir)) && outcomeOf(state)?.outcome === "completed";
+  return runAccess(state) !== "read_only" && state.workflow?.name !== "investigate" && pr.pipeline.enabled && !!pr.pipeline.reviewer && state.solo_agent !== undefined && (state.review === undefined || !!eligibleReviewRecovery(pr, state, dir)) && outcomeOf(state)?.outcome === "completed";
 }
 
 /**
@@ -483,7 +484,7 @@ async function reviewSoloRun(pr: ResolvedProject, runDir: string, first: RunSumm
   if (!pr.pipeline.enabled || !reviewer) return first;
   if (first.endReason !== "done" || first.outcome !== "completed") return first;
   const planned = loadRunState(runDir);
-  if (planned.solo_agent === undefined) return first;
+  if (planned.solo_agent === undefined || runAccess(planned) === "read_only") return first;
   // Both run and resume own the same run lock through review, any fixes and the final state write.
   const plan = planWorkspace(pr, planned);
   const lease = takeLock(pr, first.runId, { checkout: !plan.leadWorktree, reason: "it was started without its own worktree" });
@@ -1419,7 +1420,7 @@ review
 
 review
   .command("gate <run>")
-  .description("Check that the run's current head has a passing independent review that still holds. Reads only: no lock, nothing is written.\n\n  - exit 0: the gate passes\n  - exit 1: rejected; stdout has one line `reject <reason>: <detail>`")
+  .description("Check that the run's current head has a passing independent review that still holds. Reads only: no lock, nothing is written.\n\n  - exit 0: the gate passes or a read-only report needs no implementation gate (required: false, ok: false)\n  - exit 1: rejected; stdout has one line `reject <reason>: <detail>`")
   .option("-p, --project <name>")
   .option("--json", "print { ok, reason?, detail?, entry?, acceptance? } as JSON")
   .action((runQuery: string, opts: { project?: string; json?: boolean }) => {
@@ -1428,6 +1429,10 @@ review
       const implRunId = runIdFor(pr, runQuery);
       const c = collectFacts({ home: home(), project: pr.name, implRunId });
       const res = gateWithFacts(c);
+      if (!res.ok && res.reason === "not-required") {
+        console.log(opts.json ? JSON.stringify({ ...res, required: false, report: c.facts.report }) : res.detail);
+        return;
+      }
       if (opts.json) console.log(JSON.stringify(res.ok ? { ...res, acceptance: c.acceptance } : res));
       else if (res.ok) console.log(`ok: run ${implRunId} head ${res.entry.head} passed review ${res.entry.review_id} (reviewer runtime ${res.entry.reviewer_runtime})`);
       else {

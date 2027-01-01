@@ -79,6 +79,10 @@ describe("evaluateReviewGate", () => {
 
   // One case per reason; each changes exactly one field of the baseline.
   const cases: [GateReason, string, (f: GateFacts & { run: Run }) => void][] = [
+    ["not-required", "completed read-only review has no implementation", f => {
+      f.run = { id: "run-1", outcome: "completed" };
+      f.report = { complete: true, changes: "rejected", tests: "not_run" };
+    }],
     ["no-run", "run is undefined", (f) => { (f as GateFacts).run = undefined; }],
     ["run-failed", "the run failed after review", (f) => { f.run.outcome = "failed"; }],
     ["run-blocked", "the run is blocked after review", (f) => { f.run.outcome = "blocked"; }],
@@ -102,7 +106,7 @@ describe("evaluateReviewGate", () => {
 
   it("covers every reason exactly once in the fixture table", () => {
     const all: GateReason[] = [
-      "no-run", "run-failed", "run-blocked", "not-committed", "head-moved", "no-entry", "ledger-corrupt", "replayed",
+      "not-required", "no-run", "run-failed", "run-blocked", "not-committed", "head-moved", "no-entry", "ledger-corrupt", "replayed",
       "wrong-version", "stale-input", "verify-missing", "verify-stale", "runtime-missing",
       "runtime-policy", "retry-limit", "verdict-changes_requested", "verdict-fail",
     ];

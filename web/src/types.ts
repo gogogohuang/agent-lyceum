@@ -33,6 +33,7 @@ export type Wake = {
 export type Step = { text: string; done: boolean };
 
 export type Delivery = {
+  report?: { complete: boolean; changes: string; tests: string; head?: string };
   state: "running" | "waiting" | "blocked" | "in_review" | "deliverable" | "stopped";
   reason: string;
   detail: string;

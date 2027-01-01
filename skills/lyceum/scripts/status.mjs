@@ -320,7 +320,7 @@ function blockersOf(run, delivery) {
   if (run.ask) out.push({ reason: "waiting_answer", detail: `${run.ask.unanswered} of ${run.ask.total} question(s) are unanswered.`, path: run.ask.path, unanswered: run.ask.unanswered, source: "run.ask" });
   if (run.failure) out.push({ reason: "agent_failed", detail: `${run.failure.agent} failed ${run.failure.attempts} time(s): ${run.failure.error ?? "unknown error"}`, source: "run.failure" });
   for (const b of run.blocked_integrations ?? []) out.push({ reason: "integration_blocked", detail: `${b.agent}: ${b.reason}`, path: b.report, source: "run.blocked_integrations" });
-  if (["blocked", "stopped", "waiting"].includes(delivery.state) && delivery.reason !== "completed_no_changes" && !out.some((b) => b.reason === delivery.reason)) {
+  if (["blocked", "stopped", "waiting"].includes(delivery.state) && !["completed_no_changes", "readonly_completed"].includes(delivery.reason) && !out.some((b) => b.reason === delivery.reason)) {
     out.push({ reason: delivery.reason, detail: delivery.detail ?? "", source: "delivery" });
   }
   return out;
@@ -342,6 +342,7 @@ function view(ctx, run, gate, pipeline) {
   const reviewUsage = gate?.entry?.usage;
 
   const results = [];
+  if (own?.report) results.push({ ...own.report, kind: "readonly_review", source: "run.delivery.report" });
   if (run.result_path) results.push({ kind: "report", path: run.result_path, source: "run.result_path" });
   const entry = gate?.ok ? gate.entry : undefined;
   const head = entry?.head ?? own?.evidence?.head;
@@ -414,6 +415,9 @@ async function gateOp(ctx, wanted) {
   const g = await readGate(ctx, run.run_id);
   if (!g) throw unreadable("The review gate's answer");
   if (!g.ok) {
+    if (g.reason === "not-required" && g.required === false && run.delivery?.report?.complete &&
+        g.report?.complete && g.report.head === run.delivery.report.head && g.report.base === run.delivery.report.base)
+      return { required: false, passed: false, reason: g.reason, report: run.delivery.report };
     const optional = g.reason === "no-entry" && run.delivery?.evidence?.gate === "not_required";
     return { passed: false, reason: g.reason, detail: g.detail, ...(optional ? { required: false } : {}) };
   }
