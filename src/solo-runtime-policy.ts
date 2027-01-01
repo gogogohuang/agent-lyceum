@@ -27,14 +27,29 @@ export function taskRequiresCrossRuntime(text: string): boolean {
   return false;
 }
 
-const review = /跨\s*runtime\s*(?:(?:獨立\s*)?(?:獨審|審查|reviews?)|$)|\bcross[- ]runtime\s+(?:independent\s+)?reviews?\b/i;
+const runtime = /跨\s*runtime|\bcross[- ]runtime\b/i;
+const review = /獨審|審查|\breviews?\b/i;
+
+// A standalone predicate annotates its neighbour ("review: optional").
+// An aside with its own subject ("screenshots optional") is independent.
+const predicateOnly = /^(?:(?:is |are )?(?:not )?(?:required|mandatory|optional|needed|necessary)|must(?: pass)?|必須(?:通過)?|必要|非必要|可選|可省略|不需要?|無須|不必)$/i;
+
+function separateAsides(text: string) {
+  const asides: string[] = [];
+  const main = text.replace(/[（(]([^()（）\n]*)[）)]/g, (_, body: string) => {
+    if (obligation(body) === undefined || predicateOnly.test(body.trim())) return ` ${body} `;
+    asides.push(body);
+    return " ";
+  });
+  return [main, ...asides].join("\n");
+}
 
 // A predicate may precede or follow its object. Resolve negated exemptions
 // first, since both the exemption and the positive verb can be substrings.
 function obligation(text: string): boolean | undefined {
   if (/(?:不可|不得|不能|不應)(?:免除|省略|略過|跳過)|\bnot optional\b|\b(?:cannot|must not) (?:be )?(?:skip|waive|omit)/i.test(text)) return true;
   if (/(?:不|無|非)(?:必|須|需|用|要求|強制|強求)|免除|可(?:選|省略|略過|跳過)|偏好|建議/i.test(text)) return false;
-  if (/\b(?:optional|prefer(?:red)?|unnecessary|no (?:need|requirement|(?:independent )?cross[- ]runtime)|not (?:requir\w*|need\w*|mandatory|necessary)|must not|may be (?:skipped|omitted))\b/i.test(text)) return false;
+  if (/\b(?:optional|prefer(?:red)?|unnecessary|no (?:need|requirement|(?:independent )?cross[- ]runtime)|not (?:requir\w*|need\w*|mandatory|necessary)|must not|need not|not (?:be )?cross[- ]runtime|may be (?:skipped|omitted))\b/i.test(text)) return false;
   if (/明訂|必須|必要|需(?!求)|須|要求|強制|\b(?:require[ds]?|must|mandatory|needs?|needed|necessary|shall)\b/i.test(text)) return true;
   return undefined;
 }
@@ -44,9 +59,20 @@ function mandated(text: string, directiveOnly = false) {
     .replace(/「[^」]*」|“[^”]*”|‘[^’]*’|\x60[^\x60\n]*\x60|(?<!\w)'[^'\n]*'(?!\w)|"[^"\n]*"/g, "")
     .replace(/n['’]t\b/gi, " not").replace(/[ \t]+/g, " ");
   // Preserve comma lists with a final conjunction. Other commas separate clauses.
-  for (const sentence of prose.split(/[。；，;.!?！？\n]|但|然而|並?且(?=不|無|必須|需要)|並(?=不需|不用|必須)|\b(?:but|whereas|while)\b/i)) {
+  for (const sentence of separateAsides(prose).split(/[。；，;.!?！？\n]|但|然而|即使|即便|雖然|儘管|除非|並?且(?=不|無|必須|需要)|並(?=不需|不用|必須)|\b(?:but|whereas|while|although|though|if|unless|when|whether|regardless of|because)\b/i)) {
     const clauses = /\band\b/i.test(sentence) ? [sentence] : sentence.split(",");
-    if (clauses.some(clause => mandatesReview(clause, directiveOnly))) return true;
+    for (const clause of clauses) {
+      const parts = clause.split(/[:：—–]|--+| - /).map(part => part.trim()).filter(Boolean);
+      let group = "";
+      for (const part of parts) {
+        if (group && !predicateOnly.test(group) && !predicateOnly.test(part)) {
+          if (mandatesReview(group, directiveOnly)) return true;
+          group = "";
+        }
+        group = group ? `${group} ${part}` : part;
+      }
+      if (mandatesReview(group, directiveOnly)) return true;
+    }
   }
   return false;
 }
@@ -54,17 +80,21 @@ function mandated(text: string, directiveOnly = false) {
 function mandatesReview(clause: string, directiveOnly: boolean) {
   // Keep enumeration predicates (需完整回歸及跨 Runtime 獨審). A
   // coordinated item with its own predicate takes precedence over the list.
-  if (!review.test(clause)) return false;
+  if (!runtime.test(clause)) return false;
   const items = clause.split(/、|,|以及|及|與|和|並?且|\band\b/i);
   const shared = obligation(clause);
   for (const item of items) {
-    const match = review.exec(item);
-    if (!match) continue;
-    const before = item.slice(0, match.index);
-    const after = item.slice(match.index + match[0].length);
+    const cross = runtime.exec(item);
+    if (!cross) continue;
+    const subject = review.exec(item);
+    // Keep the legacy shorthand "任務驗收明訂跨 Runtime" directive-only.
+    if (!subject && !/跨\s*runtime\s*$/i.test(item)) continue;
+    const other = subject ?? cross;
+    const before = item.slice(0, Math.min(cross.index, other.index));
+    const after = item.slice(Math.max(cross.index + cross[0].length, other.index + other[0].length)).trimStart();
     if (/(?:修正|支援|顯示|\bsupport|\bdisplay)\s*$/i.test(before) || /^的(?:顯示|標籤)/.test(after)) continue;
     const required = obligation(item) ?? shared;
-    if (required ?? (!directiveOnly && !/runtime\s*$/i.test(match[0]))) return true;
+    if (required ?? (!directiveOnly && !!subject)) return true;
   }
   return false;
 }

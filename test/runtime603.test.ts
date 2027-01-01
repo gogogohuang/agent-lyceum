@@ -411,6 +411,25 @@ it("does not offer a runtime skip without an eligible reviewer", async () => {
 
 describe.each(["## Goal", "## Requirements", "", "## Acceptance criteria"])("review clauses in %s", (heading) => {
   it.each([
+    "必須跨 Runtime 獨審（不需截圖）",
+    "必須通過跨 Runtime 獨審（截圖可省略）",
+    "必須跨 Runtime 獨審：不需截圖",
+    "Cross-runtime review is required (screenshots optional).",
+    "Cross-runtime review is required even if screenshots are optional",
+    "交付前必須完成跨 Runtime 的獨立審查",
+    "必須跨 Runtime 的獨審",
+    "必須跨 Runtime 進行獨審",
+    "獨審必須跨 Runtime 執行",
+    "The review must be cross-runtime.",
+    "Cross-runtime code review is required",
+    "Cross-runtime review is required — screenshots optional",
+    "必須跨 Runtime（不需截圖）進行獨審",
+    "Cross-runtime review: required",
+    "Cross-runtime review: must pass",
+    "跨 Runtime 獨審：必須通過",
+    "Cross-runtime review (must pass)",
+    "必須完成（跨 Runtime 獨審）",
+    "Cross-runtime review is required regardless of whether screenshots are optional",
     "跨 Runtime 獨審必須通過",
     "This task requires an independent cross-runtime review.",
     "Cross-runtime reviews are required.",
@@ -432,6 +451,12 @@ describe.each(["## Goal", "## Requirements", "", "## Acceptance criteria"])("rev
   });
 
   it.each([
+    "Cross-runtime code review is optional (screenshots required)",
+    "The review need not be cross-runtime.",
+    "不必跨 Runtime 進行獨審（截圖必須提供）",
+    "Cross-runtime review: optional",
+    "Cross-runtime review (optional)",
+    "Cross-runtime tests are required and code review is optional",
     "Cross-runtime review is not needed",
     "Cross-runtime review isn't required",
     "We don't need an independent cross-runtime review",
@@ -448,6 +473,8 @@ describe.each(["## Goal", "## Requirements", "", "## Acceptance criteria"])("rev
 });
 
 it.each([
+  ["## Goal\n必須跨 Runtime 獨審（不需截圖）", undefined],
+  ["## Requirements\nThe review must be cross-runtime.", false],
   ["## Goal\n跨 Runtime 獨審必須通過", undefined],
   ["## Requirements\nThis task requires an independent cross-runtime review.", false],
 ] as const)("blocks a same-runtime verdict after switching for %s", async (task, setting) => {
