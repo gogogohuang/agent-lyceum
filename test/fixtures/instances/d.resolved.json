@@ -3,7 +3,8 @@
     "dir": "<ROOT>/repo",
     "team.lead": "lead",
     "solo.pipeline.enabled": false,
-    "verify.cross_runtime": false,
+    "verify.cross_runtime": true,
+    "solo.cross_runtime_required": false,
     "dispatcher.max_rounds": 0,
     "dispatcher.wake_timeout_sec": 600,
     "dispatcher.retry": 2,
@@ -54,6 +55,9 @@
       "default": true
     },
     "verify.cross_runtime": {
+      "default": true
+    },
+    "solo.cross_runtime_required": {
       "default": true
     },
     "dispatcher.max_rounds": {

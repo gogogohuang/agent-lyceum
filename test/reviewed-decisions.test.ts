@@ -154,7 +154,11 @@ it.each(["unreviewed", "rejected", "new head", "moved branch", "changed task", "
   const project = env.project();
   write(path.join(fx.runDir, "result.md"), `# Delivery\n\n**Outcome:** partial\n\n## Decisions\n${decisions}\n`);
   if (reason !== "unreviewed") expect(await submit(fx.runId)).toMatchObject({ ok: true });
-  if (reason === "rejected") expect(await submit(fx.runId, "changes_requested")).toMatchObject({ ok: true });
+  if (reason === "rejected") {
+    // The older pass must not promote decisions after the next verified revision is rejected.
+    const head = fx.fix("later.txt", "follow-up\n");
+    expect(await submit(fx.runId, "changes_requested")).toMatchObject({ ok: true, entry: { head, verdict: "changes_requested" } });
+  }
   if (reason === "new head") fx.fix("later.txt", "follow-up\n");
   if (reason === "moved branch") fx.commitOnBranch("later.txt", "branch moved\n");
   if (reason === "changed task") fs.appendFileSync(path.join(fx.runDir, "task.md"), "Another requirement.\n");

@@ -15,14 +15,19 @@ export function taskRequiresCrossRuntime(text: string): boolean {
       if (data.criteria?.some((c: { expected?: string }) => mandated(c.expected ?? ""))) return true;
     } catch { /* Legacy tasks may use free-form intent. */ }
   }
+  // A goal can describe work on review itself. Only an explicit directive counts there.
+  if (sections.get("goal")?.some(line => mandated(line, true))) return true;
   return ["acceptance criteria", "constraints", "verification", "驗收"].some(key =>
-    sections.get(key)?.some(mandated)) || (sections.size === 1 && mandated(text));
+    sections.get(key)?.some(line => mandated(line))) || (sections.size === 1 && mandated(text));
 }
 
-function mandated(text: string) {
-  return text.split(/[。；\n]/).some(line =>
-    !/(?:不需|無需|免除|不用|不強制|非必要|可選|偏好|optional|not required|prefer|no need|do not require)/i.test(line) &&
-    /(?:跨\s*runtime\s*(?:獨立\s*)?(?:獨審|審查|review)|cross[- ]runtime (?:independent )?review)/i.test(line));
+function mandated(text: string, directiveOnly = false) {
+  return text.split(/[。；\n]/).some(line => {
+    if (/(?:不需|無需|免除|不用|不要求|不強制|非必要|可選|偏好|optional|not required|prefer|no need|do not require)/i.test(line)) return false;
+    if (/(?:明訂|必須|要求|強制)\s*跨\s*runtime\s*$/i.test(line)) return true;
+    if (directiveOnly && !/(?:明訂|必須|要求|強制|require[ds]?|must)\s*(?:跨\s*runtime|cross[- ]runtime)/i.test(line)) return false;
+    return /(?:跨\s*runtime\s*(?:獨立\s*)?(?:獨審|審查|review)|cross[- ]runtime (?:independent )?review)/i.test(line);
+  });
 }
 
 export function runtimePolicy(project: ResolvedProject, state: RunState, parts: RequirementPart[] = [], next?: string) {

@@ -193,6 +193,8 @@ it.each([0, 1])("charges review framing once with a %i-byte shortfall", async sh
   expect(first.framingBytes).toBeGreaterThan(0);
   const limit = first.included.reduce((n: number, item: { bytes: number }) => n + item.bytes, first.framingBytes);
   fs.appendFileSync(path.join(project(), "project.yaml"), `  max_optional_bytes: ${limit - shortfall}\n`);
+  // A valid pass cannot be submitted twice. Keep the same UI scope for the budget check.
+  fx.fix("src/web/a.txt", "a\nupdated\n");
   const prompt = await review("bounded");
   expect(prompt).toContain("checklist-ui");
   expect(prompt.includes("lesson-ui")).toBe(!shortfall);

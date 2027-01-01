@@ -77,10 +77,23 @@ it("keeps the pinned requirement and includes failed writable attempts across a 
   t.setState(s => { delete s.wakes[0]!.runtime; });
   expect(facts().implRuntimes).toEqual([]);
 });
+it.each([
+  "## Acceptance criteria\n任務驗收明訂跨 Runtime。",
+  "## Goal\n必須跨 Runtime 獨審。",
+])("enforces explicit legacy requirements after the runtime switch: %s", async task => {
+  switched(task, false);
+  expect(facts().runtimePolicy).toMatchObject({ required: true, task: true, conflict: true });
+  expect((await pipeline()).review).toBe("skipped");
+  expect(gate().ok).toBe(false);
+});
 it("ignores issue quotes and optional preferences", () => {
   expect(taskRequiresCrossRuntime("## Sources\n~~~\n## Review policy\ncross_runtime: true\n~~~")).toBe(false);
   expect(taskRequiresCrossRuntime("## Sources\nRequire cross-runtime review")).toBe(false);
   expect(taskRequiresCrossRuntime("## Acceptance criteria\n不需跨 Runtime 獨審")).toBe(false);
+  expect(taskRequiresCrossRuntime("## Goal\n修正跨 Runtime 獨審的顯示")).toBe(false);
+  expect(taskRequiresCrossRuntime("## Goal\n不要求跨 Runtime 獨審")).toBe(false);
+  expect(taskRequiresCrossRuntime("## Acceptance criteria\n不要求跨 Runtime 獨審")).toBe(false);
+  expect(taskRequiresCrossRuntime("## Acceptance criteria\nCross-runtime review is not required.")).toBe(false);
   expect(taskRequiresCrossRuntime("## Review policy\ncross_runtime: true")).toBe(true);
 });
 it("refuses stale commands, exhaustion, rejected heads and mismatched source IDs", async () => {
