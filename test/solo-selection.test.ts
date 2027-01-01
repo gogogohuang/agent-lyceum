@@ -57,3 +57,40 @@ it("#575 distinguishes transport, evidence, read and capability failures without
   expect(rows.map(r=>r.reason)).toEqual(["執行環境錯誤","回覆讀取失敗，原因未知","證據不足，缺確認事項","能力不足，具體原因未知"]);
   expect(JSON.stringify(rows)).not.toContain("PRIVATE");
 });
+
+it("#598 reports only blocking gaps with closed labels and existing refs", () => {
+  const base = { binding: null, evaluation: null, receipts: [], gap: null };
+  const choice = { purpose: "select" as const, outcome: "insufficient" as const, selected: [], deferred: [], cites: ["s0"], basis: "missing-capability" };
+  const rows = selectionTrace([], [
+    { ...base, selection: choice },
+    { ...base, selection: { ...choice, basis: "PRIVATE", missing: [{ capability: "external-access", need: "unknown", source: "s0" }] } },
+  ], []);
+  expect(rows.map((r) => [r.reason, r.missing])).toEqual([
+    ["必要能力不足（缺少的能力與來源未知）", "unknown"],
+    ["必要能力不足（外部工具或存取權，必要性未知，來源 s0）", [{ capability: "external-access", need: "unknown", ref: "s0" }]],
+  ]);
+  expect(JSON.stringify(rows)).not.toContain("PRIVATE");
+});
+
+it("#598 keeps located gaps on unknown replies and the evidence reason beside them", () => {
+  const base = { binding: null, evaluation: null, receipts: [], gap: null };
+  const gap = { capability: "domain-expertise" as const, need: "unknown" as const, source: "s8" };
+  const choice = { purpose: "select" as const, outcome: "unknown" as const, selected: [], deferred: [], cites: ["s0"], basis: "missing-capability", missing: [gap] };
+  const rows = selectionTrace([], [
+    { ...base, selection: choice },
+    { ...base, selection: { ...choice, missing: [] } },
+    { ...base, selection: { ...choice, basis: "PRIVATE" } },
+    { ...base, selection: { ...choice, outcome: "insufficient", basis: "missing-verification" } },
+    { ...base, selection: { ...choice, outcome: "insufficient", basis: "missing-verification", missing: [] } },
+  ], []);
+  const located = [{ capability: "domain-expertise", need: "unknown", ref: "s8" }];
+  const detail = "（專門知識，必要性未知，來源 s8）";
+  expect(rows.map((r) => [r.outcome, r.reason, r.missing])).toEqual([
+    ["unknown", "必要能力不足" + detail, located],
+    ["unknown", "必要能力不足（缺少的能力與來源未知）", "unknown"],
+    ["unknown", "證據不足，具體原因未知" + detail, located],
+    ["insufficient", "證據不足，缺驗證結果" + detail, located],
+    ["insufficient", "證據不足，缺驗證結果", "unknown"],
+  ]);
+  expect(JSON.stringify(rows)).not.toContain("PRIVATE");
+});

@@ -1,0 +1,54 @@
+
+ RUN  v4.1.12 <repo>
+
+ ❯ test/selection-598.test.ts (48 tests | 4 failed) 20730ms
+   × #598 rejudges when the failed method moves to a shorter folder 14ms
+   × #598 rejudges when a method that used up the budget moves to a shorter folder 12ms
+   × #598 rejudges a load failure caused by an edit made while the model was answering 27ms
+   × #598 keeps no key when a method changes between the load and the comparison 5ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 4 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  test/selection-598.test.ts > #598 rejudges when the failed method moves to a shorter folder
+ FAIL  test/selection-598.test.ts > #598 rejudges when a method that used up the budget moves to a shorter folder
+AssertionError: expected 0 to be greater than 0
+ ❯ test/selection-598.test.ts:594:23
+    592|   fs.renameSync(from, path.join(shared, skill));
+    593|   const moved = await select(item, judge("strict"), { budget, previous…
+    594|   expect(moved.calls).toBeGreaterThan(0);
+       |                       ^
+    595|   expect(moved.failure).toBeUndefined();
+    596|   expect(moved.sources.map((s) => s.id)).toContain(failed);
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/4]⎯
+
+ FAIL  test/selection-598.test.ts > #598 rejudges a load failure caused by an edit made while the model was answering
+AssertionError: expected 0 to be greater than 0
+ ❯ test/selection-598.test.ts:616:23
+    614|   expect(first.block).toBeTruthy();
+    615|   const again = await select(item, judge("strict"), { previous: first.…
+    616|   expect(again.calls).toBeGreaterThan(0);
+       |                       ^
+    617|   expect(again.failure).toBeUndefined();
+    618| });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/4]⎯
+
+ FAIL  test/selection-598.test.ts > #598 keeps no key when a method changes between the load and the comparison
+AssertionError: expected 0 to be greater than 0
+ ❯ test/selection-598.test.ts:628:23
+    626|   expect(first.notes).toContain("unavailable: make");
+    627|   const again = await select(item, judge("strict"), { previous: first.…
+    628|   expect(again.calls).toBeGreaterThan(0);
+       |                       ^
+    629|   expect(again.failure).toBeUndefined();
+    630| });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/4]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  4 failed | 44 passed (48)
+   Start at  10:27:09
+   Duration  21.55s (transform 567ms, setup 0ms, import 749ms, tests 20.73s, environment 0ms)
+

@@ -533,3 +533,22 @@ it("passes only grounded Eval history across expansion and persisted retries", a
   for (const r of requests.filter((r) => r.purpose === "select")) expect(r).not.toHaveProperty("history");
   expect(JSON.stringify(requests)).not.toMatch(/selector private|secret-|sufficient evidence/);
 });
+
+it("#598 offers every inventory before settling for native work and delivers the last partial match", async () => {
+  put(".agents", "x", "local");
+  put(".claude", "y", "foreign", portable);
+  const invoke: SemanticInvoker = async (r) => ({
+    model: "gpt-6.3-astra", callId: r.purpose + r.candidates.length, usage: null,
+    answer: r.purpose === "evaluate" ? { purpose: r.purpose, outcome: "unknown", groups: [], ...reason }
+      : { purpose: r.purpose, outcome: "insufficient", selected: [r.candidates.at(-1)!.id], deferred: [], ...reason, basis: "missing-capability",
+          missing: [{ capability: "documentation", need: "native", source: "s0" }] },
+  });
+  const out = await semanticRuntimeSkills(input(), [unit()], invoke, [], { budget: 16384 });
+  expect(out.stages.map((s) => s.stage)).toEqual(["local", "portable", "builtin"]);
+  expect(out.sources.map((s) => s.id)).toEqual(["skill:regression-test"]);
+  // Without Solo state the same replies expand as before and deliver nothing.
+  const team = await semanticRuntimeSkills(input(), [unit()], invoke);
+  expect(team.stages.map((s) => s.stage)).toEqual(["local", "portable", "builtin"]);
+  expect(team.sources).toEqual([]);
+  expect(team.notes).toContain("a / builtin / insufficient");
+});

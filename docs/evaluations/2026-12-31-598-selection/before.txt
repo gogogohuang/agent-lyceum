@@ -1,0 +1,124 @@
+$ SELECTION_598_REPORT=1 npx vitest run test/selection-598.test.ts
+# src: 9c36dd14（未修改）。已移除絕對路徑與 sandbox 的 git 快取訊息。
+ RUN  v4.1.12 .
+stdout | test/selection-598.test.ts > #598 delivers ordinary work and blocks every missing requirement under the same fixed judgments
+{"case":"code-only/without-skill","expected":"deliver","samples":2,"blocked":0,"interventions":0,"falseRelease":0,"unknown":0}
+{"case":"code-only/with-skill","expected":"deliver","samples":2,"blocked":0,"interventions":0,"falseRelease":0,"unknown":0}
+{"case":"same-unit/without-skill","expected":"deliver","samples":2,"blocked":2,"interventions":2,"falseRelease":0,"unknown":0}
+{"case":"same-unit/with-skill","expected":"deliver","samples":2,"blocked":0,"interventions":0,"falseRelease":0,"unknown":0}
+{"case":"split-units/without-skill","expected":"deliver","samples":2,"blocked":1,"interventions":1,"falseRelease":0,"unknown":0}
+{"case":"split-units/with-skill","expected":"deliver","samples":2,"blocked":0,"interventions":0,"falseRelease":0,"unknown":0}
+{"case":"required/named-skill","expected":"block","samples":2,"blocked":2,"interventions":2,"falseRelease":0,"unknown":0}
+{"case":"required/external-access","expected":"block","samples":2,"blocked":2,"interventions":2,"falseRelease":0,"unknown":0}
+{"case":"required/unclear","expected":"block","samples":2,"blocked":2,"interventions":2,"falseRelease":0,"unknown":0}
+ ❯ test/selection-598.test.ts (11 tests | 7 failed) 4892ms
+   × #598 delivers ordinary work and blocks every missing requirement under the same fixed judgments 463ms
+   × #598 replays the published stage outcomes of 'A1' in the old reply format 46ms
+   × #598 replays the published stage outcomes of 'A2' in the old reply format 45ms
+   × #598 names the missing capability and its source without citing unrelated warnings 45ms
+   × #598 rejudges a block from older rules once, then stays quiet while nothing changed 2ms
+   × #598 hands the whole task to the native agent unless a Skill is mandatory (false) 2021ms
+   × #598 hands the whole task to the native agent unless a Skill is mandatory (true) 2167ms
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 7 ⎯⎯⎯⎯⎯⎯⎯
+ FAIL  test/selection-598.test.ts > #598 delivers ordinary work and blocks every missing requirement under the same fixed judgments
+AssertionError: expected [ [ …(4) ], …(8) ] to deeply equal [ [ …(4) ], …(8) ]
+- Expected
++ Received
+@@ -11,11 +11,11 @@
+      0,
+      0,
+    ],
+    [
+      "same-unit/without-skill",
+-     0,
++     2,
+      0,
+      0,
+    ],
+    [
+      "same-unit/with-skill",
+@@ -23,11 +23,11 @@
+      0,
+      0,
+    ],
+    [
+      "split-units/without-skill",
+-     0,
++     1,
+      0,
+      0,
+    ],
+    [
+      "split-units/with-skill",
+ ❯ test/selection-598.test.ts:93:6
+     91|   if (process.env.SELECTION_598_REPORT) console.log(rows.map((r) => JS…
+     92|   expect(rows.map((r) => [r.case, r.blocked, r.falseRelease, r.unknown…
+     93|     .toEqual(cases.map((c) => [c.id, expected[c.id].blocked ? 2 : 0, 0…
+       |      ^
+     94| }, 60000);
+     95|
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/7]⎯
+ FAIL  test/selection-598.test.ts > #598 replays the published stage outcomes of 'A1' in the old reply format
+ FAIL  test/selection-598.test.ts > #598 replays the published stage outcomes of 'A2' in the old reply format
+AssertionError: expected '未載入 Skill（必要 Skill 不足） · 第 1 輪 · impl…' to contain 'implement / builtin / 必要能力不足（缺少的能力與來源…'
+Expected: "implement / builtin / 必要能力不足（缺少的能力與來源未知）"
+Received: "未載入 Skill（必要 Skill 不足） · 第 1 輪 · implement / builtin / 必要能力不足 · 候選 Skill 讀取失敗"
+ ❯ test/selection-598.test.ts:117:40
+    115|     expect(!!out.failure).toBe(h.blocked);
+    116|     // No details were recorded, so necessity cannot be judged. Say so…
+    117|     if (h.blocked) expect(out.summary).toContain("implement / builtin …
+       |                                        ^
+    118|   });
+    119|
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/7]⎯
+ FAIL  test/selection-598.test.ts > #598 names the missing capability and its source without citing unrelated warnings
+AssertionError: expected '未載入 Skill（必要 Skill 不足） · 第 1 輪 · impl…' to contain 'implement / builtin / 必要能力不足（指定的 Skil…'
+Expected: "implement / builtin / 必要能力不足（指定的 Skill，必要，來源 s8）"
+Received: "未載入 Skill（必要 Skill 不足） · 第 1 輪 · implement / builtin / 必要能力不足 · 候選 Skill 讀取失敗"
+ ❯ test/selection-598.test.ts:123:23
+    121|   unreadable();
+    122|   const out = await select(find("required/named-skill"), judge("strict…
+    123|   expect(out.failure).toContain("implement / builtin / 必要能力不足（指定的 Skil…
+       |                       ^
+    124|   expect(out.failure).not.toContain("讀取失敗");
+    125|   const row = out.trace!.find((r) => r.unit === "implement" && r.stage…
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/7]⎯
+ FAIL  test/selection-598.test.ts > #598 rejudges a block from older rules once, then stays quiet while nothing changed
+AssertionError: expected 0 to be greater than 0
+ ❯ test/selection-598.test.ts:164:23
+    162|   const old = "3:" + sha256Of(JSON.stringify([undefined, units, [["loc…
+    163|   const first = await select(item, judge("strict"), { previous: old });
+    164|   expect(first.calls).toBeGreaterThan(0);
+       |                       ^
+    165|   expect(first.block).toMatch(/^3:[a-f0-9]{64}$/);
+    166|   expect(first.block).not.toBe(old);
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/7]⎯
+ FAIL  test/selection-598.test.ts > #598 hands the whole task to the native agent unless a Skill is mandatory (false)
+AssertionError: expected 'paused' to be 'done' // Object.is equality
+Expected: "done"
+Received: "paused"
+ ❯ test/selection-598.test.ts:248:30
+    246|       return;
+    247|     }
+    248|     expect(result.endReason).toBe("done");
+       |                              ^
+    249|     expect(state().skill_issue).toBeUndefined();
+    250|     for (const clause of ["修改 src/a.ts", "更新 README.md 的操作說明", "寫 test…
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/7]⎯
+ FAIL  test/selection-598.test.ts > #598 hands the whole task to the native agent unless a Skill is mandatory (true)
+AssertionError: expected '未載入 Skill（必要 Skill 不足） · 第 1 輪 · impl…' to contain '指定的 Skill，必要'
+Expected: "指定的 Skill，必要"
+Received: "未載入 Skill（必要 Skill 不足） · 第 1 輪 · implement / builtin / 必要能力不足"
+ ❯ test/selection-598.test.ts:237:35
+    235|       expect(result.endReason).toBe("paused");
+    236|       expect(prompts).toEqual([]);
+    237|       expect(state().skill_issue).toContain("指定的 Skill，必要");
+       |                                   ^
+    238|       // #575: the same Run stays resumable, and unchanged inputs cost…
+    239|       const before = calls;
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[6/7]⎯
+ Test Files  1 failed (1)
+      Tests  7 failed | 4 passed (11)
+   Start at  19:40:02
+   Duration  5.52s (transform 435ms, setup 0ms, import 568ms, tests 4.89s, environment 0ms)
+exit 1

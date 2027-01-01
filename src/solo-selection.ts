@@ -5,7 +5,7 @@ import { maskCredentials } from "./redaction.js";
 import { readRegularFileCappedNoFollow } from "./fs-util.js";
 import { digestOf } from "./review-evidence.js";
 import type { RunState, VerifyRecord } from "./run-store.js";
-import type { SemanticSnapshot, SemanticResult } from "./semantic-contract.js";
+import { blockingGaps, selectionOutcome, type MissingCapability, type SemanticNeed, type SemanticSnapshot, type SemanticResult } from "./semantic-contract.js";
 
 type Unit = Omit<SemanticSnapshot, "candidates">;
 
@@ -79,24 +79,67 @@ const reasons = new Map([
   ["missing-confirmation", "證據不足，缺確認事項"], ["missing-verification", "證據不足，缺驗證結果"],
 ]);
 
+const capabilities: Record<MissingCapability["capability"], string> = {
+  implementation: "實作", testing: "測試", documentation: "文件", verification: "驗證", investigation: "調查", review: "審查",
+  "named-skill": "指定的 Skill", "external-access": "外部工具或存取權", "domain-expertise": "專門知識", other: "其他能力",
+};
+const needs: Record<MissingCapability["need"], string> = { required: "必要", unknown: "必要性未知", native: "未能確認可自行完成" };
+
+const gapDetail = (gaps: { capability: MissingCapability["capability"]; need: MissingCapability["need"]; ref: string }[]) =>
+  "（" + (gaps.map(g => [capabilities[g.capability], needs[g.need], "來源 " + g.ref].join("，")).join("；") || "缺少的能力與來源未知") + "）";
+
+function blockReason(unknown: boolean, basis = "", gaps: Parameters<typeof gapDetail>[0]) {
+  const reason = reasons.get(basis) ?? (unknown ? "證據不足，具體原因未知"
+    : gaps.length ? "必要能力不足" : "能力不足，具體原因未知");
+  return reason + (gaps.length || basis === "missing-capability" ? gapDetail(gaps) : "");
+}
+
+const causes = { missing: "不在候選清單", unselected: "未被選取", failed: "載入失敗" };
+const kinds: Record<SemanticNeed["kind"], MissingCapability["capability"]> = {
+  change: "implementation", test: "testing", verify: "verification", review: "review",
+  investigate: "investigation", document: "documentation", other: "other",
+};
+const safeUnit = (unit: string | undefined) =>
+  unit && maskCredentials(unit) === unit && /^[\w.-]{1,64}$/.test(unit) ? unit : unit ? digestOf(unit).slice(0,12) : "unknown";
+
+/** A directive names its Skill outside the semantic sources, so it has no unit and its source is unknown. */
+export const directiveGap = (cause: "missing" | "unselected" | "failed") => ({
+  unit: "task", stage: "delivery", outcome: "insufficient" as const,
+  reason: "任務指定的 Skill 未載入（" + causes[cause] + "，來源未知）",
+  missing: [{ capability: "named-skill" as const, need: "required" as const, ref: "unknown" }],
+});
+
+/** A method that the evaluation requires for one unit but that is not in the prompt. */
+export function requiredGap(unit: string, cause: "unselected" | "failed", need: SemanticNeed | null | undefined) {
+  const capability = need ? kinds[need.kind] : "other";
+  const ref = need?.ref ?? "unknown";
+  return {
+    unit: safeUnit(unit), stage: "delivery", outcome: "insufficient" as const,
+    reason: "必要 Skill 未載入（" + [need ? capabilities[capability] : "能力未知", causes[cause], need ? "來源 " + ref : "來源未知"].join("，") + "）",
+    missing: [{ capability, need: "required" as const, ref }],
+  };
+}
+
 export function selectionTrace(units: readonly Unit[], results: SemanticResult[], stages: {stage: string}[]) {
   const rows: SemanticResult[] = results.length ? results : Array.from({length: units.length || 1}, () =>
     ({ binding: null, evaluation: null, selection: null, receipts: [], gap: "snapshot" }));
   return rows.map((r, i) => {
     const b = r.binding;
-    const outcome = r.selection?.outcome ?? r.gap ?? "unknown";
-    const reason = outcome === "insufficient" || outcome === "unknown"
-      ? reasons.get(r.selection?.basis ?? "") ?? (outcome === "insufficient" ? "能力不足，具體原因未知" : "證據不足，具體原因未知")
+    const outcome = selectionOutcome(r, true) ?? r.gap ?? "unknown";
+    // Closed labels and existing refs only. Never the model's wording.
+    const missing = outcome === "insufficient" || outcome === "unknown"
+      ? blockingGaps(r).map(({ capability, need, source }) => ({ capability, need, ref: source })) : undefined;
+    const reason = missing ? blockReason(outcome === "unknown", r.selection?.basis, missing)
       : r.gap === "snapshot" ? "來源快照無效"
       : r.gap ? r.reason === "invalid or missing response" || r.reason === "missing receipt"
         ? "回覆讀取失敗，原因未知" : "執行環境錯誤"
       : undefined;
     const fallback = !results.length ? units[i] : units.length === 1 ? units[0] : undefined;
     const unit = b?.unitId ?? fallback?.unitId;
-    return { unit: unit && maskCredentials(unit) === unit && /^[\w.-]{1,64}$/.test(unit) ? unit : unit ? digestOf(unit).slice(0,12) : "unknown",
+    return { unit: safeUnit(unit),
       stage: stages[i]?.stage ?? "snapshot", outcome, reason, revision: b?.revision ?? fallback?.revision,
       sources: b?.sources.map(s => ({ ref:s.ref, kind:s.kind, digest:s.digest, identity:digestOf([s.id,s.version]) })) ??
         fallback?.sources.map(s => ({ kind:s.kind, identity:digestOf([s.id,s.version]) })),
-      cites: r.selection?.cites };
+      cites: r.selection?.cites, ...(missing ? { missing: missing.length ? missing : "unknown" as const } : {}) };
   });
 }

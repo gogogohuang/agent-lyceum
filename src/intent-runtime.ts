@@ -1,7 +1,9 @@
-import { decideSemantics, type SemanticResult, type SemanticSnapshot, type SemanticInvoker } from "./semantic-contract.js";
+import { decideSemantics, selectionOutcome, SELECTION_RULES, type SemanticResult, type SemanticSnapshot, type SemanticInvoker } from "./semantic-contract.js";
 import { sha256Of } from "./context-manifest.js";
 import { scopeApproved } from "./intent-session.js";
+import fs from "node:fs";
 import path from "node:path";
+import { readRegularFileCappedNoFollow } from "./fs-util.js";
 import type { IntentRoot, IntentFacts } from "./intent-contract.js";
 import {
   semanticExpectation,
@@ -12,6 +14,7 @@ import {
 import {
   discoverSkills,
   gateSkills,
+  resolveSkills,
   type SkillGate,
   type SkillRoot,
   type ResolvedSkill,
@@ -39,6 +42,65 @@ const release = new Map([
   ],
 ]);
 
+/** The contract action a bundled method performs. */
+export function writeAction(name: string) {
+  if (name === "implementation") return "write-product";
+  if (name === "regression-test") return "write-test";
+}
+
+/** Solo recovery state for one selection. key pins the judged inputs. deliveryKey also pins the files
+ * of the named Skills, whose repair is new evidence. It opens them, so call it only after a load
+ * failure. It is undefined when a later wake could not verify it. loaded lists the Skills already
+ * in the prompt and injected their texts. directives maps each directive Skill that some inventory offers to its origin. */
+export interface SelectionRetry {
+  previous?: string;
+  model?: string;
+  budget: number;
+  loaded?: ReadonlySet<string>;
+  injected?: readonly string[];
+  key?: string;
+  deliveryKey?: (names: ReadonlySet<string>) => string | undefined;
+  directives?: Map<string, string | undefined>;
+}
+
+// Keep this the same as bodyOf in runtime-skills.ts, which decides whether a text is already in the prompt.
+const bodyOf = (text: string) => text.trim().replace(/^---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/, "").trim();
+
+// Everything about one chosen Skill that semanticRuntimeSkills reads to load or refuse it. Undefined
+// when it cannot be compared in full. Pin what its resolver returns instead of repeating its rules:
+// the folder is rendered into the prompt and counts toward the budget, and the header that was
+// judged must still equal the file. unavailable says that the loader just refused it as such. This
+// is a second read, so if it shows no cause for that, the cause has passed and nothing may be pinned.
+function repairEvidence(header: ResolvedSkill, root: SkillRoot, injected: readonly string[], unavailable: boolean) {
+  // Resolve without the lists that would repeat the loader's warnings.
+  const skill = resolveSkills([header.name], [{ ...root, warnings: undefined, denied: undefined }]).found[0];
+  const judged = (s: ResolvedSkill) => JSON.stringify([s.summary, s.portable, s.keywords]);
+  if (unavailable && skill && !skill.truncated && judged(skill) === judged(header)) return;
+  const body = bodyOf(skill?.text ?? "");
+  const files: unknown[] = [];
+  // Only a portable Skill is refused for its dependencies.
+  const pending = root.portableNames ? [header.dir] : [];
+  try {
+    for (let dir = pending.pop(); dir; dir = pending.pop()) {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+        const file = path.join(dir, entry.name);
+        if (file === header.file) continue;
+        if (files.length === 128) return; // Bounded, like links and large files below.
+        let state: string | null = null;
+        if (entry.isDirectory()) pending.push(file);
+        else if (!entry.isFile()) return;
+        else {
+          const content = readRegularFileCappedNoFollow(file, 1024 * 1024);
+          if (!content.ok || content.truncated) return;
+          state = sha256Of(content.buf.toString("latin1"));
+        }
+        files.push([path.relative(header.dir, file), state]);
+      }
+    }
+  } catch { return; }
+  return [header, skill ?? null, release.get(header.name) ?? null, !!body && injected.some((text) => bodyOf(text) === body), files];
+}
+
 export function prepareMethods(
   wake: StructuredWake,
   runtime: string,
@@ -63,10 +125,6 @@ export function prepareMethods(
   // edit/test writers. Never reconstruct a batch from task names or phases.
   const sharedWrite =
     facts.length > 1 && facts.every((f) => scopeApproved(f, wake));
-  function writeAction(name: string) {
-    if (name === "implementation") return "write-product";
-    if (name === "regression-test") return "write-test";
-  }
   const permitted = (name: string) => {
     const action = writeAction(name);
     if (sharedWrite && action)
@@ -193,7 +251,7 @@ export async function prepareSemanticMethods(
   gate: SkillGate,
   notes: string[],
   prior: readonly ReturnType<typeof semanticExpectation>[],
-  retry?: { previous?: string; model?: string; key?: string },
+  retry?: SelectionRetry,
 ) {
   const results: SemanticResult[] = [];
   const plans: ReturnType<typeof semanticExpectation>[] = [];
@@ -234,13 +292,42 @@ export async function prepareSemanticMethods(
   // Recheck only inventories reached before the pause. Insufficient always
   // exhausts them, while an unknown decision can stop at an earlier stage.
   const order = ["local", "portable", "builtin"] as const;
-  const fingerprint = () => inventories.size + ":" + sha256Of(JSON.stringify([
-    retry?.model, units.map(({ cutoff: _time, sources, ...u }) => [u, sources.map(({at: _at, ...source}) => source)]),
+  const fingerprint = (...repair: unknown[]) => inventories.size + ":" + sha256Of(JSON.stringify([
+    SELECTION_RULES, retry?.model, units.map(({ cutoff: _time, sources, ...u }) => [u, sources.map(({at: _at, ...source}) => source)]),
     [...inventories].map(([stage, headers]) => [stage, headers.map(h => [h.name, h.summary, h.origin, h.scope])]),
+    [...new Set([...explicit, ...prefix.map(h => h.name)])].filter(name => retry?.loaded?.has(name)).sort(),
+    ...repair,
   ]));
+  // A resume does not know which Skills failed, so the key carries their positions. After the stage
+  // count come 16 digits for the inputs, 32 for the positions and 16 for the files. The inputs also
+  // pin the order of the candidates. Until they match, the positions mean nothing and no file is opened.
+  const inputs = () => fingerprint(retry?.budget, explicit).slice(0, 18);
+  let loading = Infinity;
+  // The loader runs right after this function returns. A file changed since then may not be the one it read.
+  const settled = (header: ResolvedSkill) => {
+    try { return [header.dir, header.file].every((p) => fs.lstatSync(p).ctimeMs < loading); } catch { return false; }
+  };
+  const deliveryKey = (names: ReadonlySet<string>) => {
+    let positions = 0n;
+    const files: unknown[] = [];
+    for (const [i, header] of prefix.entries()) {
+      if (!names.has(header.name)) continue;
+      const root = roots.find((r) => r.dir === path.dirname(header.dir));
+      const evidence = i < 128 && root && settled(header) && repairEvidence(header, root, retry?.injected ?? [], notes.includes("unavailable: " + header.name));
+      if (!evidence) return;
+      positions |= 1n << BigInt(i);
+      files.push([header.name, evidence]);
+    }
+    return files.length ? inputs() + positions.toString(16).padStart(32, "0") + sha256Of(JSON.stringify(files)).slice(0, 16) : undefined;
+  };
+  const unrepaired = (previous: string) => {
+    if (!previous.startsWith(inputs())) return false;
+    const positions = BigInt("0x" + previous.slice(18, 50));
+    return previous === deliveryKey(new Set(prefix.filter((_, i) => positions >> BigInt(i) & 1n).map((h) => h.name)));
+  };
   if (retry?.previous) {
     for (const stage of order.slice(0, Number(retry.previous.split(":")[0]))) inventory(stage);
-    if (retry.previous === fingerprint()) {
+    if (retry.previous === fingerprint() || unrepaired(retry.previous)) {
       retry.key = retry.previous;
       return { results, plans, stages, roots, chosen };
     }
@@ -248,6 +335,7 @@ export async function prepareSemanticMethods(
   for (const unit of units) {
     const history = [...prior];
     let previousSize = -1;
+    let picks: [string, { header: ResolvedSkill; version: string | null }][] = [];
     for (const stage of order) {
       const headers = inventory(stage);
       // Skip repeated judgments when expansion adds no candidates.
@@ -276,21 +364,29 @@ export async function prepareSemanticMethods(
       plans.push(plan);
       results.push(result);
       const choice = result.selection;
-      notes.push([unit.unitId, stage, choice?.outcome ?? result.gap].join(" / "));
+      const outcome = selectionOutcome(result, !!retry);
+      notes.push([unit.unitId, stage, outcome ?? result.gap].join(" / "));
       // No match applies only to this inventory. A partial match also needs
       // another stage, but deferral and uncertainty must not widen discovery.
-      if (choice?.outcome === "no_match" || choice?.outcome === "insufficient") continue;
-      for (const id of choice?.selected ?? []) {
+      // Work the agent covers itself still deserves a look at every method.
+      picks = outcome === "insufficient" ? [] : (choice?.selected ?? []).map((id) => {
         const index = Number(id.slice(1));
         const header = headers[index]!;
-        chosen.set(header.name, {
-          header,
-          version: candidates[index]!.version,
-        });
-      }
-      break;
+        return [header.name, { header, version: candidates[index]!.version }];
+      });
+      // For Solo, a success must not hide a directive Skill that a later inventory may offer.
+      const unseen = !!retry && outcome === "selected" && explicit.some((name) => !headers.some((h) => h.name === name));
+      if (outcome !== "no_match" && outcome !== "insufficient" && choice?.outcome !== "insufficient" && !unseen) break;
     }
+    for (const [name, pick] of picks) chosen.set(name, pick);
   }
-  if (retry && inventories.size) retry.key = fingerprint();
+  // An absent directive Skill may be installed at any stage, so bind them all.
+  if (retry && explicit.some((name) => !chosen.has(name))) order.forEach(inventory);
+  if (retry && inventories.size) {
+    retry.key = fingerprint();
+    retry.deliveryKey = deliveryKey;
+    retry.directives = new Map(prefix.filter((h) => explicit.includes(h.name)).map((h) => [h.name, h.origin]));
+    loading = Date.now();
+  }
   return { results, plans, stages, roots, chosen };
 }

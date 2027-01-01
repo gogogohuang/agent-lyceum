@@ -1,0 +1,62 @@
+{
+  "note": "依 #598 的敘述合成的去識別案例，不是原始 Run 的輸入。",
+  "gaps": [
+    "原始 A 第 1、2 輪與 B 的來源原文、來源版本、候選清單及模型回覆都沒有提供。這裡只還原已公開的階段順序、判定與引用編號。",
+    "A 第 2 輪補入的 s8 只知道是母票實作順序原文，內容以合成文字代替。",
+    "118 筆讀取警告只知道數量與固定文字，不知道是哪些檔案。這裡以格式錯誤的 SKILL.md 重建相同數量。",
+    "A 第 3 輪新增的專案 Skill 內容沒有提供，只以相同用途的描述代替。",
+    "模型為何判為 insufficient 沒有紀錄，原因未知。"
+  ],
+  "unreadableSkills": 118,
+  "skills": {
+    "config-migration-docs": "Migrate project configuration and update operation docs. 設定遷移與操作文件更新。"
+  },
+  "originals": [
+    { "id": "request", "kind": "request", "text": "完成設定遷移：移除舊整合，將設定拆成獨立模組。" },
+    { "id": "ticket", "kind": "evidence", "text": "舊整合已停用。設定讀取仍散在各模組，需要集中到單一入口。" },
+    { "id": "scope", "kind": "clarification", "text": "是否只處理設定模組？\n是。" },
+    { "id": "dependencies", "kind": "clarification", "text": "是否需要安裝依賴？\n依賴已備妥，不需安裝。" },
+    { "id": "checks", "kind": "clarification", "text": "完成條件？\n型別檢查與單元測試都要通過。" },
+    { "id": "docs", "kind": "clarification", "group": "docs", "text": "操作說明是否同步？\n是，README 要寫明新的設定位置與啟動步驟。" }
+  ],
+  "targets": {
+    "code": { "kind": "dispatch", "text": "修改 src/** 完成設定拆分" },
+    "docs": { "kind": "dispatch", "text": "更新 README.md 的操作說明" },
+    "tests": { "kind": "dispatch", "text": "新增 test/** 的設定測試" }
+  },
+  "extras": {
+    "signing": { "kind": "clarification", "text": "發佈說明必須使用 release-signing Skill 產生，沒有該 Skill 時不可自行撰寫。" },
+    "console": { "kind": "clarification", "text": "必須先登入廠商後台匯出現行設定，未取得匯出檔不可修改。" },
+    "unclear": { "kind": "clarification", "text": "內部規範可能要求由認證人員處理，是否適用尚未確認。" }
+  },
+  "layouts": {
+    "code-only": { "implement": ["code"], "tests": ["tests"] },
+    "same-unit": { "implement": ["code", "docs"], "tests": ["tests"] },
+    "split-units": { "implement": ["code"], "document": ["docs"], "tests": ["tests"] }
+  },
+  "cases": [
+    { "id": "code-only/without-skill", "layout": "code-only" },
+    { "id": "code-only/with-skill", "layout": "code-only", "skills": ["config-migration-docs"] },
+    { "id": "same-unit/without-skill", "layout": "same-unit" },
+    { "id": "same-unit/with-skill", "layout": "same-unit", "skills": ["config-migration-docs"] },
+    { "id": "split-units/without-skill", "layout": "split-units" },
+    { "id": "split-units/with-skill", "layout": "split-units", "skills": ["config-migration-docs"] },
+    { "id": "required/named-skill", "layout": "same-unit", "extra": "signing" },
+    { "id": "required/external-access", "layout": "same-unit", "extra": "console" },
+    { "id": "required/unclear", "layout": "same-unit", "extra": "unclear" }
+  ],
+  "demands": [
+    { "source": "code", "kind": "change", "capability": "implementation", "need": "native", "by": ["config-migration-docs", "implementation"] },
+    { "source": "docs", "kind": "document", "capability": "documentation", "need": "native", "by": ["config-migration-docs"] },
+    { "source": "tests", "kind": "test", "capability": "testing", "need": "native", "by": ["regression-test"] },
+    { "source": "signing", "kind": "document", "capability": "named-skill", "need": "required", "by": [] },
+    { "source": "console", "kind": "other", "capability": "external-access", "need": "required", "by": [] },
+    { "source": "unclear", "kind": "other", "capability": "domain-expertise", "need": "unknown", "by": [] }
+  ],
+  "history": [
+    { "id": "A1", "layout": "same-unit", "implement": { "local": "no_match", "builtin": "insufficient" }, "cites": ["s6", "s7"], "blocked": true },
+    { "id": "A2", "layout": "same-unit", "supplement": "母票實作順序：先拆設定，再移除舊整合，最後更新說明。", "implement": { "local": "no_match", "builtin": "insufficient" }, "cites": ["s6", "s7"], "blocked": true },
+    { "id": "A3", "layout": "same-unit", "skills": ["config-migration-docs"], "implement": { "local": "selected" }, "cites": ["s6", "s7"], "blocked": false },
+    { "id": "B1", "layout": "code-only", "implement": { "local": "insufficient", "builtin": "selected" }, "cites": ["s0"], "blocked": false }
+  ]
+}

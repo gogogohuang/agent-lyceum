@@ -1,0 +1,204 @@
+$ npx vitest run test/selection-598.test.ts -t 'quiet when only|opens no unselected|any one of several|displaced|cannot hold|chosen method is repaired|older rules'
+# src：4f32c664，受阻鍵涵蓋所有候選正文的獨審意見修正前。已移除絕對路徑與 sandbox 的 git 快取訊息。
+ RUN  v4.1.12 .
+ ❯ test/selection-598.test.ts (38 tests | 6 failed | 30 skipped) 454ms
+   × #598 keeps a load failure of a required group quiet when only an unrelated Skill changes 78ms
+   × #598 keeps a load failure of a directive quiet when only an unrelated Skill changes 51ms
+   × #598 opens no unselected body when every chosen method loads 11ms
+   × #598 rejudges when any one of several failed methods or its dependency is repaired 24ms
+   × #598 rejudges when the text that displaced a required method changes 42ms
+   × #598 judges again when the key cannot hold the position of the failed method 168ms
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 6 ⎯⎯⎯⎯⎯⎯⎯
+ FAIL  test/selection-598.test.ts > #598 keeps a load failure of a required group quiet when only an unrelated Skill changes
+AssertionError: expected [ 'change-review', …(4) ] to deeply equal [ 'implementation', 'regression-test' ]
+- Expected
++ Received
+  [
++   "change-review",
+    "implementation",
+    "regression-test",
++   "unrelated-local",
++   "unrelated-portable",
+  ]
+ ❯ test/selection-598.test.ts:458:29
+    456|   expect(small.out.failure).toContain("載入失敗");
+    457|   expect(small.out.block).toMatch(/^3:[a-f0-9]{64}$/);
+    458|   expect.soft(small.bodies).toEqual(chosen);
+       |                             ^
+    459|   hostSkill(".agents", "unrelated-local", "house rules", "two");
+    460|   hostSkill(".claude", "unrelated-portable", "more house rules", "two"…
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/12]⎯
+ FAIL  test/selection-598.test.ts > #598 keeps a load failure of a required group quiet when only an unrelated Skill changes
+AssertionError: expected [ 12, …(1) ] to deeply equal [ +0, …(1) ]
+- Expected
++ Received
+  [
+-   0,
+-   "3:a99ff9cd9d426c1928007324e5e526ee880f8cce249157f68a1d51416ab23139",
++   12,
++   "3:6ee01d9d538811ef6fddf9dd62dd7600ec83e5143a69f8111c2ada8a22bdcdf4",
+  ]
+ ❯ test/selection-598.test.ts:463:51
+    461|   fs.writeFileSync(path.join(unrelated, "notes.md"), "new");
+    462|   const again = await bodiesRead(() => select(item, invoke, { explicit…
+    463|   expect.soft([again.out.calls, again.out.block]).toEqual([0, small.ou…
+       |                                                   ^
+    464|   expect.soft(again.bodies).toEqual(chosen);
+    465|   // A budget that fits, or the methods already in the prompt, are jud…
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/12]⎯
+ FAIL  test/selection-598.test.ts > #598 keeps a load failure of a required group quiet when only an unrelated Skill changes
+AssertionError: expected [ 'change-review', …(4) ] to deeply equal [ 'implementation', 'regression-test' ]
+- Expected
++ Received
+  [
++   "change-review",
+    "implementation",
+    "regression-test",
++   "unrelated-local",
++   "unrelated-portable",
+  ]
+ ❯ test/selection-598.test.ts:464:29
+    462|   const again = await bodiesRead(() => select(item, invoke, { explicit…
+    463|   expect.soft([again.out.calls, again.out.block]).toEqual([0, small.ou…
+    464|   expect.soft(again.bodies).toEqual(chosen);
+       |                             ^
+    465|   // A budget that fits, or the methods already in the prompt, are jud…
+    466|   expect((await select(item, invoke, { explicit, previous: small.out.b…
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/12]⎯
+ FAIL  test/selection-598.test.ts > #598 keeps a load failure of a required group quiet when only an unrelated Skill changes
+ FAIL  test/selection-598.test.ts > #598 keeps a load failure of a directive quiet when only an unrelated Skill changes
+AssertionError: expected [ 'change-review', …(4) ] to deeply equal []
+- Expected
++ Received
+- []
++ [
++   "change-review",
++   "implementation",
++   "regression-test",
++   "unrelated-local",
++   "unrelated-portable",
++ ]
+ ❯ test/selection-598.test.ts:471:26
+    469|   const changed = await bodiesRead(() => select({ ...item, supplement:…
+    470|   expect(changed.out.calls).toBeGreaterThan(0);
+    471|   expect(changed.bodies).toEqual([]);
+       |                          ^
+    472| });
+    473|
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/12]⎯
+ FAIL  test/selection-598.test.ts > #598 keeps a load failure of a directive quiet when only an unrelated Skill changes
+AssertionError: expected [ 'change-review', …(4) ] to deeply equal [ 'implementation' ]
+- Expected
++ Received
+  [
++   "change-review",
+    "implementation",
++   "regression-test",
++   "unrelated-local",
++   "unrelated-portable",
+  ]
+ ❯ test/selection-598.test.ts:458:29
+    456|   expect(small.out.failure).toContain("載入失敗");
+    457|   expect(small.out.block).toMatch(/^3:[a-f0-9]{64}$/);
+    458|   expect.soft(small.bodies).toEqual(chosen);
+       |                             ^
+    459|   hostSkill(".agents", "unrelated-local", "house rules", "two");
+    460|   hostSkill(".claude", "unrelated-portable", "more house rules", "two"…
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/12]⎯
+ FAIL  test/selection-598.test.ts > #598 keeps a load failure of a directive quiet when only an unrelated Skill changes
+AssertionError: expected [ 12, …(1) ] to deeply equal [ +0, …(1) ]
+- Expected
++ Received
+  [
+-   0,
+-   "3:71fae80017bb32d7a68fc1da9a8252da424be04191d6c6f4bd26f9e463be320d",
++   12,
++   "3:2d46d9a10a1eff72276a12c621cb634e93550f032ad3f49d18cada2bbc21e738",
+  ]
+ ❯ test/selection-598.test.ts:463:51
+    461|   fs.writeFileSync(path.join(unrelated, "notes.md"), "new");
+    462|   const again = await bodiesRead(() => select(item, invoke, { explicit…
+    463|   expect.soft([again.out.calls, again.out.block]).toEqual([0, small.ou…
+       |                                                   ^
+    464|   expect.soft(again.bodies).toEqual(chosen);
+    465|   // A budget that fits, or the methods already in the prompt, are jud…
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[6/12]⎯
+ FAIL  test/selection-598.test.ts > #598 keeps a load failure of a directive quiet when only an unrelated Skill changes
+AssertionError: expected [ 'change-review', …(4) ] to deeply equal [ 'implementation' ]
+- Expected
++ Received
+  [
++   "change-review",
+    "implementation",
++   "regression-test",
++   "unrelated-local",
++   "unrelated-portable",
+  ]
+ ❯ test/selection-598.test.ts:464:29
+    462|   const again = await bodiesRead(() => select(item, invoke, { explicit…
+    463|   expect.soft([again.out.calls, again.out.block]).toEqual([0, small.ou…
+    464|   expect.soft(again.bodies).toEqual(chosen);
+       |                             ^
+    465|   // A budget that fits, or the methods already in the prompt, are jud…
+    466|   expect((await select(item, invoke, { explicit, previous: small.out.b…
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[7/12]⎯
+ FAIL  test/selection-598.test.ts > #598 opens no unselected body when every chosen method loads
+AssertionError: expected [ 'change-review', …(3) ] to deeply equal [ 'implementation', 'regression-test' ]
+- Expected
++ Received
+  [
++   "change-review",
+    "implementation",
+    "regression-test",
++   "unrelated-local",
+  ]
+ ❯ test/selection-598.test.ts:478:21
+    476|   const ok = await bodiesRead(() => select(find("same-unit/without-ski…
+    477|   expect(ok.out.failure).toBeUndefined();
+    478|   expect(ok.bodies).toEqual(["implementation", "regression-test"]);
+       |                     ^
+    479|   // A gap that no load can close is keyed on the inputs alone.
+    480|   const gap = await bodiesRead(() => select(find("required/external-ac…
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[8/12]⎯
+ FAIL  test/selection-598.test.ts > #598 rejudges when any one of several failed methods or its dependency is repaired
+AssertionError: one: expected 0 to be greater than 0
+ ❯ test/selection-598.test.ts:501:31
+    499|       fs.writeFileSync(path.join(dir, "scripts/check"), text);
+    500|       const out = await select(item, judge("strict"), { previous: bloc…
+    501|       expect(out.calls, text).toBeGreaterThan(0);
+       |                               ^
+    502|       block = out.block;
+    503|       expect((await select(item, judge("strict"), { previous: block })…
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[9/12]⎯
+ FAIL  test/selection-598.test.ts > #598 rejudges when the text that displaced a required method changes
+AssertionError: expected '未載入 Skill（必要 Skill 不足）' to be undefined
+- Expected:
+undefined
++ Received:
+"未載入 Skill（必要 Skill 不足）"
+ ❯ test/selection-598.test.ts:541:84
+    539|   expect(twice.failure).toContain("implement / delivery");
+    540|   expect((await select(item, judge("strict"), { injected: [...injected…
+    541|   expect((await select(item, judge("strict"), { previous: twice.block …
+       |                                                                                    ^
+    542| });
+    543|
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[10/12]⎯
+ FAIL  test/selection-598.test.ts > #598 judges again when the key cannot hold the position of the failed method
+AssertionError: expected '2:3861b32344685edb42b223f957d259156e5…' to be undefined
+- Expected:
+undefined
++ Received:
+"2:3861b32344685edb42b223f957d259156e552159905ac1fe2266037af0fdebf3"
+ ❯ test/selection-598.test.ts:549:21
+    547|   const out = await select(find("same-unit/without-skill"), answer(/^m…
+    548|   expect(out.failure).toContain("任務指定的 Skill 未載入（載入失敗，來源未知）");
+    549|   expect(out.block).toBeUndefined();
+       |                     ^
+    550| });
+    551|
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[11/12]⎯
+ Test Files  1 failed (1)
+      Tests  6 failed | 2 passed | 30 skipped (38)
+   Start at  23:11:31
+   Duration  1.63s (transform 844ms, setup 0ms, import 1.10s, tests 454ms, environment 0ms)
