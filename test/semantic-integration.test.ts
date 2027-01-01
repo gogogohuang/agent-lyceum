@@ -162,9 +162,10 @@ it("holds raw evidence fixed across wrong intent, wrong selection and omissions 
       return { callId: "receipt-" + requests.length, model: "gpt-6.3-astra", usage: { inputTokens: 7 }, answer };
     });
     const result = await runTeam({ ...options, task, soloAgent: "fe-member" });
+    // #615: the omitted method is loaded before the work, so the same gap cannot reject it afterwards.
     if (["swap", "omit"].includes(fault)) {
-      expect(result.outcome).toBe("partial");
-      expect(result.outcomeNote).toContain("必要 Skill 未載入");
+      expect(result.outcome).toBe("completed");
+      expect(prompts[0]).toContain('<skill name="implementation"');
     }
     expect(requests.map((r) => r.purpose)).toEqual(["evaluate", "select", "evaluate", "select"]);
     for (const request of requests) {

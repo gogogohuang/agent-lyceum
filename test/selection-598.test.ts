@@ -206,35 +206,17 @@ const answer = (match: RegExp, empty: "no_match" | "deferred" = "no_match"): Sem
   return receipt({ purpose: "select", outcome: ids.length ? "selected" : empty, selected: ids, deferred: [], basis: "fixed", cites: ["s0"], missing: [] });
 };
 
+// No candidate is required, and none is selected.
+const unneeded: SemanticInvoker = async (r) => receipt(r.purpose === "evaluate"
+  ? { purpose: r.purpose, outcome: r.candidates.length ? "classified" : "no_match", basis: "fixed", cites: ["s0"],
+      groups: r.candidates.map((c) => ({ mode: "unrelated", ids: [c.id], basis: "fixed", cites: ["s0"], need: null, requirement: null })) }
+  : { purpose: r.purpose, outcome: "no_match", selected: [], deferred: [], basis: "fixed", cites: ["s0"], missing: [] });
+
 it("#598 offers a directive Skill from a later inventory before settling on a local one", async () => {
   // The project Skill satisfies the local stage before the bundled one is seen.
   const found = await select(find("same-unit/with-skill"), answer(/^(Migrate project|Write regression)/), { explicit: ["regression-test"] });
   expect(found.failure).toBeUndefined();
   expect(found.sources.map((s) => s.id).sort()).toEqual(["skill:config-migration-docs", "skill:regression-test"]);
-});
-
-it.each([
-  ["selected", answer(/^Implement features/)], ["no_match", answer(/^$/)], ["deferred", answer(/^$/, "deferred")],
-] as const)("#598 blocks an offered directive Skill that a %s answer leaves out", async (_name, invoke) => {
-  const item = find("same-unit/without-skill");
-  const explicit = ["regression-test"];
-  const out = await select(item, invoke, { explicit });
-  expect(out.failure).toContain("任務指定的 Skill 未載入");
-  // The same inputs reuse the block. New evidence is judged again.
-  const again = await select(item, invoke, { explicit, previous: out.block });
-  expect([again.calls, again.block]).toEqual([0, out.block]);
-  expect((await select({ ...item, supplement: "補充說明" }, invoke, { explicit, previous: out.block })).calls).toBeGreaterThan(0);
-  // Already in the prompt, or prohibited by the contract itself. Another denied action proves nothing.
-  expect((await select(item, invoke, { explicit, loaded: explicit })).failure).toBeUndefined();
-  expect((await select(item, invoke, { explicit, deny: ["write-test"] })).failure).toBeUndefined();
-  expect((await select(item, invoke, { explicit, deny: ["write-product"] })).failure).toBeTruthy();
-  // The bundled method is what the contract action describes, not any Skill of that name.
-  const custom = path.join(home, ".agents/skills/regression-test");
-  fs.mkdirSync(custom, { recursive: true });
-  fs.writeFileSync(path.join(custom, "SKILL.md"), "---\nname: regression-test\ndescription: house rules\n---\nbody\n");
-  expect((await select(item, invoke, { explicit, deny: ["write-test"] })).failure).toBeTruthy();
-  // Team roles share directives, so their existing handling stays.
-  expect((await select(item, invoke, { explicit, team: true })).failure).toBeUndefined();
 });
 
 it("#598 keeps one block when a chosen directive Skill waits on another missing capability", async () => {
@@ -345,7 +327,7 @@ it("#598 refuses a review whose gaps are all native", async () => {
   }
 }, 30000);
 
-it("#598 accepts an equivalent method and blocks a required one that a released reply leaves out", async () => {
+it("#598 accepts an equivalent method and loads a required one that a released reply leaves out", async () => {
   const item = find("same-unit/without-skill");
   // Regroup the bundled methods as alternatives for one need, or drop the pick from a releasable reply.
   type Reply = { groups: { mode: string; ids: string[] }[]; selected: string[] };
@@ -365,9 +347,8 @@ it("#598 accepts an equivalent method and blocks a required one that a released 
   const either = await select(item, alternatives, { budget: 1, loaded: ["change-review", "regression-test"] });
   expect(either.failure).toBeUndefined();
   const omitted = await select(item, change((answer, r) => { if (r.purpose === "select" && answer.selected.length) answer.selected = []; }));
-  expect(omitted.failure).toContain("implement / delivery / 必要 Skill 未載入（實作，未被選取，來源 s6）");
-  // One blocked unit is enough, and the delivered one is not blamed.
-  expect(omitted.failure).not.toContain("tests / delivery");
+  expect(omitted.failure).toBeUndefined();
+  expect(omitted.sources.map((s) => s.id).sort()).toEqual(["skill:implementation", "skill:regression-test"]);
 });
 
 it("#598 still blocks an undelivered required method when the sources outgrow the stored plan", async () => {
@@ -392,10 +373,11 @@ it("#598 still blocks an undelivered required method when the sources outgrow th
     expect((await select(item, invoke, { budget: 1, loaded: ["implementation", "regression-test"] })).failure).toBeUndefined();
     expect((await select(item, invoke, { budget: 1, deny: ["write-product", "write-test"] })).failure).toBeUndefined();
   }
-  // So does a required method that a released reply leaves out. The replay counts both.
-  expect((await select(item, omits)).failure).toContain("implement / delivery / 必要 Skill 未載入（實作，未被選取，來源 s6）");
+  // A required method that a released reply leaves out is loaded, and blocks only if that fails.
+  expect((await select(item, omits)).failure).toBeUndefined();
+  expect((await select(item, omits, { budget: 1 })).failure).toContain("implement / delivery / 必要 Skill 未載入（實作，載入失敗，來源 s6）");
   expect(await replay({ ...item, budget: 1 }, judge("strict"))).toMatchObject({ blocked: true, unknown: false });
-  expect(await replay(item, omits)).toMatchObject({ blocked: true, unknown: false });
+  expect(await replay(item, omits)).toMatchObject({ blocked: false, unknown: false, omitted: false });
 });
 
 it("#598 rejudges a load failure when the chosen method is repaired", async () => {
@@ -448,7 +430,7 @@ async function bodiesRead<T>(run: () => Promise<T>) {
 // AC9 and AC10. The two causes are a required group and a task directive.
 it.each([
   ["required group", judge("strict"), undefined, ["implementation", "regression-test"]],
-  ["directive", answer(/^Implement features/), ["implementation"], ["implementation"]],
+  ["directive", answer(/^Implement features/), ["implementation"], ["implementation", "regression-test"]],
 ] as const)("#598 keeps a load failure of a %s quiet when only an unrelated Skill changes", async (_name, invoke, names, chosen) => {
   const item = find("same-unit/without-skill");
   const explicit = names && [...names];
@@ -468,7 +450,7 @@ it.each([
   expect((await select(item, invoke, { explicit, previous: small.out.block })).calls).toBeGreaterThan(0);
   expect((await select(item, invoke, { explicit, budget: 1, previous: small.out.block, loaded: [...chosen] })).calls).toBeGreaterThan(0);
   // A key that no longer matches the inputs opens nothing before the new judgment.
-  const changed = await bodiesRead(() => select({ ...item, supplement: "補充說明" }, answer(/^$/), { budget: 1, previous: small.out.block }));
+  const changed = await bodiesRead(() => select({ ...item, supplement: "補充說明" }, unneeded, { budget: 1, previous: small.out.block }));
   expect(changed.out.calls).toBeGreaterThan(0);
   expect(changed.bodies).toEqual([]);
 });
@@ -809,7 +791,7 @@ const inRun: SemanticInvoker = (r) => judge("strict")({
   return reply;
 });
 
-it.each(["ordinary", "mandatory", "directive"])("#598 hands the whole task to the native agent unless a Skill is mandatory (%s)", async (mode) => {
+it.each(["ordinary", "mandatory", "absent directive", "offered directive"])("#598 hands the whole task to the native agent unless a Skill is mandatory (%s)", async (mode) => {
   const env = makeEnv();
   try {
     initGitRepo(env.repo);
@@ -832,10 +814,10 @@ it.each(["ordinary", "mandatory", "directive"])("#598 hands the whole task to th
       return { ok: true, text: "", exitCode: 0, timedOut: false };
     };
     const options = { project, runDir, log: () => {}, invoker, soloAgent: "fe-member" };
-    const text = (mode === "directive" ? "---\nskills: [change-review]\n---\n" : "") + document(mode === "mandatory");
+    const text = (mode.endsWith("directive") ? "---\nskills: [" + (mode === "absent directive" ? "absent" : "change-review") + "]\n---\n" : "") + document(mode === "mandatory");
     const result = await runTeam({ ...options, task: prepareTask({ text, cwd: env.root, runDir }) });
     const state = () => loadRunState(runDir);
-    if (mode !== "ordinary") {
+    if (mode === "mandatory" || mode === "absent directive") {
       expect(result.endReason).toBe("paused");
       expect(prompts).toEqual([]);
       expect(state().skill_issue).toContain(mode === "mandatory" ? "指定的 Skill，必要" : "任務指定的 Skill 未載入");
@@ -854,6 +836,8 @@ it.each(["ordinary", "mandatory", "directive"])("#598 hands the whole task to th
     for (const clause of ["修改 src/a.ts", "更新 README.md 的操作說明", "寫 test/a.test.ts"]) expect(prompts[0]).toContain(clause);
     expect(prompts[0]).toContain('<skill name="implementation"');
     expect(prompts[0]).toContain('<skill name="regression-test"');
+    // #615: the task names it, so the model leaving it out neither blocks nor drops it.
+    expect(prompts[0]!.includes('<skill name="change-review"')).toBe(mode === "offered directive");
     // Verification still rejects the incomplete delivery, and no review is assumed.
     expect(prompts).toHaveLength(2);
     expect(state().verify?.map((v) => v.passed)).toEqual([false, true]);
@@ -893,22 +877,21 @@ it("#598 counts a replay as blocked exactly when the product blocks", async () =
     rows.push([name, [!!product.failure, false], [run.blocked, run.unknown]]);
   }
   expect(rows.map(([name, , got]) => [name, got])).toEqual(rows.map(([name, want]) => [name, want]));
-  expect(rows.slice(-5).map(([, want]) => want[0])).toEqual([true, true, true, true, false]);
+  expect(rows.slice(-5).map(([, want]) => want[0])).toEqual([false, true, true, false, false]);
   const counted = summarize(item, [await replay(item, omits)]);
-  expect(counted).toMatchObject({ samples: 1, blocked: 1, interventions: 1, falseRelease: 0, unknown: 0, omittedRequired: 0 });
+  expect(counted).toMatchObject({ samples: 1, blocked: 0, interventions: 0, falseRelease: 0, unknown: 0, omittedRequired: 0 });
 }, 60000);
 
-it("#598 counts a required method that a plain reply leaves out apart from blocks and false releases", async () => {
+it("#615 replays a plain reply without leaving its required method out", async () => {
   const item = find("same-unit/without-skill");
   // Waits only once the bundled methods are offered, so the evaluation already requires them.
   const waits: SemanticInvoker = async (r) => r.purpose === "evaluate" ? judge("strict")(r) : receipt({
     purpose: "select", outcome: r.candidates.length ? "deferred" : "no_match", selected: [], deferred: r.candidates.map((c) => c.id),
     basis: "fixed", cites: ["s0"], missing: [] });
-  // Kept behavior: the product starts the work and only the check after the call reports the omission.
   for (const [name, invoke] of [["selected", answer(/^Write regression/)], ["no_match", answer(/^$/)], ["deferred", waits]] as const) {
     expect((await select(item, invoke)).failure, name).toBeUndefined();
     expect(summarize(item, [await replay(item, invoke)]), name)
-      .toMatchObject({ samples: 1, blocked: 0, interventions: 0, falseRelease: 0, unknown: 0, omittedRequired: 1 });
+      .toMatchObject({ samples: 1, blocked: 0, interventions: 0, falseRelease: 0, unknown: 0, omittedRequired: 0 });
   }
   // Nothing is omitted when every method arrives, when the product blocks, or when no usable answer came back.
   const broken: SemanticInvoker = async () => { throw Error("PRIVATE"); };
@@ -961,3 +944,88 @@ it("#598 lists the replay cases without a flag and never launches a runtime", ()
   expect(run("--runs", "0").status).toBe(1);
   expect(run("--case", "missing").status).toBe(1);
 }, 30000);
+
+// #615. The recorded Run: the evaluation requires a bundled method, the selection answers no_match.
+const ids = (out: { sources: { id: string }[] }) => out.sources.map((s) => s.id).sort();
+
+it.each([
+  ["selected", answer(/^Implement features/), ["skill:implementation", "skill:regression-test"]],
+  ["no_match", answer(/^$/), ["skill:implementation", "skill:regression-test"]],
+  ["deferred", answer(/^$/, "deferred"), ["skill:regression-test"]],
+] as const)("#615 loads an offered directive Skill that a %s answer leaves out", async (_name, invoke, want) => {
+  const item = find("same-unit/without-skill");
+  const explicit = ["regression-test"];
+  const out = await select(item, invoke, { explicit });
+  expect(out.failure).toBeUndefined();
+  expect(ids(out)).toEqual(want);
+  expect(out.notes).toContain("directive Skill not selected, loading: regression-test");
+  // It passes the same checks as a chosen one. A failed load still blocks, quietly until repaired.
+  const small = await select(item, invoke, { explicit, budget: 1 });
+  expect(small.failure).toContain("任務指定的 Skill 未載入（載入失敗，來源未知）");
+  const again = await select(item, invoke, { explicit, budget: 1, previous: small.block });
+  expect([again.calls, again.block]).toEqual([0, small.block]);
+  expect((await select(item, invoke, { explicit, previous: small.block })).failure).toBeUndefined();
+});
+
+it("#615 never loads a directive Skill that the contract denies or every unit prohibits", async () => {
+  const item = find("same-unit/without-skill");
+  const explicit = ["regression-test"];
+  const denied = await select(item, answer(/^$/), { explicit, deny: ["write-test"] });
+  expect(denied.failure).toBeUndefined();
+  expect(ids(denied)).toEqual(["skill:implementation"]);
+  // Another denied action proves nothing, and what is already in the prompt is not sent twice.
+  expect(ids(await select(item, answer(/^$/), { explicit, deny: ["write-product"] }))).toEqual(["skill:regression-test"]);
+  expect(ids(await select(item, answer(/^$/), { explicit, loaded: explicit }))).toEqual(["skill:implementation"]);
+  const prohibits = (units: (sources: { text: string }[]) => boolean): SemanticInvoker => async (r) => {
+    if (r.purpose === "select") return answer(/^$/)(r);
+    const id = r.candidates.find((c) => c.description.startsWith("Write regression"))?.id;
+    const reply = structuredClone((await judge("strict")(r)).answer) as { groups: { mode: string; ids: string[]; need: unknown; requirement: unknown }[] };
+    for (const g of reply.groups) if (id && g.ids.includes(id) && units(r.sources)) Object.assign(g, { mode: "prohibited", need: null, requirement: null });
+    return receipt(reply);
+  };
+  const all = await select(item, prohibits(() => true), { explicit });
+  expect(all.failure).toContain("任務指定的 Skill 未載入（未被選取，來源未知）");
+  expect(ids(all)).not.toContain("skill:regression-test");
+  // Another unit's own limits do not withdraw the directive from the unit that may use it.
+  const one = await select(item, prohibits((s) => !s.some((x) => x.text === data.targets.tests.text)), { explicit });
+  expect(one.failure).toBeUndefined();
+  expect(ids(one)).toContain("skill:regression-test");
+  // Team roles share directives, so their existing handling stays.
+  const team = await select(item, answer(/^$/), { explicit, team: true });
+  expect(ids(team)).toEqual([]);
+  // The contract action describes the bundled method, not any Skill of that name.
+  hostSkill(".agents", "regression-test", "house rules", "body");
+  const custom = await select(item, answer(/^$/), { explicit, deny: ["write-test"] });
+  expect(custom.failure).toBeUndefined();
+  expect(custom.sources.find((s) => s.id === "skill:regression-test")?.scope).toBe("host");
+});
+
+it.each([
+  ["selected", answer(/^Write regression/)], ["no_match", answer(/^$/)], ["partial match", omits],
+] as const)("#615 loads a method its own evaluation requires before the work starts when a %s leaves it out", async (_name, invoke) => {
+  const item = find("same-unit/without-skill");
+  const out = await select(item, invoke);
+  expect(out.failure).toBeUndefined();
+  expect(ids(out)).toEqual(["skill:implementation", "skill:regression-test"]);
+  expect(out.notes).toContain("implement / builtin / required by s6 but not selected, loading: implementation");
+  // The disagreement stays in the record. The model's answer is never rewritten.
+  expect(out.notes).toContainEqual(expect.stringMatching(/^implement \/ builtin \/ (no_match|selected)$/));
+  // What the check after the call would report is known before it, so no work is wasted.
+  const sent = { sources: out.sources.map((s) => ({ kind: "skill", sent: "full", id: s.id })) } as unknown as Parameters<typeof skillDelivery>[0];
+  expect(skillDelivery(sent, out.plans).issue).toBeUndefined();
+  const small = await select(item, invoke, { budget: 1 });
+  expect(small.failure).toContain("implement / delivery / 必要 Skill 未載入（實作，載入失敗，來源 s6）");
+  const again = await select(item, invoke, { budget: 1, previous: small.block });
+  expect([again.calls, again.block]).toEqual([0, small.block]);
+});
+
+it("#615 adds nothing for work without a required method and keeps every unmet demand blocked", async () => {
+  const plain = await select(find("same-unit/without-skill"), unneeded);
+  expect([plain.failure, ids(plain)]).toEqual([undefined, []]);
+  const blocked = await select(find("required/external-access"), judge("strict"), { explicit: ["implementation"] });
+  expect(blocked.failure).toContain("外部工具或存取權，必要，來源 s8");
+  expect(blocked.failure).not.toContain("任務指定的 Skill");
+  // An equivalent that is already in the prompt satisfies the requirement.
+  const loaded = await select(find("same-unit/without-skill"), answer(/^$/), { loaded: ["implementation", "regression-test"] });
+  expect([loaded.failure, ids(loaded)]).toEqual([undefined, []]);
+});

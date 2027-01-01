@@ -178,7 +178,10 @@ it.each(["implement the requested change", "carry out the requested change", "хо
   const report = dailySkills([{ id: "run-1", ...readContextCalls(options.runDir) }], groupIntentTasks);
   expect.soft(inventories).toEqual([["a"], ["a", "implementation"]]);
   expect.soft(report.semanticUsage).toHaveLength(4);
-  expect.soft(report.cases.flatMap(c => c.findings).some(f => f.actual === "full")).toBe(delivery !== "none");
+  // #615: a required method that the model leaves out is still loaded, and still counts as missed.
+  expect.soft(report.cases.flatMap(c => c.findings).some(f => f.actual === "full")).toBe(true);
+  const sent = readContextCalls(options.runDir).rows[0]!.sources.filter(s => s.kind === "skill" && s.sent === "full");
+  expect.soft(sent.map(s => !!s.reconciled)).toEqual([delivery === "none"]);
   expect.soft(report).toMatchObject({
     missed: { errors, denominator: 1 },
     wrong_load: { errors: 0, denominator: 2 },

@@ -15,7 +15,8 @@ export async function semanticSkills(
 ): Promise<ReturnType<typeof runtimeSkills> & { failure?: string; summary: string; block?: string; trace?: (ReturnType<typeof selectionTrace>[number] | ReturnType<typeof directiveGap> | ReturnType<typeof requiredGap>)[] }> {
   session.assertCurrent();
   const outcomeOf = (r: SemanticResult) => selectionOutcome(r, !!solo);
-  const retry: SelectionRetry | undefined = solo && { previous: solo.previous, model: options.model, budget: input.budget, loaded: input.loaded, injected: input.injectedTexts };
+  const retry: SelectionRetry | undefined = solo && { previous: solo.previous, model: options.model, budget: input.budget, loaded: input.loaded, injected: input.injectedTexts,
+    deny: session.root.intent.contract.deny, reconciled: new Set() };
   const auto = await semanticRuntimeSkills(input, units, createSemanticInvoker({ ...options, solo: !!solo }), session.priorEvaluations(), retry);
   session.assertCurrent();
   if (retry?.key && retry.previous === retry.key && !auto.results.length) {
@@ -30,13 +31,15 @@ export async function semanticSkills(
     : undefined;
   // Only the final cumulative inventory for each unit determines sufficiency.
   const final = new Map(auto.results.map(r => [JSON.stringify([r.binding?.taskId, r.binding?.unitId]), r]));
-  // Solo cannot start before every directive Skill has loaded, whatever the model answers. Being
-  // offered or chosen is not enough. Only a contract that denies the bundled method's action waives it.
+  // Solo cannot start before every directive Skill has loaded, whatever the model answers. An offered
+  // one goes to the loader even if the model leaves it out, and being sent there is not enough.
+  // Only a contract that denies the bundled method's action waives it.
   // A Team shares directives with roles that may not use the Skill, so there they never block.
   const absent = auto.notes.flatMap(n => /^required skill unavailable: (.+)$/s.exec(n)?.[1] ?? []);
   const chosen = (outcome: string) => new Set([...final.values()].filter(r => outcomeOf(r) === outcome)
     .flatMap(r => r.selection?.selected.flatMap(id => r.binding?.candidates[Number(id.slice(1))]?.name ?? []) ?? []));
-  const attempted = chosen("selected"), held = chosen("insufficient");
+  const reconciled = retry?.reconciled ?? new Set<string>();
+  const attempted = new Set([...chosen("selected"), ...reconciled]), held = chosen("insufficient");
   const denied = (name: string, origin: string | undefined) => {
     const action = writeAction(name);
     return !!action && origin === "builtin" && session.root.intent.contract.deny.includes(action);
@@ -46,15 +49,15 @@ export async function semanticSkills(
   const directives = [...new Set(!solo || !auto.results.length ? [] : absent.filter(name => !waived(name) && (attempted.has(name) || !held.has(name)))
     .map(name => attempted.has(name) ? "failed" as const : retry?.directives?.has(name) ? "unselected" as const : "missing" as const))].map(directiveGap);
   // The same holds for a method that the evaluation requires, by the rule of skillDelivery. An
-  // equivalent in the group is enough. A unit held by another gap never tried its methods. A plain
-  // reply that omits one stays with the check after the call, a released insufficient does not.
+  // equivalent in the group is enough. A unit held by another gap never tried its methods. A method
+  // that the reply omits was sent to the loader as well, so what is missing here did not load.
   // Read the validated evaluation itself. Its plan is a size-limited record that can lose the groups.
   const present = new Set([...input.loaded, ...auto.sources.map(s => s.id.slice(6))].map(name => "skill:" + name));
   const required = !solo ? [] : [...final.values()].flatMap(r => {
     const outcome = outcomeOf(r);
     if (r.gap || outcome === "insufficient" || outcome === "unknown") return [];
     const candidate = (id: string) => r.binding?.candidates[Number(id.slice(1))];
-    const selected = (id: string) => !!r.selection?.selected.includes(id);
+    const selected = (id: string) => !!r.selection?.selected.includes(id) || reconciled.has(candidate(id)?.name ?? "");
     return (r.evaluation?.groups ?? []).flatMap(({ mode, ids }, i) => {
       if (!unmet({ mode, ids: ids.map(id => "skill:" + candidate(id)?.name) }, present) ||
         ids.every(id => denied(candidate(id)?.name ?? "", candidate(id)?.scope))) return [];

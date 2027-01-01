@@ -525,6 +525,7 @@ export async function semanticRuntimeSkills(
       kind: "skill",
       required,
       selected: true,
+      ...(retry?.reconciled?.has(name) ? { reconciled: true as const } : {}),
       scope,
       text,
       version: digest,
