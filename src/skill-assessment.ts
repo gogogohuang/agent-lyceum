@@ -180,6 +180,8 @@ function skillAssessor(call: ContextCall, plan: Expected, boundary?: { closed: b
           : sent.some((s) => s.selected)
             ? "selected"
             : "metadata";
+    // A reconciled Skill reached the agent, but the model did not choose it. Count its choice, not the repair.
+    const repaired = loaded && !looked.length && sent.every((s) => s.sent === "none" || s.reconciled);
     const uncertain =
       (bound && (!boundary?.closed || limit === undefined || unplaced || offered.length !== sent.length ||
         observed.length !== looked.length || call.runtime_lookups.gaps.length > 0)) ||
@@ -196,9 +198,9 @@ function skillAssessor(call: ContextCall, plan: Expected, boundary?: { closed: b
     const result: NonNullable<ContextCall["skill_assessment"]>[number]["result"] =
       invalid || mismatch || unsupported || unresolved || (intent && !call.request_sha256) || g.mode === "unknown"
         ? "unknown"
-        : negativeModes.includes(g.mode) && loaded
+        : negativeModes.includes(g.mode) && loaded && !repaired
           ? "wrong_load"
-          : g.mode === "required" && full
+          : g.mode === "required" && full && !repaired
             ? "satisfied"
             : uncertain
               ? "unknown"

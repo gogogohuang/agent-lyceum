@@ -1909,7 +1909,7 @@ export class RunSession {
           else log("selection_evidence_gap", { round, reason: "verification binding unavailable or stale" });
         }
         if (this.supplement) for (const unit of units) unit.sources.push(this.supplement);
-        const auto = useKnowledge && needsSelection
+        const auto: Partial<Awaited<ReturnType<typeof semanticSkills>>> & Pick<ReturnType<typeof runtimeSkills>, "sources" | "roots" | "notes"> = useKnowledge && needsSelection
           ? this.intent ? await semanticSkills(this.intent, skillInput,
               units,
               { home:project.home, runtime:c.runtime, model:c.model, signal:opts.signal,
@@ -2135,7 +2135,7 @@ export class RunSession {
           error: e.message,
         }));
         if (response.ok && "summary" in auto) {
-          const { loaded, issue } = skillDelivery(this.intentCalls.get(claim.id), "plans" in auto ? auto.plans : undefined, skillInput.explicit);
+          const { loaded, issue } = skillDelivery(this.intentCalls.get(claim.id), "plans" in auto ? auto.plans : undefined, skillInput.explicit, auto.waived);
           log("skill_delivery", { agent: agent.name, runtime: c.runtime, round, loaded, issue });
           recordSkillDelivery(state, agent.name, facts?.map(f => f.binding.taskId) ?? [], loaded, issue);
           if (issue) {

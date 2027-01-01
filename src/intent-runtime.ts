@@ -51,8 +51,12 @@ export function writeAction(name: string) {
 /** Solo recovery state for one selection. key pins the judged inputs. deliveryKey also pins the files
  * of the named Skills, whose repair is new evidence. It opens them, so call it only after a load
  * failure. It is undefined when a later wake could not verify it. loaded lists the Skills already
- * in the prompt and injected their texts. directives maps each directive Skill that some inventory offers to its origin. */
+ * in the prompt and injected their texts. directives maps each directive Skill that some inventory offers to its origin.
+ * deny holds the contract's prohibited actions. reconciled lists the Skills that the model left out although the
+ * task or its own evaluation requires them. They go through the same loader as a chosen Skill. */
 export interface SelectionRetry {
+  deny?: readonly string[];
+  reconciled?: Set<string>;
   previous?: string;
   model?: string;
   budget: number;
@@ -332,9 +336,22 @@ export async function prepareSemanticMethods(
       return { results, plans, stages, roots, chosen };
     }
   }
+  // Only a bundled method is what the contract action describes, not any Skill of that name.
+  const denied = (h: ResolvedSkill) => {
+    const action = writeAction(h.name);
+    return !!action && h.origin === "builtin" && !!retry?.deny?.includes(action);
+  };
+  const reconcile = (header: ResolvedSkill, note: string) => {
+    notes.push(note + header.name);
+    retry?.reconciled?.add(header.name);
+    chosen.set(header.name, { header, version: header.origin === "builtin" ? (release.get(header.name) ?? null) : null });
+  };
+  const last: SemanticResult[] = [];
+  const omitted: { header: ResolvedSkill; ids: string[]; usable: number; note: string }[] = [];
   for (const unit of units) {
     const history = [...prior];
     let previousSize = -1;
+    let final: { result: SemanticResult; headers: ResolvedSkill[]; stage: Stage } | undefined;
     let picks: [string, { header: ResolvedSkill; version: string | null }][] = [];
     for (const stage of order) {
       const headers = inventory(stage);
@@ -363,6 +380,7 @@ export async function prepareSemanticMethods(
       history.push(plan);
       plans.push(plan);
       results.push(result);
+      final = { result, headers, stage };
       const choice = result.selection;
       const outcome = selectionOutcome(result, !!retry);
       notes.push([unit.unitId, stage, outcome ?? result.gap].join(" / "));
@@ -379,9 +397,34 @@ export async function prepareSemanticMethods(
       if (outcome !== "no_match" && outcome !== "insufficient" && choice?.outcome !== "insufficient" && !unseen) break;
     }
     for (const [name, pick] of picks) chosen.set(name, pick);
+    if (!retry || !final) continue;
+    const { result, headers, stage } = final;
+    last.push(result);
+    const outcome = selectionOutcome(result, true);
+    if (result.gap || outcome === "insufficient" || outcome === "unknown") continue;
+    // The evaluation may require a method that the selection leaves out. The check after the call
+    // rejects that delivery, so settle it before the work starts.
+    for (const [i, group] of (result.evaluation?.groups ?? []).entries()) {
+      if (group.mode !== "required") continue;
+      const offered = group.ids.flatMap((id) => headers[Number(id.slice(1))] ?? []);
+      const header = offered.find((h) => !denied(h));
+      if (header) omitted.push({ header, ids: offered.map((h) => h.name), usable: offered.filter((h) => !denied(h)).length,
+        note: [unit.unitId, stage, "required by " + (result.needs?.[i]?.ref ?? "unknown") + " but not selected, loading: "].join(" / ") });
+    }
   }
   // An absent directive Skill may be installed at any stage, so bind them all.
   if (retry && explicit.some((name) => !chosen.has(name))) order.forEach(inventory);
+  const present = (name: string) => chosen.has(name) || !!retry?.loaded?.has(name);
+  if (retry) {
+    // The task named it, so the model's choice does not decide. A method that every unit prohibits stays out.
+    const prohibited = (name: string) => last.length > 0 && last.every((r) => r.evaluation?.groups.some((g) =>
+      (g.mode === "prohibited" || g.mode === "forbidden") && g.ids.some((id) => r.binding?.candidates[Number(id.slice(1))]?.name === name)));
+    for (const header of prefix.filter((h) => explicit.includes(h.name)))
+      if (!present(header.name) && !denied(header) && !prohibited(header.name)) reconcile(header, "directive Skill not selected, loading: ");
+    // Any unit's choice may already cover the group, so compare after all of them. A group without
+    // an alternative goes first. Its method may settle a wider group and save the budget.
+    for (const { header, ids, note } of omitted.sort((a, b) => a.usable - b.usable)) if (!ids.some(present)) reconcile(header, note);
+  }
   if (retry && inventories.size) {
     retry.key = fingerprint();
     retry.deliveryKey = deliveryKey;

@@ -42,6 +42,8 @@ export interface CallSource {
   version: string | null;
   scope?: string;
   selected: boolean;
+  /** Loaded because the task or the evaluation requires it, although the model left it out. */
+  reconciled?: true;
   /** What is placed in the prompt. Absent: nothing is. */
   text?: string;
   loss?: Loss;
@@ -56,6 +58,7 @@ const sourceRow = z.object({
   required: z.boolean(),
   version: digest,
   selected: z.boolean(),
+  reconciled: z.literal(true).optional(),
   sent: z.enum(["full", "partial", "none", "unknown"]),
   sent_sha256: digest,
   stage: loss.stage.optional(),
@@ -147,7 +150,7 @@ const BY_RUNTIME: Loss = { stage: "runtime", reason: "loaded by the runtime itse
 function settle(s: CallSource, request: string | undefined): SourceRow {
   const { id, kind, scope, required, version, selected } = s;
   const row = (sent: SourceRow["sent"], why?: Loss): SourceRow => ({
-    id, kind, ...(scope ? { scope } : {}), required, version, selected, sent,
+    id, kind, ...(scope ? { scope } : {}), required, version, selected, ...(s.reconciled ? { reconciled: s.reconciled } : {}), sent,
     sent_sha256: s.text !== undefined && (sent === "full" || sent === "partial") ? sha256Of(s.text) : null, ...why,
   });
   if (s.loss?.stage === "runtime") return row("unknown", s.loss);
