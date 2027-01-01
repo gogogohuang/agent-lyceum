@@ -471,9 +471,8 @@ it.each([
     script.fault=fault;
     await f.run();
     expect(f.prompts).toHaveLength(1);
-    expect(f.prompts[0]?.includes('<skill name="implementation"')).toBe(
-      fault === "drop" || fault === "normal" || fault === "missing receipt",
-    );
+    // #615: an omitted required method is loaded before the work, and the omission still counts below.
+    expect(f.prompts[0]).toContain('<skill name="implementation"');
     expect(f.prompts[0]?.includes('<skill name="regression-test"')).toBe(
       fault === "swap",
     );
