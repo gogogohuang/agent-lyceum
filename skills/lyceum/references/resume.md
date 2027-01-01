@@ -2,6 +2,18 @@
 
 For every user follow-up to Solo, apply references/intent.md again. Pass `--review-policy <required|inherit|unknown> --policy-source <source-id>` with the task file. Never add flags on automatic fixes or recovery without a new request. Check prior writers and the effective reviewer. Resolve unknown history and supplement an existing pass through references/review.md without a follow-up.
 
+## Manual continuation after review
+
+Apply these rules when deciding how to continue manually. The Skill cannot intercept automatic Pipeline fixes (#601). Keep existing authorization, verification, independent review, review limits and gate requirements.
+
+- Always block delivery for a violation of the original request, a safety or security issue, or a regression caused by the fix, even if listed as out of scope. Otherwise only record new cases within the agreed exclusions. Do not request fixes for them.
+- On the first return for a root cause, identify the cause and list similar cases before fixing all affected in-scope cases together.
+- On the second return for the same root cause, stop patching individual cases and reassess the design before continuing, even if the example differs.
+
+Reuse the original [design check](run.md#design-check) result on the same task. Reassess only when the design changes or the same root cause recurs. Revisit the evidence, counterexamples and exclusions manually without automatically repeating the preflight. Obtain user approval before narrowing the request.
+
+## Timeout recovery
+
 For a first Solo wake blocked by `timeout_unconfirmed`, never replay the original request. Keep the failed attempt. Only when authorized and independently verified as entirely local, inspect the exact attempt, preserved Git commit, parent, branch, clean status, original task, and any external effects. A clean tree alone cannot establish this. If any effect is unclear, stop and report the missing receipt. For one abandoned initial task with no parked replies, use `launch.mjs resume --run "$ID" --project "$P" --confirm-recover --local-receipt "$ID:$ATTEMPT:$HEAD"` with the original home and cwd and no follow-up. This requests verification of the preserved diff only. It does not approve the outcome. Keep all configured verification and independent review.
 
 One retry history also qualifies for that verification-only command. Require all of the following before using it.
