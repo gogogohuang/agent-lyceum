@@ -25,10 +25,10 @@
 <!-- FILL: User request, repo-relative specs, authorized issue links and revisions -->
 
 ## Key assumptions and evidence
-<!-- FILL: Optional. Cite code locations or small experiments and observations for each assumption. -->
+<!-- FILL: Optional, remove with its heading when unused. Cite code locations or small experiments and observations for each assumption. -->
 
 ## Counterexamples and expected outcomes
-<!-- FILL: Optional. Pair each case with its expected result and cover unknown input. -->
+<!-- FILL: Optional, remove with its heading when unused. Pair each case with its expected result and cover unknown input. -->
 
 ## Out of scope
-<!-- FILL: Optional. State exclusions without narrowing the original request. -->
+<!-- FILL: Optional, remove with its heading when unused. State exclusions without narrowing the original request. -->
