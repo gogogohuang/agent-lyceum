@@ -14,6 +14,7 @@ import {
 import {
   discoverSkills,
   gateSkills,
+  resolveSkills,
   type SkillGate,
   type SkillRoot,
   type ResolvedSkill,
@@ -65,14 +66,17 @@ export interface SelectionRetry {
 // Keep this the same as bodyOf in runtime-skills.ts, which decides whether a text is already in the prompt.
 const bodyOf = (text: string) => text.trim().replace(/^---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/, "").trim();
 
-// What decides whether one chosen Skill loads. Undefined when it cannot be compared in full.
-function repairEvidence(header: ResolvedSkill, dependencies: boolean, injected: readonly string[]) {
-  const read = readRegularFileCappedNoFollow(header.file, 1024 * 1024, { singleLink: true });
-  if (!read.ok) return [read.reason];
-  const body = bodyOf(read.buf.toString("utf8"));
+// Everything about one chosen Skill that semanticRuntimeSkills reads to load or refuse it. Undefined
+// when it cannot be compared in full. Pin what its resolver returns instead of repeating its rules:
+// the folder is rendered into the prompt and counts toward the budget, and the header that was
+// judged must still equal the file.
+function repairEvidence(header: ResolvedSkill, root: SkillRoot, injected: readonly string[]) {
+  // Resolve without the lists that would repeat the loader's warnings.
+  const skill = resolveSkills([header.name], [{ ...root, warnings: undefined, denied: undefined }]).found[0];
+  const body = bodyOf(skill?.text ?? "");
   const files: unknown[] = [];
   // Only a portable Skill is refused for its dependencies.
-  const pending = dependencies ? [header.dir] : [];
+  const pending = root.portableNames ? [header.dir] : [];
   try {
     for (let dir = pending.pop(); dir; dir = pending.pop()) {
       for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
@@ -91,7 +95,7 @@ function repairEvidence(header: ResolvedSkill, dependencies: boolean, injected: 
       }
     }
   } catch { return; }
-  return [read.size, sha256Of(read.buf.toString("latin1")), !!body && injected.some((text) => bodyOf(text) === body), files];
+  return [header, skill ?? null, release.get(header.name) ?? null, !!body && injected.some((text) => bodyOf(text) === body), files];
 }
 
 export function prepareMethods(
@@ -295,13 +299,18 @@ export async function prepareSemanticMethods(
   // count come 16 digits for the inputs, 32 for the positions and 16 for the files. The inputs also
   // pin the order of the candidates. Until they match, the positions mean nothing and no file is opened.
   const inputs = () => fingerprint(retry?.budget, explicit).slice(0, 18);
+  let loading = Infinity;
+  // The loader runs right after this function returns. A file changed since then may not be the one it read.
+  const settled = (header: ResolvedSkill) => {
+    try { return [header.dir, header.file].every((p) => fs.lstatSync(p).ctimeMs < loading); } catch { return false; }
+  };
   const deliveryKey = (names: ReadonlySet<string>) => {
     let positions = 0n;
     const files: unknown[] = [];
     for (const [i, header] of prefix.entries()) {
       if (!names.has(header.name)) continue;
       const root = roots.find((r) => r.dir === path.dirname(header.dir));
-      const evidence = i < 128 && repairEvidence(header, !!root?.portableNames, retry?.injected ?? []);
+      const evidence = i < 128 && root && settled(header) && repairEvidence(header, root, retry?.injected ?? []);
       if (!evidence) return;
       positions |= 1n << BigInt(i);
       files.push([header.name, evidence]);
@@ -374,6 +383,7 @@ export async function prepareSemanticMethods(
     retry.key = fingerprint();
     retry.deliveryKey = deliveryKey;
     retry.directives = new Map(prefix.filter((h) => explicit.includes(h.name)).map((h) => [h.name, h.origin]));
+    loading = Date.now();
   }
   return { results, plans, stages, roots, chosen };
 }

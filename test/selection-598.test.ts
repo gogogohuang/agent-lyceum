@@ -50,14 +50,16 @@ function unreadable(count = data.unreadableSkills) {
     fs.writeFileSync(path.join(dir, "SKILL.md"), "---\nname: [\n---\n");
   }
 }
-async function select(item: Case, invoke: SemanticInvoker, solo: { previous?: string; explicit?: string[]; loaded?: string[]; budget?: number; deny?: string[]; team?: boolean; role?: string; injected?: string[] } = {}) {
+async function select(item: Case, invoke: SemanticInvoker, solo: { previous?: string; explicit?: string[]; loaded?: string[]; budget?: number; deny?: string[]; team?: boolean; role?: string; injected?: string[]; loadedAll?: () => void } = {}) {
   const skills = path.join(home, "project/skills");
   fs.rmSync(skills, { recursive: true, force: true });
   fs.mkdirSync(skills, { recursive: true });
   writeSkills(skills, item.skills);
   let calls = 0;
   transport.invoke = (r: never) => { calls++; return invoke(r); };
-  const session = { assertCurrent() {}, priorEvaluations: () => [],
+  let checks = 0;
+  // The second check runs right after the loader returns.
+  const session = { assertCurrent() { if (++checks === 2) solo.loadedAll?.(); }, priorEvaluations: () => [],
     root: { intent: { contract: { deny: solo.deny ?? [] } } } } as unknown as IntentSession;
   const out = await semanticSkills(session, {
     runtime: "codex", project: "p", home: path.join(home, "data"), role: solo.role ?? "developer", loaded: new Set(solo.loaded), budget: solo.budget ?? 16384,
@@ -414,7 +416,7 @@ it("#598 rejudges a load failure when the chosen method is repaired", async () =
 });
 
 // A Skill outside the project, whose files stay as written between two selections.
-function hostSkill(root: ".agents" | ".claude", name: string, description: string, body: string) {
+function hostSkill(root: string, name: string, description: string, body: string) {
   const dir = path.join(home, root, "skills", name);
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, "SKILL.md"), "---\nname: " + name + "\ndescription: " + description + "\nlyceum: {portable: true}\n---\n" + body + "\n");
@@ -560,6 +562,129 @@ it("#598 compares injected text by its whole body, as the loader does", async ()
     expect(out.failure, text).toBeUndefined();
     expect(out.sources.map((s) => s.id), text).toContain("skill:make");
   }
+});
+
+// AC12 and AC13. Each test changes one input that semanticRuntimeSkills reads, through the real loader.
+it.each([
+  ["the failed method", "prove", "Write regression here", "skill:prove"],
+  ["a method that used up the budget", "make", "Implement features here", "skill:regression-test"],
+])("#598 rejudges when %s moves to a shorter folder", async (_name, skill, description, failed) => {
+  const item = find("same-unit/without-skill");
+  const long = "settings/" + "codex-profile-".repeat(10);
+  vi.stubEnv("CODEX_HOME", path.join(home, long));
+  const from = hostSkill(long, skill, description, "Work in small steps.");
+  const other = hostSkill(long, "another-rule", "house rules", "one");
+  const shared = path.join(home, ".agents/skills");
+  fs.mkdirSync(shared, { recursive: true });
+  const all = await select(item, judge("strict"));
+  expect(all.failure).toBeUndefined();
+  // One byte short with the long folder, and ample with the short one.
+  const budget = all.sources.reduce((n, s) => n + Buffer.byteLength(s.text!) + 2, 0) - 1;
+  const first = await select(item, judge("strict"), { budget });
+  expect(first.sources.map((s) => s.id)).not.toContain(failed);
+  expect(first.failure).toContain("載入失敗");
+  expect(first.block).toMatch(/^3:[a-f0-9]{64}$/);
+  // Moving an unselected Skill is not a repair, and does not open it.
+  fs.renameSync(other, path.join(shared, "another-rule"));
+  const quiet = await bodiesRead(() => select(item, judge("strict"), { budget, previous: first.block }));
+  expect([quiet.out.calls, quiet.out.block]).toEqual([0, first.block]);
+  expect(quiet.bodies).not.toContain("another-rule");
+  fs.renameSync(from, path.join(shared, skill));
+  const moved = await select(item, judge("strict"), { budget, previous: first.block });
+  expect(moved.calls).toBeGreaterThan(0);
+  expect(moved.failure).toBeUndefined();
+  expect(moved.sources.map((s) => s.id)).toContain(failed);
+});
+
+it("#598 rejudges a load failure caused by an edit made while the model was answering", async () => {
+  const item = find("same-unit/without-skill");
+  const dir = hostSkill(".agents", "make", "Implement features here", "Work in small steps.");
+  const file = path.join(dir, "SKILL.md");
+  const text = fs.readFileSync(file, "utf8");
+  let edited = false;
+  const first = await select(item, async (r) => {
+    if (!edited) {
+      edited = true;
+      fs.writeFileSync(file, text.replace("portable: true", "portable: true, keywords: [setup]"));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    return judge("strict")(r);
+  });
+  expect(first.notes).toContain("unavailable: make");
+  expect(first.block).toBeTruthy();
+  const again = await select(item, judge("strict"), { previous: first.block });
+  expect(again.calls).toBeGreaterThan(0);
+  expect(again.failure).toBeUndefined();
+});
+
+it("#598 keeps no key when a method changes between the load and the comparison", async () => {
+  const item = find("same-unit/without-skill");
+  const broken = () => hostSkill(".agents", "make", "Implement features here", "x".repeat(20000));
+  const fixed = () => hostSkill(".agents", "make", "Implement features here", "Work in small steps.");
+  broken();
+  const first = await select(item, judge("strict"), { loadedAll: fixed });
+  expect(first.notes).toContain("unavailable: make");
+  const again = await select(item, judge("strict"), { previous: first.block });
+  expect(again.calls).toBeGreaterThan(0);
+  expect(again.failure).toBeUndefined();
+});
+
+it.each([
+  ["too large", "---\nname: make\ndescription: Implement features here\n---\n" + "x".repeat(20000)],
+  ["summarized differently in full", "Implement features here\nand more"],
+])("#598 rejudges an unavailable method that was %s", async (_name, text) => {
+  const item = find("same-unit/without-skill");
+  const file = path.join(hostSkill(".agents", "make", "", ""), "SKILL.md");
+  fs.writeFileSync(file, text);
+  const first = await select(item, judge("strict"));
+  expect(first.notes).toContain("unavailable: make");
+  expect((await select(item, judge("strict"), { previous: first.block })).calls).toBe(0);
+  fs.writeFileSync(file, "Implement features here\n\nWork in small steps.");
+  const out = await select(item, judge("strict"), { previous: first.block });
+  expect(out.calls).toBeGreaterThan(0);
+  expect(out.failure).toBeUndefined();
+});
+
+it("#598 rejudges a bundled method once its version matches again", async () => {
+  const item = find("same-unit/without-skill");
+  const suffix = "defaults/skills/implementation/SKILL.md";
+  const copy = path.join(home, "altered.md");
+  fs.writeFileSync(copy, fs.readFileSync(suffix, "utf8") + "\nAltered.\n");
+  const open = fs.openSync;
+  const altered = vi.spyOn(fs, "openSync").mockImplementation(((file: string, ...rest: [number]) =>
+    open(String(file).endsWith(suffix) ? copy : file, ...rest)) as typeof open);
+  const first = await select(item, judge("strict"));
+  expect(first.notes).toContain("version mismatch: implementation");
+  expect((await select(item, judge("strict"), { previous: first.block })).calls).toBe(0);
+  altered.mockRestore();
+  const out = await select(item, judge("strict"), { previous: first.block });
+  expect(out.calls).toBeGreaterThan(0);
+  expect(out.failure).toBeUndefined();
+});
+
+it("#598 rejudges when the load order or the origin of a method changes", async () => {
+  const item = find("same-unit/without-skill");
+  const explicit = ["implementation", "regression-test"];
+  const first = await select(item, judge("strict"), { explicit, budget: 900 });
+  expect(first.failure).toContain("載入失敗");
+  expect((await select(item, judge("strict"), { explicit, budget: 900, previous: first.block })).calls).toBe(0);
+  expect((await select(item, judge("strict"), { explicit: explicit.toReversed(), budget: 900, previous: first.block })).calls).toBeGreaterThan(0);
+  // The same Skill from the host, then from the project.
+  hostSkill(".agents", "config-migration-docs", data.skills["config-migration-docs"], "one");
+  const host = await select(item, judge("strict"), { budget: 1 });
+  expect(host.failure).toContain("載入失敗");
+  expect((await select(find("same-unit/with-skill"), judge("strict"), { budget: 1, previous: host.block })).calls).toBeGreaterThan(0);
+});
+
+it("#598 rejudges a load failure recorded with older evidence once", async () => {
+  const item = find("same-unit/without-skill");
+  const now = await select(item, judge("strict"), { budget: 1 });
+  // Same inputs and positions, other evidence, as 2be97127 left it.
+  const old = now.block!.slice(0, 50) + "0".repeat(16);
+  const first = await select(item, judge("strict"), { budget: 1, previous: old });
+  expect(first.calls).toBeGreaterThan(0);
+  expect(first.block).toBe(now.block);
+  expect((await select(item, judge("strict"), { budget: 1, previous: first.block })).calls).toBe(0);
 });
 
 it("#598 judges again when the key cannot hold the position of the failed method", async () => {

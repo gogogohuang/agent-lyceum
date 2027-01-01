@@ -73,7 +73,7 @@ Host 於 2026-12-31 23:26（台北時間）完成，Runtime 為 Codex。修前�
 
 ### 這次重播的限制
 
-- 修後測的是 4f32c664。之後的 78bc2941 只改變載入失敗後的受阻鍵與續跑比對，Solo 的指令、回覆格式與首次判定不變，但沒有用真實模型另外重跑。再之後的「提示正文的比對」修正也只影響續跑比對，同樣沒有另外重跑。
+- 修後測的是 4f32c664。之後的 78bc2941 只改變載入失敗後的受阻鍵與續跑比對，Solo 的指令、回覆格式與首次判定不變，但沒有用真實模型另外重跑。再之後的「提示正文的比對」與「載入條件逐項對照」兩次修正也只影響續跑比對，同樣沒有另外用真實模型重跑。
 - 案例是合成的，每組只有 3 個樣本，不能代表實際發生率。
 - 只測 Codex，沒有測 Claude Code。Host 提供的資料沒有列出模型名稱與版本。
 - 重播只到 Solo 實作前的選取，不證明後續實作或交付成功。
@@ -119,7 +119,7 @@ node scripts/real-runtime/selection-598.mjs --runtime codex --runs 3 --allow-mod
 SELECTION_598_REPORT=1 npx vitest run test/selection-598.test.ts
 ```
 
-`before.txt` 是修改 `src` 前的輸出（11 項中 7 項失敗），`after.txt` 是目前版本的輸出（39 項通過）。首次修正後曾以當時的測試檔在 9c36dd14 重跑，逐組次數與 `before.txt` 相同。之後判定者、案例與預期值都沒有修改。
+`before.txt` 是修改 `src` 前的輸出（11 項中 7 項失敗），`after.txt` 是目前版本的輸出（48 項通過）。首次修正後曾以當時的測試檔在 9c36dd14 重跑，逐組次數與 `before.txt` 相同。之後判定者、案例與預期值都沒有修改。
 
 ## 獨審第 1 輪修正
 
@@ -177,13 +177,14 @@ SELECTION_598_REPORT=1 npx vitest run test/selection-598.test.ts
 
 - 只有選到的方法載入失敗時才讀取檔案，而且只讀相關的方法。沒有載入失敗時，選取流程不為受阻鍵開啟任何正文。
 - 續跑時還沒有模型回覆，因此受阻鍵本身記下失敗方法在候選清單中的位置。格式仍是 `階段數:64 個十六進位字元`，依序為判定輸入摘要 16 個、位置 32 個、檔案證據 16 個。判定輸入相符才會解讀位置並開啟檔案。
-- 檔案證據是失敗方法的 SKILL.md。來自另一個 Runtime 的 Skill 會因相依檔案未驗證而被拒，所以也包含同資料夾的其他檔案。多個方法同時失敗時，修好任一個都會重新判定。
+- 檔案證據是失敗方法的標頭、SKILL.md 與完整目錄，逐項內容見「載入條件逐項對照」。來自另一個 Runtime 的 Skill 會因相依檔案未驗證而被拒，所以也包含同資料夾的其他檔案。多個方法同時失敗時，修好任一個都會重新判定。
 - 失敗原因是超出預算或內容重複時，已載入的方法也列入，因為縮短它就能讓失敗的方法載入。提示中已有相同正文的情況也會比對，規則見「提示正文的比對」。
 - 判定輸入、載入預算、指定名稱或已在提示中的方法改變時，照常重新判定。
 
 以下情況無法在續跑時確認是否已修復，因此不留受阻鍵，每次續跑都重新判定：
 
 - 失敗方法排在第 128 個候選之後。
+- 失敗方法或已載入的相關方法，其檔案或目錄在載入開始後才改變，或無法讀取狀態。
 - 相依檔案超過 128 個、含連結或特殊檔案、單檔超過 1 MiB，或無法讀取。
 
 4f32c664 留下的載入失敗紀錄會重新判定一次，其他受阻紀錄繼續有效。補上相依檔案只會觸發重新判定，載入規則仍依 SKILL.md 的文字判斷，因此可能再次受阻。
@@ -195,6 +196,47 @@ SELECTION_598_REPORT=1 npx vitest run test/selection-598.test.ts
 - 必要方法可能因提示中已有相同正文而沒有載入。受阻鍵原本只看提示文字的結尾是否等於該正文，載入端則是移除 frontmatter 後比對完整正文。提示改成結尾相同但內容不同的文字後，方法已能載入，續跑卻仍停在零模型呼叫。
 - 現在兩端用相同的正規化與相等比對。只改 frontmatter 或前後空白時正文不變，續跑仍不呼叫模型。
 - 載入端的正規化函式在授權範圍外的 `src/runtime-skills.ts`，而且沒有匯出，因此 `src/intent-runtime.ts` 保留一份相同的寫法並註明要同步。
+
+## 載入條件逐項對照
+
+`review-8-before.txt` 是補測後、尚未修改 `src` 時的輸出（48 項中 4 項失敗）。修正後逐組次數、Solo 的首次判定、指令與診斷不變，規則版本仍為 4。
+
+修前有三個缺口：
+
+- 證據沒有記錄 Skill 的目錄。載入端會把完整目錄寫入提示並計入預算，因此把 Skill 移到較短的目錄就能載入，續跑卻仍沿用舊受阻鍵。失敗的方法與已占用預算的方法都有這個問題。
+- 證據沒有記錄選取當時的標頭。等待模型回覆時若有人修改 `keywords` 或 `portable`，載入端會因兩份標頭不同而拒絕。續跑時檔案已一致，受阻鍵卻相同。
+- 載入失敗後、計算證據前檔案才修好，證據會記成修好後的內容，續跑因此不再判定。
+
+現在證據直接保存載入端解析函式 `resolveSkills` 的完整結果與選取當時的標頭，不再自行挑選欄位。
+
+受阻鍵分三部分：**輸入**是判定輸入摘要，**位置**是相關方法在候選清單中的位置，**證據**是相關方法的檔案證據。下表的測試都在 `test/selection-598.test.ts`，名稱省略 `#598`。
+
+| 載入端的條件 | 使用的輸入 | 受阻鍵的部分 | 測試 |
+| --- | --- | --- | --- |
+| 沒有選到，或名稱已在提示中（略過） | 候選、`loaded`、指定名稱 | 輸入 | `keeps a load failure of a … quiet` |
+| `unavailable`：找不到、不安全或無法讀取 | 根目錄、實體路徑、存取政策、SKILL.md | 找不到候選時輸入會改變，其餘在證據（解析結果，無結果記為 null） | 沒有逐一測試各種讀取錯誤。共用的解析結果由下兩列測試 |
+| `unavailable`：超過 16 KiB 被截斷 | 正文 | 證據（解析結果） | `rejudges an unavailable method that was too large` |
+| `unavailable`：摘要、`portable` 或 `keywords` 與標頭不同 | 選取當時的標頭、完整檔案 | 輸入（摘要）與證據（標頭、解析結果） | `… summarized differently in full`、`… an edit made while the model was answering` |
+| `unavailable`：`gate` 拒絕 | 計畫排除的檔案、`noDiff`、`needsDiff`、指定名稱 | 輸入（被排除者不在候選）與證據（標頭） | 沒有專屬測試。選取時已用同一規則過濾，只有標頭在等待期間改變才會走到，由上一列的情境代表 |
+| `unverified dependency` | 是否來自另一個 Runtime、`portable`、正文 | 輸入（階段）與證據（解析結果、同資料夾檔案） | `rejudges when any one of several failed methods or its dependency is repaired` |
+| `version mismatch` | 內建方法的發行摘要、正文 | 證據（發行摘要、解析結果） | `rejudges a bundled method once its version matches again` |
+| `already injected`：提示中已有相同正文 | 提示文字、正文、是否為指定 Skill | 證據（是否相同、解析結果）與輸入（指定名稱） | `compares injected text by its whole body, as the loader does` |
+| `already injected`：與先載入的方法相同 | 先載入方法的正文 | 位置與證據（已載入的方法也列入） | 與下方 `budget` 共用同一段列入規則，沒有專屬測試 |
+| `budget`：初始預算 | `budget` | 輸入 | `keeps a load failure of a … quiet` |
+| `budget`：方法本身的大小 | `name`、`origin` 或 `scope`、`dir`、`text` | 輸入（名稱、來源）與證據（標頭、解析結果） | `rejudges when the failed method moves to a shorter folder`、`… the load order or the origin …` |
+| `budget`：先載入的方法用掉的部分 | 上列各項，屬於已載入的方法 | 位置與證據 | `rejudges when a method that used up the budget moves to a shorter folder`、`… the text that displaced a required method changes` |
+| 載入順序 | 指定名稱的順序、模型選取的順序 | 輸入（指定名稱） | `rejudges when the load order or the origin of a method changes` |
+
+`summary` 與 `keywords` 不會寫入提示，只用於上述標頭比對。`required` 只表示是否為任務指定，由輸入中的指定名稱決定。
+
+採保守處理或無法比對的部分：
+
+- 路徑只要改變就重新判定，不計算新路徑是否真的較短。
+- 檔案在載入開始後改變時不留受阻鍵，下次續跑一定重新判定，見 `keeps no key when a method changes between the load and the comparison`。這項檢查依檔案系統的變更時間，時鐘不一致時可能判斷錯誤。
+- 模型選取的順序在續跑時未知。它是模型的回覆，不是使用者能修復的輸入，輸入不變時仍為零模型呼叫。
+- 載入規則本身寫在程式裡。日後修改 `src/runtime-skills.ts` 的規則時，須一併提高 `SELECTION_RULES`，舊受阻紀錄才會重新判定。
+
+2be97127 留下的載入失敗紀錄會重新判定一次，見 `rejudges a load failure recorded with older evidence once`。只改或移動無關且未選取的 Skill，而候選順序不變時，仍為零模型呼叫，也不開啟其正文。
 
 ## 已知限制
 
