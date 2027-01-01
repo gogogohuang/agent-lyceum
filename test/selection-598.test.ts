@@ -1029,3 +1029,21 @@ it("#615 adds nothing for work without a required method and keeps every unmet d
   const loaded = await select(find("same-unit/without-skill"), answer(/^$/), { loaded: ["implementation", "regression-test"] });
   expect([loaded.failure, ids(loaded)]).toEqual([undefined, []]);
 });
+
+it("#615 blocks a required method that another unit chose but that did not load", async () => {
+  // The unit that requires it answers no_match. The other one picks it without requiring it.
+  const item = find("same-unit/without-skill");
+  const crossed: SemanticInvoker = async (r) => {
+    const tests = r.sources.some((s) => s.text === data.targets.tests.text);
+    const id = r.candidates.find((c) => c.description.startsWith("Implement features"))?.id;
+    if (!tests) return r.purpose === "evaluate" ? judge("strict")(r) : answer(/^$/)(r);
+    return r.purpose === "evaluate" ? unneeded(r) : receipt({ purpose: "select", outcome: id ? "selected" : "no_match",
+      selected: id ? [id] : [], deferred: [], basis: "fixed", cites: ["s0"], missing: [] });
+  };
+  expect((await select(item, crossed)).failure).toBeUndefined();
+  const small = await select(item, crossed, { budget: 1 });
+  expect(small.failure).toContain("implement / delivery / 必要 Skill 未載入（實作，載入失敗，來源 s6）");
+  const again = await select(item, crossed, { budget: 1, previous: small.block });
+  expect([again.calls, again.block]).toEqual([0, small.block]);
+  expect((await select(item, crossed, { previous: small.block })).failure).toBeUndefined();
+});

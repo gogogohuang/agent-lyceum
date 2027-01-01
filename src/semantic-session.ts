@@ -49,21 +49,21 @@ export async function semanticSkills(
   const directives = [...new Set(!solo || !auto.results.length ? [] : absent.filter(name => !waived(name) && (attempted.has(name) || !held.has(name)))
     .map(name => attempted.has(name) ? "failed" as const : retry?.directives?.has(name) ? "unselected" as const : "missing" as const))].map(directiveGap);
   // The same holds for a method that the evaluation requires, by the rule of skillDelivery. An
-  // equivalent in the group is enough. A unit held by another gap never tried its methods. A method
-  // that the reply omits was sent to the loader as well, so what is missing here did not load.
+  // equivalent in the group is enough. A unit held by another gap never tried its methods. Units share
+  // one prompt, so a method counts as tried whichever unit chose it or if it was reconciled.
   // Read the validated evaluation itself. Its plan is a size-limited record that can lose the groups.
   const present = new Set([...input.loaded, ...auto.sources.map(s => s.id.slice(6))].map(name => "skill:" + name));
   const required = !solo ? [] : [...final.values()].flatMap(r => {
     const outcome = outcomeOf(r);
     if (r.gap || outcome === "insufficient" || outcome === "unknown") return [];
     const candidate = (id: string) => r.binding?.candidates[Number(id.slice(1))];
-    const selected = (id: string) => !!r.selection?.selected.includes(id) || reconciled.has(candidate(id)?.name ?? "");
+    const tried = (id: string) => attempted.has(candidate(id)?.name ?? "");
     return (r.evaluation?.groups ?? []).flatMap(({ mode, ids }, i) => {
       if (!unmet({ mode, ids: ids.map(id => "skill:" + candidate(id)?.name) }, present) ||
         ids.every(id => denied(candidate(id)?.name ?? "", candidate(id)?.scope))) return [];
-      const failed = ids.some(selected);
+      const failed = ids.some(tried);
       return failed || r.selection?.outcome === "insufficient"
-        ? [{ names: ids.filter(selected).flatMap(id => candidate(id)?.name ?? []), gap: requiredGap(r.binding?.unitId ?? "", failed ? "failed" : "unselected", r.needs?.[i]) }] : [];
+        ? [{ names: ids.filter(tried).flatMap(id => candidate(id)?.name ?? []), gap: requiredGap(r.binding?.unitId ?? "", failed ? "failed" : "unselected", r.needs?.[i]) }] : [];
     });
   });
   const undelivered = new Set([...absent.filter(name => attempted.has(name)), ...required.flatMap(r => r.names)]);
