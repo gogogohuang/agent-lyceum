@@ -256,3 +256,8 @@ SELECTION_598_REPORT=1 npx vitest run test/selection-598.test.ts
 evaluation 判為 required 的方法，若被一般的 `selected`、`no_match` 或 `deferred` 回覆略過，Solo 仍會進入實作，執行後才由送達檢查標為未完成。這是 9c36dd14 的既有行為，由授權範圍外的 `test/semantic-integration.test.ts` 與 `test/intent-blind.test.ts` 固定。
 
 使用者已決定這一輪不修改。真實模型重播的 `omittedRequired` 兩側都是 0。這個欄位只計算產品放行的樣本，修前 9 次、修後 18 次。樣本少且案例為合成，不能證明實際不會發生，是否修改仍由使用者決定。
+
+最後一次獨審（`262c3cd3`）的結論是要求修改。使用者決定先交付主要修正，以下兩項改由 #606 處理：
+
+- 某單元的缺口轉為放行但漏選必要方法，另一單元選了同一方法，該方法又因預算不足沒有載入時，受阻鍵不含預算。之後增加預算，續跑仍會受阻。遇到時可改開新的 Run。
+- `111727c2` 若因一次性讀取錯誤留下受阻鍵，之後的版本仍會沿用。該版本從未發布。
