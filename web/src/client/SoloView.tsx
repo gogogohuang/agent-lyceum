@@ -10,7 +10,8 @@ export function SoloView({ run, now, historical }: { historical?: boolean; run: 
   const rejected = run.delivery?.evidence?.gate === "rejected";
   const pending = rejected || awaitsReview(run);
   const deferred = run.review === "skipped" && run.delivery?.reason === "review_pending";
-  const label = deferred ? "待跨 Runtime 獨審"
+  const label = deferred ? (run.review_policy?.required === false ? "待獨立審查" : "待跨 Runtime 獨審")
+    : run.review_policy?.intent === "unknown" || run.delivery?.details?.policyUnknown ? "待確認 Runtime 審查政策"
     : run.delivery?.details?.gateReason === "runtime-policy" ? "缺少跨 Runtime 獨審"
     : rejected && run.review === "pass" ? "原審查通過，交付 Gate 未通過"
     : historical ? "通過（歷史紀錄）" : run.review ? reviewLabels[run.review]

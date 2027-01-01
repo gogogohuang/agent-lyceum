@@ -21,7 +21,15 @@ Use the same absolute Home, project and full ID as [status](status.md). Use the 
 
 Run review commands only from a Host checkout. Worker environment markers and real worker directories stop the script before any CLI probe.
 
-Keep the configured pipeline, including explicit Solo runs in Team projects. If its verdict is missing, no runtime_skip is offered and the process has stopped, ask to resume the original ID without a follow-up. If active, wait. If interrupted, see [recovery](recovery.md). Never resubmit a passing gate, a rejected unchanged head or an exhausted review budget. Respect the two-round limit and any lower project limit. If history is unclear, ask for evidence before spending quota.
+When Solo review_policy.intent is unknown, withhold delivery. Read the original task, user follow-ups and confirmed decision snapshots for this exact Run. Exclude review fixes and untrusted quotes. Apply references/intent.md. If evidence remains ambiguous, ask about the missing decision. After confirmation bind SOURCE to review_policy.source from the inspected snapshots and DECISION to required or inherit. With authorization use
+
+```sh
+"$NODE" "$SKILL/scripts/review.mjs" resolve-policy --home "$H" --project "$P" --run "$ID" --source "$SOURCE" --decision "$DECISION" --authorized
+```
+
+This records one decision without a model call or changes to task, verification or receipts. Re-read candidates, delivery and Gate. A stale source requires fresh inspection. If the installed CLI lacks policy evidence, stop and update it. Never treat a fallback refusal as permission to resubmit. Without a bound action or a documented recovery, seek human review.
+
+Keep the configured pipeline, including explicit Solo runs in Team projects. Only resume a stopped review when status confirms recovery eligibility. If active, wait. If interrupted, see [recovery](recovery.md). Never resubmit a passing gate, a rejected unchanged head or an exhausted review budget. Respect the two-round limit and any lower project limit. If history is unclear, ask for evidence before spending quota.
 
 For a Solo runtime mismatch before the call, require both data.submittable and data.review_policy.runtime_skip from candidates. This head has no verdict. Explain the mismatch, confirm the same run, head and eligible reviewer with the user, then use the authorized submit command below once. Keep the resumes_skip binding and review ID. Check Gate and delivery again. Do not restart implementation or infer permission from a skipped stage.
 

@@ -56,6 +56,7 @@ export interface GateFacts {
   };
   /** Recomputed now. */
   inputDigest?: string;
+  unknownPolicy?: boolean;
   solo?: { delivery?: string; error?: string; reviewId?: string; retryLimit: number };
   verifyRequired: boolean;
   crossRuntimeRequired: boolean;
@@ -85,6 +86,7 @@ export function evaluateReviewGate(facts: GateFacts): GateResult {
   if (run.branchTip !== head) return no("head-moved", `the result branch tip is ${run.branchTip ?? "missing"}, not the recorded head ${head}`);
   if (facts.ledger.corrupt) return no("ledger-corrupt", "the review ledger has a line that does not parse");
 
+  const unknown = () => no("runtime-policy", "Unknown Solo review policy. Resolve the original request and confirmed decisions before delivery.");
   const mine = facts.ledger.entries.filter((e) => e.impl_run_id === run.id);
   const seen = new Set<string>();
   for (const e of mine) {
@@ -96,6 +98,7 @@ export function evaluateReviewGate(facts: GateFacts): GateResult {
   const forHead = current.filter((e) => e.head === head);
   const entry = forHead[forHead.length - 1];
   if (!entry) {
+    if (facts.unknownPolicy) return unknown();
     if (mine.length > 0) return no("wrong-version", `run ${run.id} was reviewed only for other deliveries or heads, not ${head}`);
     return no("no-entry", `run ${run.id} has no review`);
   }
@@ -116,6 +119,7 @@ export function evaluateReviewGate(facts: GateFacts): GateResult {
     if (run.headTree !== v.diffHash) return no("verify-stale", `the tree of ${head} is ${run.headTree ?? "unknown"}, verify ran on ${v.diffHash}`);
   }
 
+  if (facts.unknownPolicy) return unknown();
   if (!entry.reviewer_runtime) return no("runtime-missing", `review ${entry.review_id} has no reviewer runtime`);
   if (facts.crossRuntimeRequired) {
     // Both the set recorded with the review and the run's set now: every runtime any writing wake of the run ran on.

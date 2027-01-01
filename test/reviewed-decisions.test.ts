@@ -44,7 +44,7 @@ it("tidies a reviewed partial Solo delivery before and after clear, with dedupli
   const runId = "solo-287";
   const runDir = path.join(project.paths.runs, runId);
   const summary = await runTeam({
-    project, runDir, task: prepareTask({ text: "Implement the change", cwd: env.repo, runDir }), log: () => {},
+    project, runDir, task: prepareTask({ text: "Implement the change\n## Review policy\ncross_runtime: inherit\nsource: task", cwd: env.repo, runDir }), log: () => {},
     invoker: async (i) => {
       write(path.join(i.workspace!.dir, "changed.txt"), "changed\n");
       write(path.join(outboxDir(i.project, i.agent.name), "done.md"),

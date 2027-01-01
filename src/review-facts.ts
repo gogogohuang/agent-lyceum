@@ -15,7 +15,7 @@ import { loadGlobal, projectForRun, type ResolvedProject, resolveProject } from 
 import { evaluateReviewGate, type GateFacts, type GateReason } from "./delivery-gate.js";
 import type { LedgerEntry } from "./review-ledger.js";
 import { NAME_RE } from "./paths.js";
-import { responseEvidence, collectRequirements, diffOrUndefined, inputDigest, type RequirementPart, RequirementsNotText, RequirementsTooLarge } from "./review-input.js";
+import { responseEvidence, taskParts, collectRequirements, diffOrUndefined, inputDigest, type RequirementPart, RequirementsNotText, RequirementsTooLarge } from "./review-input.js";
 import { linkedSkip, deliveryEntries, independentSoloReviewer, ledgerPath, readLedger } from "./review-ledger.js";
 import { loadRunState, type RunState } from "./run-store.js";
 import { readWakeMetricsForRun, roundFromWakeId } from "./wake-metrics-read.js";
@@ -206,7 +206,13 @@ export function collectFacts(input: { home: string; project: string; implRunId: 
   if (!gitOut(projectDir, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])) {
     return { ...out, problem: { reason: "not-git", detail: `${projectDir} is not a git repository with a commit` } };
   }
-  if (!rb) return out;
+  if (!rb) {
+    if (state.solo_agent) {
+      try { out.runtimePolicy = runtimePolicy(project, state, taskParts(runDir)); }
+      catch (e) { out.problem = { reason: "requirements-unreadable", detail: (e as Error).message }; }
+    }
+    return out;
+  }
   const tip = gitOut(projectDir, ["rev-parse", "--verify", "--quiet", `refs/heads/${rb.branch}^{commit}`]);
   if (tip) run.branchTip = tip;
   const headTree = gitOut(projectDir, ["rev-parse", "--verify", "--quiet", `${rb.head}^{tree}`]);
@@ -221,6 +227,7 @@ export function collectFacts(input: { home: string; project: string; implRunId: 
     const solo = out.facts.solo;
     if (solo) {
       out.runtimePolicy = runtimePolicy(project, state, parts);
+      if (out.runtimePolicy.intent === "unknown") out.facts.unknownPolicy = true;
       policy.crossRuntimeRequired = out.facts.crossRuntimeRequired = out.runtimePolicy.required;
       let runProject: ResolvedProject;
       try {

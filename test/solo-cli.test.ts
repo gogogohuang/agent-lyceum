@@ -201,6 +201,7 @@ describe("call", { timeout: 60_000 }, () => {
 });
 
 describe("solo pipeline", { timeout: 120_000 }, () => {
+  const withPolicy = (text: string) => text + "\n## Review policy\ncross_runtime: inherit\nsource: task";
   const configureReview = () => env.editProjectYaml(y =>
     y.replace("  qa-member:\n    can_message", "  qa-member:\n    runtime: codex\n    can_message").trimEnd() +
     "\nverify:\n  cross_runtime: false\n  commands: [{name: test, run: 'true'}]\n");
@@ -229,7 +230,7 @@ describe("solo pipeline", { timeout: 120_000 }, () => {
     initGitRepo(env.repo);
     enablePipeline();
     env.editProjectYaml(y => y.replace("  retry: 2", "  quota_resume: { enabled: true }\n  retry: 0"));
-    const original = t.start(["run", "quota", "--agent", "fe-member", "-p", "demo"]).catch(e => e);
+    const original = t.start(["run", withPolicy("quota"), "--agent", "fe-member", "-p", "demo"]).catch(e => e);
     await Promise.race([
       vi.waitFor(() => expect(lastRun().quota_resume?.status).toBe("pending"), { timeout: 30000 }),
       original.then(result => { throw new Error(result.stdout + result.stderr); }),
@@ -294,7 +295,7 @@ describe("solo pipeline", { timeout: 120_000 }, () => {
     const persona = path.join(env.project().paths.agentsDir, "qa-member/personas/web");
     write(path.join(persona, "AGENT.md"), "Check web behavior.");
     write(path.join(persona, "persona.yaml"), 'scope: ["src/web/**"]');
-    const r = t.sync(["run", "add a file", ...(useDefault ? [] : ["--agent", "fe-member"]), "-p", "demo"]);
+    const r = t.sync(["run", withPolicy("add a file"), ...(useDefault ? [] : ["--agent", "fe-member"]), "-p", "demo"]);
     expect(r.out).toContain("review: pass");
     expect(r.code).toBe(0);
     expect(lastRun()).toMatchObject({ outcome: "completed", review: "pass", needs_human_review: false });
@@ -312,7 +313,7 @@ describe("solo pipeline", { timeout: 120_000 }, () => {
     const t = setup({ calls: [{ agent: "fe-member", writes: { "src/web/new.txt": "x\n" }, mail: [{ type: "done", outcome: "completed" }] }] });
     initGitRepo(env.repo);
     env.editProjectYaml(y => y + "\nsolo: { default_agent: fe-member }\nverify: { cross_runtime: true }\n");
-    t.sync(["run", "add a file", "-p", "demo"]);
+    t.sync(["run", withPolicy("add a file"), "-p", "demo"]);
     expect(lastRun()).toMatchObject({ solo_agent: "fe-member", outcome: "partial", outcome_note: expect.stringContaining("pending review") });
   });
 
@@ -321,7 +322,7 @@ describe("solo pipeline", { timeout: 120_000 }, () => {
     const t = setup({ calls: [{ agent: "lead", writes: { "src/web/new.txt": "x\n" }, mail: [{ type: "done", subject: "r", outcome: "completed" }] }] });
     initGitRepo(env.repo);
     env.editProjectYaml((y) => `${y.replace(/ {2}fe-member:[\s\S]*$/, "").trimEnd()}\nverify:\n  cross_runtime: true\nsolo:\n  pipeline:\n    enabled: true\n    reviewer: qa-member\n`);
-    const r = t.sync(["run", "add a file", "-p", "demo"]);
+    const r = t.sync(["run", withPolicy("add a file"), "-p", "demo"]);
     // qa-member runs on the implementer's runtime, so the cross-runtime policy refuses the review: that is skipped, never a deadlock.
     expect(r.out).toContain("review: skipped");
     expect(r.out).toContain("needs a human review");
@@ -338,7 +339,7 @@ describe("solo pipeline", { timeout: 120_000 }, () => {
     ] });
     initGitRepo(env.repo);
     enablePipeline();
-    const r = t.sync(["run", "add a file", "--agent", "fe-member", "-p", "demo"]);
+    const r = t.sync(["run", withPolicy("add a file"), "--agent", "fe-member", "-p", "demo"]);
     expect(r.out).toContain("review: pass (2 rounds)");
     const state = lastRun();
     expect(state).toMatchObject({ review: "pass", needs_human_review: false });
@@ -354,7 +355,7 @@ describe("solo pipeline", { timeout: 120_000 }, () => {
     enablePipeline();
     env.editProjectYaml(y => y.replace("  fe-member:\n", "  fe-member:\n    model: gpt-5\n    runtime: codex\n")
       .replace("  qa-member:\n", "  qa-member:\n    model: gpt-5\n"));
-    const r = t.sync(["run", "add a file", "--agent", "fe-member", "-p", "demo"]);
+    const r = t.sync(["run", withPolicy("add a file"), "--agent", "fe-member", "-p", "demo"]);
     expect(r.out, r.err).toContain("review: pass");
     expect(lastRun()).toMatchObject({ review: "pass", needs_human_review: false });
     const gate = t.sync(["review", "gate", lastRun().run_id, "-p", "demo", "--json"]);
@@ -370,7 +371,7 @@ describe("solo pipeline", { timeout: 120_000 }, () => {
     initGitRepo(env.repo);
     enablePipeline();
     env.editProjectYaml(y => y.replace("    runtime: codex", "    runtime: codex\n    fallback: [{runtime: claude-code}]"));
-    const r = t.sync(["run", "add a file", "--agent", "fe-member", "-p", "demo"]);
+    const r = t.sync(["run", withPolicy("add a file"), "--agent", "fe-member", "-p", "demo"]);
     expect(r.out, r.err).toContain("review: skipped (0 rounds)");
     expect(lastRun()).toMatchObject({ review: "skipped", needs_human_review: true });
     expect(fs.readFileSync(path.join(env.root, "script.json.count"), "utf8").trim()).toBe("2");
@@ -398,7 +399,7 @@ describe("solo pipeline", { timeout: 120_000 }, () => {
       .replace("cross_runtime: false", "cross_runtime: true")
       .replace("commands: [", "commands: [{name: type-check, run: 'true'}, {name: lint, run: 'true'}, "));
 
-    const first = t.sync(["run", "add a file", "--agent", "fe-member", "-p", "demo"]);
+    const first = t.sync(["run", withPolicy("add a file"), "--agent", "fe-member", "-p", "demo"]);
     expect(first.out, first.err).toContain("Skipping fallback codex");
     expect(first.out, first.err).toContain("review: exhausted (4 rounds)");
     const previous = lastRun();
@@ -408,11 +409,11 @@ describe("solo pipeline", { timeout: 120_000 }, () => {
     expect(first.out).toContain("gate=rejected(retry-limit)");
     env.editProjectYaml(y => y.replace("  fe-member:\n", "  fe-member:\n    runtime: codex\n"));
     const args = ["resume", previous.run_id, "-p", "demo"];
-    const replay = t.sync([...args, "add a file"]);
+    const replay = t.sync([...args, withPolicy("add a file")]);
     expect(replay.err).toContain("budget exhausted");
     expect(lastRun().wakes).toHaveLength(previous.wakes.length);
     const file = path.join(env.root, "followup.md");
-    write(file, "update the response");
+    write(file, withPolicy("update the response"));
     const next = t.sync([...args, "--task-file", file]);
     expect(next.out, next.err).toContain("review: pass (1 round)");
     expect(lastRun().result_branch?.head).not.toBe(previous.result_branch?.head);
@@ -429,7 +430,7 @@ describe("solo pipeline", { timeout: 120_000 }, () => {
 
     env.editProjectYaml(y => y.replace("    runtime: codex\n    can_message", "    runtime: claude-code\n    can_message"));
     const beforeReplay = lastRun().wakes.length;
-    const earlier = t.sync([...args, "add a file"]);
+    const earlier = t.sync([...args, withPolicy("add a file")]);
     expect(earlier.err).toContain("Earlier delivery replayed");
     expect(earlier.err).toContain("review budget exhausted");
     expect(earlier.err).toContain("no independent reviewer runtime");
@@ -443,7 +444,7 @@ describe("solo pipeline", { timeout: 120_000 }, () => {
     const interrupted = (t: ReturnType<typeof setup>) => {
       initGitRepo(env.repo);
       configureReview();
-      t.sync(["run", "add a file", "--agent", "fe-member", "-p", "demo"]);
+      t.sync(["run", withPolicy("add a file"), "--agent", "fe-member", "-p", "demo"]);
       const runs = env.project().paths.runs;
       const [id] = fs.readdirSync(runs);
       const dir = path.join(runs, id!);
@@ -459,7 +460,7 @@ describe("solo pipeline", { timeout: 120_000 }, () => {
       const t = setup({ calls: [done, { agent: "qa-member", waitForRelease: true, result: "REVIEW_VERDICT: pass" }] });
       initGitRepo(env.repo);
       enablePipeline();
-      const first = t.start(["run", "add a file", "--agent", "fe-member", "-p", "demo"]);
+      const first = t.start(["run", withPolicy("add a file"), "--agent", "fe-member", "-p", "demo"]);
       try {
         await vi.waitFor(() => expect(count()).toBe(2), { timeout: 20_000 });
         const other = t.sync(["resume", lastRun().run_id, "-p", "demo"]);
@@ -478,7 +479,7 @@ describe("solo pipeline", { timeout: 120_000 }, () => {
       initGitRepo(env.repo);
       enablePipeline();
       // No scripted implementer call yet, so the fix stops before reporting done.
-      t.sync(["run", "add a file", "--agent", "fe-member", "-p", "demo"]);
+      t.sync(["run", withPolicy("add a file"), "--agent", "fe-member", "-p", "demo"]);
       const stopped = lastRun();
       expect(stopped.end_reason).not.toBe("done");
       expect(stopped).toMatchObject({ review: "skipped", review_reason: "fix-failed" });

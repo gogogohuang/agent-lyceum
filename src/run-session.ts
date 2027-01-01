@@ -1,4 +1,4 @@
-import { taskRequiresCrossRuntime } from "./solo-runtime-policy.js";
+import { runPolicy, taskPolicy } from "./solo-runtime-policy.js";
 import { checkVersion, checkWorkspace, ignoredSnapshot, hasReadOnlyAuthority, recordAuthority, runAccess } from "./readonly-run.js";
 import { currentPlan } from "./solo-plan.js";
 import { revisionProblem, revisionQuestion } from "./revision-workflow.js";
@@ -615,7 +615,7 @@ export class RunSession {
       }
       if (state.usage_baselines) state.usage_wakes = state.wakes.length; // only a run holding a baseline carries it
       if (soloName && base.crossRuntimeSetting) state.solo_project_cross = true;
-      if (soloName && !opts.reviewFix && opts.followup && taskRequiresCrossRuntime(opts.followup.text)) state.solo_task_cross = true;
+      if (soloName && runPolicy(base, state, runDir, opts.reviewFix ? undefined : opts.followup?.text).task) state.solo_task_cross = true;
       resetReviewOnResume(state, !!opts.followup);
       if (opts.followup) {
         if (workflow) {
@@ -682,7 +682,7 @@ export class RunSession {
       if (soloName) {
         state.deliveries = [requestId(task!.content)];
         if (base.crossRuntimeSetting) state.solo_project_cross = true;
-        if (taskRequiresCrossRuntime(task!.content)) state.solo_task_cross = true;
+        if (taskPolicy(task!.content) === "required") state.solo_task_cross = true;
         const { runtime, model, effort } = base.agents[soloName]!;
         if (runtime && project.pipeline.enabled && project.pipeline.reviewer) state.solo_pin = { runtime, model, effort };
       }
@@ -3410,6 +3410,10 @@ export class RunSession {
     if (!rb) {
       if (!this.leadSpace && !checkout) return skip(`this run works directly in ${this.project.dir} (not a git repo with a commit), so there is no branch to push.`);
       return skip(`the work could not be committed on ${branchName ?? "the task branch"}.`);
+    }
+    if (project.solo) {
+      const policy = runPolicy(project, state, runDir);
+      if (policy.intent === "unknown" || policy.required) return skip("resolve Solo review policy and check the independent review gate before opening a pull request.");
     }
     if (!rb.files) return skip(`${rb.branch} has no file changes.`);
 

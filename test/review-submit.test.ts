@@ -595,7 +595,7 @@ describe("submitReview", () => {
       const summary = await runTeam({
         project: soloProject(project, agent),
         soloAgent: agent,
-        task: prepareTask({ text: "go", cwd: fx.env.root, runDir }),
+        task: prepareTask({ text: "go\n## Review policy\ncross_runtime: inherit\nsource: task", cwd: fx.env.root, runDir }),
         runDir,
         log: () => {},
         invoker: async (i) => {

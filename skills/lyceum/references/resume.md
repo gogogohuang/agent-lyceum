@@ -1,6 +1,6 @@
 # Continue the same task
 
-For a newly confirmed cross-runtime requirement include a separate ## Review policy heading with the single line cross_runtime: true in the follow-up. Check prior writers and the effective reviewer. For a missing cross-runtime review of an existing pass, use references/review.md without a follow-up.
+For every user follow-up to Solo, apply references/intent.md again. Pass `--review-policy <required|inherit|unknown> --policy-source <source-id>` with the task file. Never add flags on automatic fixes or recovery without a new request. Check prior writers and the effective reviewer. Resolve unknown history and supplement an existing pass through references/review.md without a follow-up.
 
 For a first Solo wake blocked by `timeout_unconfirmed`, never replay the original request. Keep the failed attempt. Only when authorized and independently verified as entirely local, inspect the exact attempt, preserved Git commit, parent, branch, clean status, original task, and any external effects. A clean tree alone cannot establish this. If any effect is unclear, stop and report the missing receipt. For one abandoned initial task with no parked replies, use `launch.mjs resume --run "$ID" --project "$P" --confirm-recover --local-receipt "$ID:$ATTEMPT:$HEAD"` with the original home and cwd and no follow-up. This requests verification of the preserved diff only. It does not approve the outcome. Keep all configured verification and independent review.
 

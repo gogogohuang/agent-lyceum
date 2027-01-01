@@ -1,5 +1,4 @@
-import { taskParts } from "./review-input.js";
-import { runtimePolicy } from "./solo-runtime-policy.js";
+import { runPolicy } from "./solo-runtime-policy.js";
 import { reviewLimit } from "./solo-plan.js";
 import { resolveCallAgent } from "./call.js";
 import type { ResolvedProject } from "./config.js";
@@ -53,7 +52,7 @@ export function reviewPreflight(p: ResolvedProject, dir: string, state: RunState
   if (history.length && candidate && !history.includes(candidate)) problems.push("implementation runtime changed; restore " + history.join(","));
   const reviewer = p.pipeline.reviewer;
   if (name === reviewer || state.wakes.some(w => w.agent === reviewer)) problems.push("reviewer is an implementer");
-  const policy = runtimePolicy(p, state, state.wakes.length ? taskParts(dir) : [], text);
+  const policy = runPolicy(p, state, dir, text);
   let runtime: string | undefined;
   try {
     runtime = resolveCallAgent(p.home, reviewer, p.name).runtime;

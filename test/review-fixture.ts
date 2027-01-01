@@ -33,6 +33,7 @@ export interface FixtureOptions {
   verifyCommand?: string;
   crossRuntime?: boolean;
   task?: string;
+  rawPolicy?: boolean;
   /** Global runtime of the reviewer agent fe-member (default codex). */
   reviewerRuntime?: string;
   /** Extra YAML lines under fe-member in team.yaml. */
@@ -80,7 +81,9 @@ export function makeReviewFixture(o: FixtureOptions = {}): ReviewFixture {
 
   const runDir = path.join(env.home, "projects", "demo", "runs", RUN_ID);
   fs.mkdirSync(runDir, { recursive: true });
-  fs.writeFileSync(path.join(runDir, "task.md"), o.task ?? "Add the feature line to a.txt.\n");
+  const task = o.task ?? "Add the feature line to a.txt.\n";
+  const policy = o.teamRun || o.rawPolicy ? "" : "\n## Review policy\ncross_runtime: inherit\nsource: task\n";
+  fs.writeFileSync(path.join(runDir, "task.md"), task + policy);
   const snapshot = (rev: string) => o.teamRun ? {} : {
     head: rev, input_digest: inputDigest(collectRequirements(runDir, env.repo, rev).parts),
     commands_digest: digestOf(env.project().verify?.commands ?? []),

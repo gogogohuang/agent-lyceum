@@ -141,12 +141,19 @@ async function invokeReview(o: SubmitOptions, plan?: PlanInput): Promise<SubmitR
   if (c.implAgents.includes(o.reviewer)) {
     return no("reviewer-is-implementer", `${o.reviewer} worked on run ${run.id} (its agents: ${c.implAgents.join(", ")}), so its review would not be independent. Pick a reviewer that did not work on the run.`);
   }
+  if (plan && c.facts.unknownPolicy) return no("runtime-policy", "Unknown Solo review policy.");
   if (plan && (!c.target || !c.base || run.branchTip !== c.head || c.facts.ledger.corrupt ||
       c.facts.solo?.error || c.facts.solo?.reviewId !== plan.reviewId))
     return no("invalid-evidence", "Plan review target changed");
   const ready = plan ? { ok: true as const, head: c.head!, base: c.base!, changesRequested: 2, workflow: undefined }
     : reviewPreflight(c, run, ledgerPath(o.home, o.project), o.busyRetry);
-  if (!ready.ok) return no(ready.reason, ready.detail);
+  if (!ready.ok) {
+    if (ready.reason === "runtime-policy" && c.runtimePolicy?.intent === "unknown" && c.state && c.implRuntime) {
+      const prior = deliveryEntries(c.facts.ledger.entries, run.id, c.facts.solo?.delivery);
+      return { ...ready, runtimeSkip: skipBinding(c.state, c.implRuntime, prior, c.runtimePolicy.source) };
+    }
+    return no(ready.reason, ready.detail);
+  }
   const { head, base, changesRequested, workflow } = ready;
   const solo = c.facts.solo;
   if (!plan && solo && gateWithFacts(c).ok)
@@ -163,7 +170,7 @@ async function invokeReview(o: SubmitOptions, plan?: PlanInput): Promise<SubmitR
   }
   const structured = Boolean(solo || o.structured);
   if (c.policy.crossRuntimeRequired && c.implRuntimes.includes(reviewerRuntime)) {
-    const detail = `A cross-runtime review is required (verify.cross_runtime or verify.require_solo_review); run ${run.id} ran on ${c.implRuntime} and ${o.reviewer} is configured on ${reviewerRuntime}. Pick a reviewer on another runtime.`;
+    const detail = `A cross-runtime review is required by the effective policy; run ${run.id} ran on ${c.implRuntime} and ${o.reviewer} is configured on ${reviewerRuntime}. Pick a reviewer on another runtime.`;
     const prior = deliveryEntries(c.facts.ledger.entries, run.id, solo?.delivery);
     return { ok: false, reason: "runtime-policy", detail,
       runtimeSkip: solo && c.state && c.implRuntime ? skipBinding(c.state, c.implRuntime, prior) : undefined };
@@ -356,7 +363,7 @@ async function invokeReview(o: SubmitOptions, plan?: PlanInput): Promise<SubmitR
     if (problems.length) return no("voided", `This review does not count, because the checkout or the repository was not left as it was: ${problems.join("; ")}.`);
 
     if (!r.ok && excluded.size) {
-      return no("runtime-policy", `Review call failed (${r.error ?? "unknown error"}). Skipped reviewer fallback on implementation runtime ${[...excluded].join(", ")}. Retry with an independent reviewer.`);
+      return no("runtime-policy", `Review call failed (${r.error ?? "unknown error"}). Skipped reviewer fallback on implementation runtime ${[...excluded].join(", ")}. Seek human review.`);
     }
     if (!r.ok) return no("call-failed", `The review call failed: ${r.error ?? "unknown error"}. Nothing was recorded; submit again.`);
     if (session) {
@@ -392,7 +399,7 @@ async function invokeReview(o: SubmitOptions, plan?: PlanInput): Promise<SubmitR
     }
     if (!r.used) return no("call-failed", "The call did not say which runtime answered. Nothing was recorded.");
     if (c.policy.crossRuntimeRequired && c.implRuntimes.includes(r.used.runtime)) {
-      return no("runtime-policy", `The review was answered on ${r.used.runtime} after a fallback, one of the runtimes run ${run.id} ran on (${c.implRuntime}); a cross-runtime review is required, so nothing was recorded. Submit again when another runtime can answer, or pick a reviewer whose fallbacks avoid them.`);
+      return no("runtime-policy", `The review was answered on ${r.used.runtime} after a fallback, one of the runtimes run ${run.id} ran on (${c.implRuntime}); a cross-runtime review is required, so nothing was recorded. Seek human review.`);
     }
 
     if (c.target) {

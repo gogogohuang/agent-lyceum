@@ -35,6 +35,9 @@ it("reviews, fixes and resumes disputed findings", { timeout: 60000 }, async ({ 
 workflow: fix
 verify_done: {version: 1, kind: code-review, scope: [src], checks: [unit], fixtures: [probes:${pin}], risks: [api,race,ui]}
 ---
+## Review policy
+cross_runtime: inherit
+source: task
 ## Acceptance criteria
 - AC-01 Read | {"path":"src/a","start":1,"end":1,"expected":"fixed"}`;
   const task = prepareTask({ text, cwd: env.repo, runDir, evidenceChecks: ["unit"] });

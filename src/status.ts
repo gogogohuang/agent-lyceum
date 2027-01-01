@@ -441,7 +441,7 @@ export function buildRunReport(run: { dir: string; state: RunState }, project?: 
   if (lastVerify) lastVerifyOf.set(report, lastVerify); // human output only: `status --json` stays as it was
   const override = activeRoundOverride(s);
   if (override) roundOverrideOf.set(report, override);
-  if (detail && !opts.summary && project && s.solo_agent && s.result_branch && s.end_reason === "done") {
+  if (detail && !opts.summary && project && s.solo_agent && s.end_reason) {
     try {
       const c = collectFacts({ home: project.home, project: project.name, implRunId: s.run_id });
       if (c.runtimePolicy) report.review_policy = { ...c.runtimePolicy, writers: c.implRuntimes, runtime_skip: runtimeSkipFor(c), supplement: supplementFor(c) };

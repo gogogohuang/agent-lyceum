@@ -10,13 +10,13 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { collectFacts, gateWithFacts } from "../src/review-facts.js";
 import { readLedger } from "../src/review-ledger.js";
 import { runtimeSkipFor, supplementFor } from "../src/review-preflight.js";
 import { submitReview } from "../src/review-submit.js";
 import { runPipelineReview } from "../src/solo-pipeline-run.js";
-import { taskRequiresCrossRuntime } from "../src/solo-runtime-policy.js";
+import { runtimePolicy, policyFile, taskPolicy } from "../src/solo-runtime-policy.js";
 import { buildStatusReport } from "../src/status.js";
 import { cleanEnv, parseOne, scenario, script, states, wake, RUN_ID } from "./fixtures/lyceum-skill/status/scenarios.js";
 import { evidenceReply } from "./review-fixture.js";
@@ -29,9 +29,10 @@ const gate = () => gateWithFacts(facts());
 const ledger = () => readLedger(t.fx.ledger).entries;
 const report = () => buildStatusReport(t.fx.env.project(), RUN_ID).run;
 const members = ["lead", "fe-member", "qa-member"];
-const required = "## Acceptance criteria\n必須跨 Runtime 獨審。\n";
+const required = "Ship this change.\n## Review policy\ncross_runtime: required\nsource: task\n";
+const inherit = required.replace("required", "inherit");
 function switched(task: string, crossRuntime?: boolean) {
-  t = scenario(states.completed, { task, members, crossRuntime, reviewerRuntime: "claude-code", wakes: [wake("lead", { runtime: "codex" })] });
+  t = scenario(states.completed, { task, rawPolicy: true, members, crossRuntime, reviewerRuntime: "claude-code", wakes: [wake("lead", { runtime: "codex" })] });
   const { env } = t.fx;
   env.editProjectYaml(y => y.replace("lead: {}", "lead: {runtime: codex}"));
   expect(env.project().agents.lead?.runtime).toBe("codex");
@@ -44,7 +45,7 @@ const pipeline = () => runPipelineReview({
   submit: o => submitReview({ ...o, say: () => {}, invoker: async i => evidenceReply(i.userPrompt) }),
 });
 async function historical() {
-  switched("Ship this change.");
+  switched(inherit);
   expect(await pipeline()).toMatchObject({ review: "pass" });
   expect(gate().ok).toBe(true);
   // Model a historical pass that did not enforce the confirmed task policy.
@@ -68,12 +69,12 @@ it.each([undefined, false, true])("#603 runtime switch with task requirement and
   expect(report()?.delivery).toMatchObject({ state: "in_review", reason: "review_pending", evidence: { gate: "rejected" } });
 });
 it.each([undefined, false, true])("independent same-runtime session with setting %s", async setting => {
-  switched("Ship this change.", setting);
+  switched(inherit, setting);
   await pipeline();
   expect(gate().ok).toBe(setting !== true);
 });
 it("keeps the pinned requirement and includes failed writable attempts across a fallback", async () => {
-  switched("Ship this change.", false);
+  switched(inherit, false);
   t.setState(s => {
     s.solo_project_cross = true;
     s.wakes[0]!.ok = false;
@@ -85,66 +86,6 @@ it("keeps the pinned requirement and includes failed writable attempts across a 
   expect(t.run("review.mjs", ["candidates", "--run", RUN_ID]).out.data.available).toEqual([]);
   t.setState(s => { delete s.wakes[0]!.runtime; });
   expect(facts().implRuntimes).toEqual([]);
-});
-it.each([
-  "## Acceptance criteria\n任務驗收明訂跨 Runtime。",
-  "# Fix login\n必須跨 Runtime 獨審。",
-  "必須跨 Runtime 獨審\n## Scope\nsrc",
-  "## Requirements\nCross-runtime review is required.",
-  "## Goal\n需要跨 Runtime 獨審",
-  "## Goal\n必須通過跨 Runtime 獨審",
-  "## Goal\n必須進行跨 Runtime 獨審",
-  "## Goal\nThis task requires a cross-runtime review.",
-  "## Goal\nCross-runtime review must pass.",
-  "## Goal\nIt's mandatory. Cross-runtime review must pass. Don't skip.",
-  "## Goal\nMust obtain a cross-runtime review.",
-  "## Goal\n必須跨 Runtime 獨審。",
-  "## Goal\n需完整回歸及跨 Runtime 獨審",
-  "## Goal\n須完整回歸及跨 Runtime 獨審",
-  "## Acceptance criteria\n不可免除跨 Runtime 獨審",
-  "## Goal\n必須跨 Runtime 獨審，不需截圖。",
-  "## Goal\nCross-runtime review is required, not optional.",
-  "## Acceptance criteria\nScreenshots are optional but cross-runtime review is required.",
-  "## Acceptance criteria\nCross-runtime review is required, not optional.",
-  "## Acceptance criteria\n不用截圖，但必須跨 Runtime 獨審。",
-])("enforces explicit legacy requirements after the runtime switch: %s", async task => {
-  switched(task, false);
-  expect(facts().runtimePolicy).toMatchObject({ required: true, task: true, conflict: true });
-  expect((await pipeline()).review).toBe("skipped");
-  expect(gate().ok).toBe(false);
-});
-it.each(["This does not require cross-runtime review", "No cross-runtime review is required",
-  "不需完整回歸及跨 Runtime 獨審", "不必跨 Runtime 獨審", "無須跨 Runtime 獨審", "跨 Runtime 獨審並非必要"])("permits exemption: %s", clause => {
-  expect(taskRequiresCrossRuntime("## Acceptance criteria\n" + clause)).toBe(false);
-});
-it.each([
-  "# Fix login\n> 必須跨 Runtime 獨審。",
-  "## Requirements\n'Cross-runtime review must pass.'",
-  "## Requirements\n“Cross-runtime review must pass.”",
-  "## Requirements\n~~~\n必須跨 Runtime 獨審\n~~~",
-  "## 來源\n必須進行跨 Runtime 獨審",
-  '## Intent Authority\n{"sources":[{"text":"Cross-runtime review must pass."}]}',
-  "## Goal\nThis task does not require a cross-runtime review.",
-  "## Goal\n不需要通過跨 Runtime 獨審",
-  "## Goal\nCross-runtime review must not be required.",
-  "## Requirements\nSupport cross-runtime review.",
-])("ignores quoted, descriptive or exempt review text: %s", task => {
-  expect(taskRequiresCrossRuntime(task)).toBe(false);
-});
-it("ignores issue quotes and optional preferences", () => {
-  expect(taskRequiresCrossRuntime("## Acceptance criteria\n> Cross-runtime review is required")).toBe(false);
-  expect(taskRequiresCrossRuntime("## Goal\n僅引用「需完整回歸及跨 Runtime 獨審」")).toBe(false);
-  expect(taskRequiresCrossRuntime("## Sources\n~~~\n## Review policy\ncross_runtime: true\n~~~")).toBe(false);
-  expect(taskRequiresCrossRuntime("## Sources\nRequire cross-runtime review")).toBe(false);
-  expect(taskRequiresCrossRuntime("## Acceptance criteria\n不需跨 Runtime 獨審")).toBe(false);
-  expect(taskRequiresCrossRuntime("## Goal\n修正跨 Runtime 獨審的顯示")).toBe(false);
-  expect(taskRequiresCrossRuntime("## Goal\n不要求跨 Runtime 獨審")).toBe(false);
-  expect(taskRequiresCrossRuntime("## Acceptance criteria\n不要求跨 Runtime 獨審")).toBe(false);
-  expect(taskRequiresCrossRuntime("## Acceptance criteria\nCross-runtime review is not required.")).toBe(false);
-  expect(taskRequiresCrossRuntime("## Acceptance criteria\nCross-runtime review is optional, tests are required.")).toBe(false);
-  expect(taskRequiresCrossRuntime("## Acceptance criteria\n必須截圖，不用做跨 Runtime 獨審。")).toBe(false);
-  expect(taskRequiresCrossRuntime("## Acceptance criteria\nPrefer a cross-runtime review.")).toBe(false);
-  expect(taskRequiresCrossRuntime("## Review policy\ncross_runtime: true")).toBe(true);
 });
 it("refuses stale commands, exhaustion, rejected heads and mismatched source IDs", async () => {
   const id = await historical();
@@ -178,10 +119,21 @@ it("keeps the original receipt on interruption or drift and consumes exactly one
   fs.appendFileSync(path.join(t.fx.runDir, "reviews", supplement + ".md"), "changed");
   expect(gate()).toMatchObject({ ok: false, reason: "invalid-evidence" });
 });
-it.each(["pass", "skip"])("uses the Skill with an isolated CLI fixture after a %s", async mode => {
+it.each(["pass", "skip", "legacy", "legacy-inherit"])("uses the Skill with an isolated CLI fixture after a %s", async mode => {
   if (mode === "skip") {
     switched(required);
     expect(await pipeline()).toMatchObject({ review: "skipped", rounds: 0 });
+  } else if (mode.startsWith("legacy")) {
+    switched("Ship this change.");
+    const source = facts().runtimePolicy!.source;
+    const file = policyFile(t.fx.runDir, source);
+    // Recreate the verified bytes and same-runtime pass of a pre-policy run.
+    fs.writeFileSync(file, JSON.stringify({ source, decision: "inherit" }));
+    expect(await pipeline()).toMatchObject({ review: "pass" });
+    fs.unlinkSync(file);
+    expect(gate()).toMatchObject({ ok: false, reason: "runtime-policy" });
+    expect(report()?.delivery?.state).toBe("blocked");
+    expect(fs.existsSync(file)).toBe(false);
   } else await historical();
   const stateFile = path.join(t.fx.runDir, "state.json");
   const before = fs.readFileSync(stateFile);
@@ -205,6 +157,25 @@ it.each(["pass", "skip"])("uses the Skill with an isolated CLI fixture after a %
     const r = spawnSync(process.execPath, [script(file), ...args, "--run", RUN_ID, "--project", "demo"], { cwd: repo, encoding: "utf8", env });
     return parseOne(r.stdout, r.stderr);
   };
+  if (mode.startsWith("legacy")) {
+    const source = facts().runtimePolicy!.source;
+    const choice = mode === "legacy" ? "required" : "inherit";
+    const resolve = ["resolve-policy", "--decision", choice, "--source", source];
+    expect(run("candidates").data).toMatchObject({ submittable: false, review_policy: { intent: "unknown", source } });
+    expect(run(...resolve).error?.code).toBe("consent_required");
+    expect(run(...resolve.slice(0, -1), "a".repeat(64), "--authorized").ok).toBe(false);
+    const recorded = run(...resolve, "--authorized");
+    expect(recorded, JSON.stringify(recorded)).toMatchObject({ data: { review_policy: { intent: choice, source } } });
+    expect(run("resolve-policy", "--decision", "inherit", "--source", source, "--authorized").ok).toBe(false);
+    expect(fs.readFileSync(stateFile)).toEqual(before);
+    expect(facts().verifyError).toBeUndefined();
+    expect(ledger()).toHaveLength(1);
+    if (choice === "inherit") {
+      expect(run("gate").data.passed).toBe(true);
+      expect(run("candidates").data.submittable).toBe(false);
+      return;
+    }
+  }
   expect(run("show").data).toMatchObject({ delivery: { state: mode === "skip" ? "in_review" : "blocked" }, review_policy: { required: true, ...policy } });
   const candidates = run("candidates");
   expect(candidates, JSON.stringify(candidates)).toMatchObject({ data: { submittable: true, review_policy: policy, available: [{ agent: "qa-member" }] } });
@@ -288,7 +259,7 @@ it("reviews a resumed Solo run with the interrupted writer still accounted for",
   } });
   expect(result.endReason).toBe("done");
   const { wakes } = loadRunState(runDir);
-  switched("Ship this change.", false);
+  switched(inherit, false);
   t.setState(s => { s.wakes = wakes; });
   t.refresh();
   expect((await pipeline()).review).toBe("pass");
@@ -409,95 +380,90 @@ it("does not offer a runtime skip without an eligible reviewer", async () => {
   expect(gate().ok).toBe(false);
 });
 
-describe.each(["## Goal", "## Requirements", "", "## Acceptance criteria"])("review clauses in %s", (heading) => {
-  it.each([
-    "必須跨 Runtime 獨審（不需截圖）",
-    "必須通過跨 Runtime 獨審（截圖可省略）",
-    "必須跨 Runtime 獨審：不需截圖",
-    "Cross-runtime review is required (screenshots optional).",
-    "Cross-runtime review is required even if screenshots are optional",
-    "交付前必須完成跨 Runtime 的獨立審查",
-    "必須跨 Runtime 的獨審",
-    "必須跨 Runtime 進行獨審",
-    "獨審必須跨 Runtime 執行",
-    "The review must be cross-runtime.",
-    "Cross-runtime code review is required",
-    "Cross-runtime review is required — screenshots optional",
-    "必須跨 Runtime（不需截圖）進行獨審",
-    "Cross-runtime review: required",
-    "Cross-runtime review: must pass",
-    "跨 Runtime 獨審：必須通過",
-    "Cross-runtime review (must pass)",
-    "必須完成（跨 Runtime 獨審）",
-    "Cross-runtime review is required regardless of whether screenshots are optional",
-    "跨 Runtime 獨審必須通過",
-    "This task requires an independent cross-runtime review.",
-    "Cross-runtime reviews are required.",
-    "必須通過 typecheck、lint、test 及跨 Runtime 獨審。",
-    "必須取得跨 Runtime 獨審",
-    "Must receive a cross-runtime review.",
-    "必須經跨 Runtime 獨審",
-    "必須由跨 Runtime 獨審確認",
-    "不可免除跨 Runtime 獨審",
-    "Must run typecheck, lint, tests and cross-runtime review.",
-    "With no exceptions cross-runtime review must pass",
-    "Cross-runtime review must pass with no issues",
-    "跨 Runtime 獨審必須通過且不用截圖",
-    "必須通過 typecheck、lint、test 及跨 Runtime 獨審且不用截圖",
-    "必須跨 Runtime 獨審並不需截圖",
-    "Screenshots are optional and cross-runtime review is mandatory.",
-  ])("requires %s", (text) => {
-    expect(taskRequiresCrossRuntime(heading + "\n" + text + "\n## Scope\nsrc")).toBe(true);
-  });
-
-  it.each([
-    "Cross-runtime code review is optional (screenshots required)",
-    "The review need not be cross-runtime.",
-    "不必跨 Runtime 進行獨審（截圖必須提供）",
-    "Cross-runtime review: optional",
-    "Cross-runtime review (optional)",
-    "Cross-runtime tests are required and code review is optional",
-    "Cross-runtime review is not needed",
-    "Cross-runtime review isn't required",
-    "We don't need an independent cross-runtime review",
-    "跨 Runtime 獨審可省略",
-    "不強求跨 Runtime 獨審",
-    "跨 Runtime 獨審並非必須",
-    "跨 Runtime 獨審並不必要",
-    "Screenshots are required and cross-runtime review is optional.",
-    "Support cross-runtime review",
-    "修正跨 Runtime 獨審的顯示",
-  ])("does not require %s", (text) => {
-    expect(taskRequiresCrossRuntime(heading + "\n" + text + "\n## Scope\nsrc")).toBe(false);
-  });
-});
-
-it.each([
-  ["## Goal\n必須跨 Runtime 獨審（不需截圖）", undefined],
-  ["## Requirements\nThe review must be cross-runtime.", false],
-  ["## Goal\n跨 Runtime 獨審必須通過", undefined],
-  ["## Requirements\nThis task requires an independent cross-runtime review.", false],
-] as const)("blocks a same-runtime verdict after switching for %s", async (task, setting) => {
-  switched(task, setting);
-  expect(facts().runtimePolicy).toMatchObject({ task: true, required: true, conflict: setting === false });
-  expect(await pipeline()).toMatchObject({ review: "skipped" });
-  expect(ledger()).toHaveLength(0);
-  expect(gate().ok).toBe(false);
-  expect(report()?.delivery?.evidence?.gate).toBe("rejected");
-});
-
 it("ignores review fixes while retaining user follow-ups and pinned policy", () => {
-  switched("Ship this change.", false);
+  switched(inherit, false);
   const dir = path.join(t.fx.runDir, "followups");
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, "1.md"), "Fix the cross-runtime review label.");
+  fs.writeFileSync(path.join(dir, "1.md"), required);
   t.setState(s => { s.reopened = [{ at: new Date().toISOString(), review_fix: true }]; });
   expect(facts().runtimePolicy?.task).toBe(false);
-  fs.writeFileSync(path.join(dir, "2.md"), "## Goal\nMust receive a cross-runtime review.");
+  fs.writeFileSync(path.join(dir, "2.md"), required);
   t.setState(s => { s.reopened!.push({ at: new Date().toISOString() }); });
   expect(facts().runtimePolicy?.task).toBe(true);
   t.setState(s => { s.reopened![1]!.review_fix = true; });
   expect(facts().runtimePolicy?.task).toBe(false);
   t.setState(s => { s.solo_task_cross = true; });
   expect(facts().runtimePolicy?.task).toBe(true);
+});
+
+it("requires a structured decision with a verifiable source", () => {
+  expect(taskPolicy("## Review policy\ncross_runtime: true")).toBe("required");
+  expect(taskPolicy("~~~\n" + required + "~~~")).toBe("unknown");
+  expect(taskPolicy("> ## Review policy\n> cross_runtime: true")).toBe("unknown");
+  expect(taskPolicy("## Sources\n> " + required.replaceAll("\n", "\n> "))).toBe("unknown");
+  const authority = '\n## Intent Authority\n{"sources":[{"id":"user","version":"1","text":"original"}]}';
+  expect(taskPolicy(inherit + authority)).toBe("unknown");
+  expect(taskPolicy(inherit.replace("source: task", "source: user") + authority)).toBe("inherit");
+  expect(taskPolicy(required.replace("required", "invalid"))).toBe("unknown");
+});
+
+it.each(["Ship", inherit.replace("inherit", "unknown"), "## Review policy\ncross_runtime: inherit"])("blocks unresolved policy %s", async task => {
+  switched(task, false);
+  expect(facts().runtimePolicy?.intent).toBe("unknown");
+  expect(report()?.delivery?.state).toBe("blocked");
+  const invoker = vi.fn();
+  expect(await submitReview({ ...input(), reviewer: "qa-member", invoker })).toMatchObject({ ok: false, reason: "runtime-policy" });
+  expect(invoker).not.toHaveBeenCalled();
+  expect(gate().ok).toBe(false);
+});
+
+it("retains the historical requirement across user follow-ups", () => {
+  switched("old request", false);
+  const source = facts().runtimePolicy!.source;
+  fs.writeFileSync(policyFile(t.fx.runDir, source), JSON.stringify({ source, decision: "required" }));
+  write(path.join(t.fx.runDir, "followups/1.md"), inherit);
+  t.setState(s => { s.reopened = [{ at: new Date().toISOString() }]; });
+  expect(facts().runtimePolicy).toMatchObject({ intent: "required", conflict: true });
+});
+
+it.each(["inherit", "required"])("can obtain a first verdict after resolving an unknown pre-call policy to %s", async decision => {
+  switched("Legacy");
+  expect(await pipeline()).toMatchObject({ review: "skipped", rounds: 0 });
+  expect(runtimeSkipFor(facts())).toBeUndefined();
+  const source = facts().runtimePolicy!.source;
+  fs.writeFileSync(policyFile(t.fx.runDir, source), JSON.stringify({ source, decision }));
+  const id = runtimeSkipFor(facts());
+  expect(id).toBeTruthy();
+  const result = await submitReview({ ...input(), supplement: "skip:" + id, reviewer: decision === "inherit" ? "fe-member" : "qa-member",
+    invoker: async i => evidenceReply(i.userPrompt), say: () => {} });
+  expect(result).toMatchObject({ ok: true, entry: { resumes_skip: id, runtime_policy: { intent: decision, source } } });
+  expect(gate().ok).toBe(true);
+  expect(runtimeSkipFor(facts())).toBeUndefined();
+});
+
+it("withholds delivery and submission on older status responses without policy", async () => {
+  switched(inherit);
+  expect((await pipeline()).review).toBe("pass");
+  t.editRun(run => { delete run.review_policy; });
+  expect(t.run("status.mjs", ["show", "--run", RUN_ID]).out.data.delivery.state).toBe("blocked");
+  expect(t.run("status.mjs", ["gate", "--run", RUN_ID]).out.data.passed).toBe(false);
+  expect(t.run("review.mjs", ["candidates", "--run", RUN_ID]).out.data).toMatchObject({ submittable: false, available: [] });
+});
+
+it("binds the preflight source to the proposed follow-up as it will be saved", () => {
+  switched(inherit);
+  const project = t.fx.env.project();
+  const state = loadRunState(t.fx.runDir);
+  const parts = [{ label: "task", bytes: Buffer.from(inherit) }];
+  const proposed = runtimePolicy(project, state, parts, required.trimEnd());
+  const saved = runtimePolicy(project, state, [...parts, { label: "followup:1.md", bytes: Buffer.from(required) }]);
+  expect(proposed).toEqual(saved);
+});
+
+it("does not let an inherit follow-up replace missing original policy evidence", () => {
+  switched(inherit);
+  const project = t.fx.env.project();
+  const state = loadRunState(t.fx.runDir);
+  expect(runtimePolicy(project, state, [], inherit).intent).toBe("unknown");
+  expect(runtimePolicy(project, state, [], required).required).toBe(true);
 });

@@ -8,11 +8,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { invocation } from "./cli-bootstrap.mjs";
-import { call, inProject, isObject, lastLines, needFlags, parse, Refusal, withCli } from "./status.mjs";
+import { call, inProject, isObject, lastLines, needFlags, parse, Refusal, unresolvedPolicy, withCli } from "./status.mjs";
 import { parseArgs } from "node:util";
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
-const OPS = ["candidates", "submit"];
+const OPS = ["candidates", "submit", "resolve-policy"];
 const PERSON = "A person reviews the delivery and decides.";
 const FOLLOW_UP = "Send what has to change as a follow-up to the same run (references/resume.md); a new commit can be reviewed again.";
 
@@ -151,7 +151,7 @@ async function readReviewers(ctx, run, lead) {
     if (!agent) continue;
     const runtime = resolved.values[key] ?? null;
     const cross = runtime !== null && runtimes.length > 0 && !runtimes.includes(runtime);
-    const why = workers.has(agent) ? "worked_on_run" : !runtime ? "no_runtime" : !installed.has(runtime) ? "runtime_missing" : policy === undefined ? "policy_unknown" : (run.solo_agent || requiresCross) && !known ? "runtime_unknown" : requiresCross && !cross ? "same_runtime" : undefined;
+    const why = workers.has(agent) ? "worked_on_run" : !runtime ? "no_runtime" : !installed.has(runtime) ? "runtime_missing" : policy === undefined || unresolvedPolicy(run) ? "policy_unknown" : (run.solo_agent || requiresCross) && !known ? "runtime_unknown" : requiresCross && !cross ? "same_runtime" : undefined;
     if (why) excluded.push({ agent, runtime, why });
     else available.push({ agent, runtime, cross_runtime: cross });
   }
@@ -167,7 +167,7 @@ async function readReviewers(ctx, run, lead) {
 const REVIEWABLE = ["no-entry", "wrong-version"];
 
 function runtimeSkip(run) {
-  return run.solo_agent && run.review === "skipped" && run.review_policy?.required && run.review_policy.runtime_skip;
+  return run.solo_agent && run.review === "skipped" && run.review_policy?.runtime_skip;
 }
 
 /** Why the run cannot be reviewed whatever the reviewer, from its report alone. */
@@ -175,6 +175,8 @@ function runProblem(run) {
   if (run.state === "running") return new Refusal("run_active", "The run is still working; there is nothing finished to review.", ["Ask again later: status.mjs show --run " + run.run_id]);
   if (run.state === "waiting") return new Refusal("waiting_answer", "The run waits for the user's answers.", ["See references/recovery.md."]);
   if (run.state !== "ended") return unavailable("not_finished", `The run is ${run.state}, so it has no finished delivery.`, ["See references/recovery.md."]);
+  if (unresolvedPolicy(run)) return unavailable("policy_unknown", "Review the original request and confirmed decisions first.",
+    [run.review_policy?.intent === "unknown" ? "Use review.mjs resolve-policy with the current source digest." : "Check the CLI version and the task snapshots."]);
   if (run.review_recovery === "reconcile" && run.review === "skipped") return unavailable("pipeline_unfinished", "Revalidate the existing review without submitting again.", ["With consent use launch.mjs resume --confirm-recover without a follow-up on this run."]);
   if (run.review_retryable === true && run.review === "skipped" && run.review_failure === "busy") return unavailable("pipeline_unfinished", "The reviewer was busy before this round started.", [`After release and consent use launch.mjs resume --run ${run.run_id} --confirm-recover without a task file. Recheck the gate.`]);
   if (run.review_recovery_blocked && run.review === "skipped") return unavailable("pipeline_reviewed", run.review_recovery_blocked, [PERSON]);
@@ -276,7 +278,7 @@ async function submit(ctx, id, reviewer, authorized) {
   if (r.code === null) throw new Refusal("launch_unknown", "The review process ended without an answer; a review may have been recorded.", ["Do not submit again yet. Check first: status.mjs gate --run " + run.run_id], { reviewer_started: started });
   if (r.code !== 0) {
     const reason = /^(retry-limit|no-verdict|no-findings|invalid-evidence|call-failed|inconsistent-verdict|voided|not-git|requirements-too-large|requirements-not-text|requirements-unreadable|no-run|not-committed|head-moved|verify-missing|verify-stale|runtime-policy|ledger-corrupt|reviewer-unknown|reviewer-is-implementer): /m.exec(r.stderr)?.[1] ?? "refused";
-    throw unavailable(reason, "Review failed (" + reason + ").", ["Check status.mjs gate --run " + run.run_id + " before considering another authorized review."], { reviewer_started: started });
+    throw unavailable(reason, "Review failed (" + reason + ").", reason === "runtime-policy" ? [PERSON] : ["Check status.mjs gate --run " + run.run_id + " before considering another authorized review."], { reviewer_started: started });
   }
   const field = (name) => new RegExp(`^${name}: (.+)$`, "m").exec(r.stdout)?.[1] ?? null;
   const gate = await readGate(ctx, run.run_id);
@@ -294,7 +296,7 @@ async function submit(ctx, id, reviewer, authorized) {
 function options(argv) {
   let parsed;
   try {
-    parsed = parseArgs({ args: argv, allowPositionals: true, options: { ...Object.fromEntries(["run", "reviewer", "project", "home", "cli-json"].map((k) => [k, { type: "string" }])), authorized: { type: "boolean" } } });
+    parsed = parseArgs({ args: argv, allowPositionals: true, options: { ...Object.fromEntries(["run", "reviewer", "project", "home", "cli-json", "source", "decision"].map((k) => [k, { type: "string" }])), authorized: { type: "boolean" } } });
   } catch {
     throw usage("Check the option names and values.");
   }
@@ -308,6 +310,18 @@ function options(argv) {
 
 const { code, out } = await withCli("review", OPS, process.argv.slice(2), options, async (ctx, { op, values }) => {
   await needFlags(ctx, ["status"], ["--json", "--task-id"]);
+  if (op === "resolve-policy") {
+    if (!["required", "inherit"].includes(values.decision) || !/^[a-f0-9]{64}$/.test(values.source ?? "")) throw usage("Supply --decision required|inherit and --source <digest>.");
+    if (!values.authorized) throw new Refusal("consent_required", "Confirm the historical policy before recording it.", [PERSON]);
+    const { run } = await readRun(ctx, values.run);
+    if (!run.solo_agent || run.review_policy?.intent !== "unknown" || run.review_policy.source !== values.source)
+      throw unavailable("policy_changed", "Only the current unresolved policy may be recorded.", [PERSON]);
+    await needFlags(ctx, ["review", "resolve-policy"], ["--source", "--decision"]);
+    const result = await submitOnce(ctx, ["review", "resolve-policy", run.run_id, "--decision", values.decision, "--source", values.source, ...inProject(ctx)]);
+    const policy = parse(result.stdout);
+    if (result.code !== 0 || policy?.intent !== values.decision || policy.source !== values.source) throw unreadable("Updated review policy");
+    return { review_policy: policy };
+  }
   await needFlags(ctx, ["review", "gate"], ["--json"]);
   await needFlags(ctx, ["review", "submit"], ["--reviewer"]);
   await needFlags(ctx, ["doctor"], ["--resolved", "--json"]);

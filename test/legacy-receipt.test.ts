@@ -72,7 +72,10 @@ it.runIf(process.platform === "darwin")("T12: pinned isolated Solo resumes two l
   });
   const resume = loadRunState(dir);
   expect(resume.isolated).toBe(true);
-  const result = await runTeam({ project, resume, runDir: dir, log: () => {} });
+  const log = vi.fn();
+  const result = await runTeam({ project, resume, runDir: dir, log });
+  expect(log).toHaveBeenCalledWith(expect.stringContaining('"intent":"unknown"'));
+  expect(fs.existsSync(path.join(dir, "task.md"))).toBe(false);
   expect(result.endReason, result.failure?.error).toBe("done");
   expect(result.outcome).toBe("partial");
   expect(runInvocation).toHaveBeenCalledTimes(1);

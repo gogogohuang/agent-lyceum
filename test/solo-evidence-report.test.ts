@@ -31,6 +31,9 @@ for (const mode of ["pass", "correct", "unchanged", "unseen", "plan"]) it("revie
 workflow: feature
 verify_done: {version: 1, kind: report, estimate: effort, scope: [src], checks: [unit], risks: [], fixtures: []}
 ---
+## Review policy
+cross_runtime: inherit
+source: task
 ## Acceptance criteria
 - AC-01 Read | {"path":"src/a","start":1,"end":1,"expected":"one"}
 `;

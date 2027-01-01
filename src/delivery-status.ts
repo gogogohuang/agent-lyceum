@@ -1,4 +1,4 @@
-import { taskRequiresCrossRuntime } from "./solo-runtime-policy.js";
+import { runtimePolicy } from "./solo-runtime-policy.js";
 import { reviewReport } from "./readonly-run.js";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -31,6 +31,7 @@ export type Delivery = {
   };
   details?: {
     files?: number;
+    policyUnknown?: boolean;
     gateReason?: string;
     reviewerRuntime?: string;
     checks?: { name: string; passed: boolean; result: string }[];
@@ -228,6 +229,10 @@ export function deriveDelivery(f: DeliveryFacts): Delivery {
   if (f.checks?.length && (evidence.verification === "passed" || evidence.verification === "failed")) {
     details.checks = f.checks;
   }
+  if (f.gate?.unknownPolicy && (reason === "review_invalid" || reason === "needs_human_review")) {
+    return { state: "blocked", reason, detail: "缺少已確認的 Runtime 審查政策", evidence,
+      details: { ...details, policyUnknown: true }, next: [{ text: "對照原始需求與決策，用 review.mjs resolve-policy 記錄判讀" }] };
+  }
   const [detail, text] = messages[reason];
   const command = reason === "review_pending" ? ["agent-lyceum", "review", "gate", f.run.run_id, "-p", f.project] : undefined;
   return { ...(Object.keys(details).length ? { details } : {}), state: states[reason] ?? "blocked", reason, detail, next: [{ text, ...(command ? { command } : {}) }], evidence };
@@ -249,7 +254,7 @@ function branches(project: ResolvedProject) {
 const recent = new Map<string, { stamp: string; at: number; delivery: Delivery }>();
 function inputs(dir: string, root = true): string {
   const entries = fs.readdirSync(dir);
-  const paths = root ? entries.filter(n => /^(state\.json|task\.md|result\.md|review-ledger\.jsonl|review-attempt|wake-metrics\.jsonl|evidence-.*\.json|followups|reviews|evidence)$/.test(n)) : entries;
+  const paths = root ? entries.filter(n => /^(state\.json|task\.md|result\.md|review-ledger\.jsonl|review-policy-.*\.json|review-attempt|wake-metrics\.jsonl|evidence-.*\.json|followups|reviews|evidence)$/.test(n)) : entries;
   return JSON.stringify(paths.map(n => {
     const file = path.join(dir, n);
     const st = fs.lstatSync(file);
@@ -259,8 +264,8 @@ function inputs(dir: string, root = true): string {
 }
 
 // Reuse only the digest while the committed instructions and run inputs are unchanged.
-const requirements = new Map<string, { key: string; digest: string; cross: boolean; at: number }>();
-function currentDigest(project: ResolvedProject, id: string, head: string) {
+const requirements = new Map<string, { key: string; digest: string; cross: boolean; unknown: boolean; at: number }>();
+function currentDigest(project: ResolvedProject, id: string, head: string, state: RunState) {
   const dir = path.join(project.paths.runs, id);
   const key = JSON.stringify([project.dir, head, inputs(dir)]);
   const hit = requirements.get(dir);
@@ -269,7 +274,8 @@ function currentDigest(project: ResolvedProject, id: string, head: string) {
   if (!criteria(parts).length) return undefined;
   const digest = inputDigest(parts);
   if (requirements.size >= 512) requirements.delete(requirements.keys().next().value!);
-  const snapshot = { key, digest, at: Date.now(), cross: parts.some(p => !p.label.startsWith("repo:") && taskRequiresCrossRuntime(p.bytes.toString())) };
+  const policy = runtimePolicy(project, state, parts);
+  const snapshot = { key, digest, at: Date.now(), cross: policy.required, unknown: policy.intent === "unknown" };
   requirements.set(dir, snapshot);
   return snapshot;
 }
@@ -300,7 +306,7 @@ function reviewed(project: ResolvedProject, facts: DeliveryFacts, stamp?: string
   const delivery = deriveDelivery({ ...facts, run, gate: c.facts, problem: c.problem, verify_changed: facts.verify_changed || (!!c.verifyError && c.facts.run?.verify?.passed),
     submit_refusal: check && !check.ok ? check.reason : undefined });
   if (pendingSkip && delivery.reason === "review_pending") {
-    delivery.detail = "原審查因 Runtime 相同而略過，此版本尚無審查結果";
+    delivery.detail = "原審查因 Runtime 政策而略過，此版本尚無審查結果";
     delivery.next = [{ text: "用 review.mjs candidates 查詢可用人選，取得授權後審查同一版本" }];
   }
   if (delivery.reason === "review_invalid" && delivery.details?.gateReason === "runtime-policy" && supplementFor(c)) {
@@ -363,8 +369,9 @@ export function deliveryCollector(project: ResolvedProject, sharedStamp?: string
       refs ??= branches(project);
       Object.assign(gate.run!, refs.get(rb.branch));
       if (state.solo_agent && v?.passed && !facts.verify_unbound && !facts.verify_changed && gate.run!.branchTip === rb.head) {
-        const current = currentDigest(project, run.run_id, rb.head);
+        const current = currentDigest(project, run.run_id, rb.head, state);
         facts.verify_changed = v.head !== rb.head || v.input_digest !== current?.digest;
+        if (current?.unknown) gate.unknownPolicy = true;
         if (current?.cross) policy.review_required = gate.crossRuntimeRequired = true;
       }
       return deriveDelivery(facts);

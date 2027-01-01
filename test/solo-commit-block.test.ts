@@ -101,7 +101,7 @@ describe("a Solo agent whose sandbox cannot commit", { timeout: 60_000 }, () => 
     fs.writeFileSync(bin + ".missing", "#!/nonexistent-lyceum-interpreter\n", { mode: 0o755 });
     fs.writeFileSync(bin, original.toString().replace("#!/bin/sh\n",
       '#!/bin/sh\nif [ "$*" = "exec resume --help" ]; then mv "$0.missing" "$0"; fi\n'));
-    t.sync("run", "add a file", "--agent", "fe-member");
+    t.sync("run", "add a file\n## Review policy\ncross_runtime: inherit\nsource: task", "--agent", "fe-member");
     const id = t.state().run_id;
     expect(t.state().end_reason).toBe("lead_failed");
     expect(listAttempts(path.join(env.project().paths.runs, id))).toMatchObject([{ status: "failed", effect_scope: "no-external-effects" }]);

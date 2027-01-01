@@ -18,7 +18,7 @@ export type SoloReviewCache = Map<string, { stamp: string; at: number; status: S
 const GATE_TTL_MS = 5 * 60_000;
 
 /** The files directly in a run directory that the gate reads. The run's log is left out: it changes often and proves nothing. */
-const GATE_FILE = /^(?:state\.json|task\.md|result\.md|review-attempt|wake-metrics\.jsonl|evidence-.*\.json)$/;
+const GATE_FILE = /^(?:state\.json|task\.md|result\.md|review-policy-.*\.json|review-attempt|wake-metrics\.jsonl|evidence-.*\.json)$/;
 /** Its directories that the gate reads: requirements, review replies and frozen evidence. */
 const GATE_DIRS = ["followups", "reviews", "evidence"];
 

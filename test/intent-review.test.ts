@@ -59,6 +59,7 @@ function setup(deny: string[] = ["write-test"]) {
   };
   const task = [
     request,
+    "## Review policy", "cross_runtime: inherit", "source: ticket",
     "## Intent",
     JSON.stringify(intent),
     "## Intent Authority",
@@ -68,7 +69,7 @@ function setup(deny: string[] = ["write-test"]) {
       sources: [{ ...source, text: request }],
     }),
   ].join("\n");
-  fx = makeReviewFixture({ task });
+  fx = makeReviewFixture({ task, rawPolicy: true });
   vi.stubEnv("HOME", fx.env.root);
   vi.stubEnv("CODEX_HOME", undefined);
   vi.stubEnv("CLAUDE_CONFIG_DIR", undefined);

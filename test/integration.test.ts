@@ -895,7 +895,7 @@ describe("dispatcher integration", () => {
       concurrentRepo();
       const project = env.project();
       const runDir = path.join(project.paths.runs, "run-1");
-      const task = prepareTask({ text: "go", cwd: env.root, runDir });
+      const task = prepareTask({ text: "go\n## Review policy\ncross_runtime: inherit\nsource: task", cwd: env.root, runDir });
       const pr = fakePr();
       const summary = await runTeam({
         project,

@@ -56,6 +56,7 @@ export function reviewPreflight(c: CollectedFacts, run: NonNullable<CollectedFac
   if ((solo || c.policy.crossRuntimeRequired) && !c.implRuntime) {
     return no("runtime-policy", `Review requires known implementation runtimes, but run ${run.id} has missing or conflicting writing runtime evidence.`);
   }
+  if (c.facts.unknownPolicy) return no("runtime-policy", "Unknown Solo review policy. Resolve the original request before review.");
   return { ok: true, head, base, changesRequested, workflow };
 }
 
@@ -80,12 +81,13 @@ export function supplementFor(c: CollectedFacts): string | undefined {
 /** The pipeline refused the configured reviewer before invoking it. No verdict exists for this head. */
 export function runtimeSkipFor(c: CollectedFacts): string | undefined {
   const { state, facts } = c;
-  if (!state?.runtime_skip || !facts.run || !facts.solo || !facts.crossRuntimeRequired || !c.implRuntime ||
+  if (!state?.runtime_skip || !facts.run || !facts.solo || !c.implRuntime ||
       state.skill_issue || !c.target || !reviewPreflight(c, facts.run, "review ledger").ok) return;
   const gate = evaluateReviewGate(facts);
   if (gate.ok || (gate.reason !== "no-entry" && gate.reason !== "wrong-version")) return;
   const prior = deliveryEntries(facts.ledger.entries, state.run_id, facts.solo.delivery);
-  if (!matchesRuntimeSkip(state, c.implRuntime, prior)) return;
+  const collision = facts.crossRuntimeRequired && matchesRuntimeSkip(state, c.implRuntime, prior);
+  if (!collision && (!c.runtimePolicy?.source || !matchesRuntimeSkip(state, c.implRuntime, prior, c.runtimePolicy.source))) return;
   // Pre-call refusal never creates an attempt. A later attempt, even without
   // a verdict, must not be overwritten by this authorization.
   const previous = facts.ledger.entries.filter(e => e.impl_run_id === state.run_id).at(-1);

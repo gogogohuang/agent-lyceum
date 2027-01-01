@@ -44,6 +44,9 @@ workflow: ${reviewed ? "feature" : "investigate"}
 verify_done: {version: 1, kind: ${reviewed ? "implementation" : "investigation"}, scope: [src], ${reviewed ? `checks: [unit], risks: [api], fixtures: [probes:${pin}]` : "checks: [], risks: [], fixtures: []"}}
 ---
 Inspect source
+## Review policy
+cross_runtime: inherit
+source: task
 ## Acceptance criteria
 - AC-01 Read | {"path":"src/a","start":1,"end":1,"expected":"${expected}"}
 `;

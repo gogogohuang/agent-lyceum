@@ -35,6 +35,9 @@ for (const mode of ["pointer", "controlled", "host", "unsupported"]) it("checks 
 workflow: refactor
 verify_done: {version: 1, kind: history, originalTip: ${base}, targetRef: refs/heads/absent, scope: [src], checks: [unit], fixtures: [probes:${pin}], risks: []}
 ---
+## Review policy
+cross_runtime: inherit
+source: task
 ## Acceptance criteria
 - AC-01 Read | {"path":"src/a","start":1,"end":1,"expected":"abc"}`;
   const task = prepareTask({ text, cwd: env.repo, runDir, evidenceChecks: ["unit"] });

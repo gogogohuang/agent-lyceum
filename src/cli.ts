@@ -1348,7 +1348,7 @@ const REVIEW_NEXT: Record<string, string> = {
   "verify-missing": "Let the run's verify pass on the committed work, then submit a review.",
   "verify-stale": "Files changed during or after verify. Resume the run with a follow-up that ends `completed` (verify runs only then), then submit a new review.",
   "runtime-missing": "Read the detail: the reviewer's or the implementer's runtime was not recorded. Submit a new review.",
-  "runtime-policy": "A cross-runtime review is required (verify.cross_runtime or verify.require_solo_review). Submit with a reviewer whose runtime, and whose fallbacks, are none of the runtimes the run ran on.",
+  "runtime-policy": "Check review policy and eligibility with review.mjs candidates. If no authorized path exists, seek human review.",
   "retry-limit": "Review budget exhausted. Seek human review.",
   "verdict-changes_requested": "Fix what the review asked for in a follow-up run, then submit a new review.",
   "verdict-fail": "The review failed the change. Rework the task in a new run.",
@@ -1380,6 +1380,31 @@ const review = program
       "Subcommands:\n  - submit: one read-only review of the run's committed head by a global-library or project agent; it is recorded in the project's review ledger\n  - gate: check that the run's current head has a passing review that still holds (reads only)\n\n" +
       "A review does not change the run. Whether a delivery may go ahead is the gate's answer, not the verdict alone.",
   );
+
+review
+  .command("resolve-policy <run>")
+  .description("Record the Host interpretation of unresolved Solo task snapshots without changing verification inputs")
+  .option("-p, --project <name>")
+  .requiredOption("--source <digest>")
+  .requiredOption("--decision <intent>")
+  .action(async (query: string, opts: { project?: string; source: string; decision: string }) => {
+    const pr = loadProject(opts.project);
+    const implRunId = runIdFor(pr, query);
+    const lease = acquireProjectLock(pr.paths.root, implRunId);
+    try {
+      const { policyFile } = await import("./solo-runtime-policy.js");
+      const input = { home: home(), project: pr.name, implRunId };
+      const c = collectFacts(input);
+      if (!c.state?.solo_agent || c.runtimePolicy?.intent !== "unknown" || c.runtimePolicy.source !== opts.source ||
+          !["required", "inherit"].includes(opts.decision)) throw Error("Stale, resolved or invalid Solo policy");
+      fs.writeFileSync(policyFile(c.runDir, opts.source), JSON.stringify({ source: opts.source, decision: opts.decision }), { flag: "wx", mode: 0o600 });
+      const policy = collectFacts(input).runtimePolicy;
+      if (policy?.intent !== opts.decision || policy.source !== opts.source) throw Error("Recheck policy after concurrent change");
+      console.log(JSON.stringify(policy));
+    } finally {
+      lease.release();
+    }
+  });
 
 review
   .command("submit <run>")
