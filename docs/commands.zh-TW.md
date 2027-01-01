@@ -28,6 +28,8 @@
 
 **已核准的指令改變時。** 使用 `--approve-local-commit <完整 SHA>` 時，註冊會固定一個 commit 和它的指令。啟動新 run 時，只有驗證指令、主腳本與前後置腳本、根目錄已提交的 `.npmrc` 完全相同，才會沿用本機核准。新 commit 的測試、設定、被呼叫的腳本與依賴可能在沒有逐次確認下於沙箱外執行。沿用不會授予安裝、網路、額外寫入或開 PR 的權限。任一項不同、無法證明相同，或新版 CLI 在同一個 commit 偵測到其他 script（例如 `type-check`），都要先比較新舊清單和 npm 設定，再重新核准。先用 `init --preset managed --dry-run --json` 預覽：`previousApproval` 和 `previousCommands` 是原本核准的內容，`committedCommands`（或 `commands`）是目前 commit 會執行的指令。原本的核准仍能用它自己的 commit 驗證、且設定相符時，才會有前兩個欄位。沒有固定 commit 且 repo 沒有 `origin` 的專案，如果只是 CLI 的偵測結果改變，會保留原本的指令：重跑設定只會列出 `previousCommands`，不做任何變更；核准完整 SHA 後才加入新指令，並把專案固定在該 commit。看過兩份清單後，再帶完整 SHA 取代核准與指令。SHA 代表核准該 commit 偵測到的所有指令，所以更新 CLI 後，即使 SHA 沒變也要重新預覽。
 
+專案可省略 `model`，或在 `agents.developer`、`agents.coordinator`、`agents.inspector`、`reviewers.reviewer` 使用與該角色核准時完全相同的模型字串。移除模型後自動沿用仍保留原紀錄。若新增或更換自訂模型，或舊核准沒有該模型紀錄，需明確重新核准一次。預覽回傳 `consent_required` 時，先比對 `previousModels` 與 `models`，再核准完整 SHA。`effort`、`agent_md`（包括省略預設路徑）、runtime、權限、fallback、審查設定或 `model_tiers` 與預設不同，仍會阻擋重新核准。
+
 **接續已核准的 run。** 主工作區移動或另行核准其他 commit 都不會讓既有 run 失效。驗證、狀態查詢與獨立審查會從 `base_sha` 重建原指令和 hook，並核對 `local_approval`。只改版號、描述或依賴仍可驗證。每條指令執行前都會檢查註冊、Runtime 權限、worktree 身分、已核准的 script 及其前後置 hook 和 `.npmrc`。若檢查失敗，或無法核對原 commit 或摘要，請停止並檢查原儲存庫與權限。重新核准無法補回缺失的證據。若交付內容或需求改變後狀態顯示 `verification_stale`，請接續原 run 重新驗證。
 
 ## project add

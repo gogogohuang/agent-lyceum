@@ -8,7 +8,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { scanVerificationEnvironment } from "./verification-environment.js";
-import { readRegistration, registrationForUpdate, type ResolvedProject, listProjects, loadGlobal, resolveProject } from "./config.js";
+import {
+  type ApprovalModels, initialApprovalModels, settingsForReapproval, readRegistration, registrationForUpdate,
+  type ResolvedProject, listProjects, loadGlobal, resolveProject,
+} from "./config.js";
 import type { Cap, ProbeOptions } from "./doctor.js";
 import { canonicalPath, assertName, homePaths, NAME_RE, PathUsageError, projectPaths } from "./paths.js";
 // Simple setup accepts trusted access only. Keep run dispatch out of workspace planning.
@@ -126,10 +129,11 @@ export async function detectEnvironment(home: string, dir: string, probes: Probe
 
 export type SimpleEnvironment = Awaited<ReturnType<typeof detectEnvironment>>;
 
-type PlannedEnvironment = SimpleEnvironment & { approval?: ReturnType<typeof localApproval> };
+type PlannedEnvironment = SimpleEnvironment & { approval?: ReturnType<typeof localApproval>; models?: ApprovalModels; previousModels?: ApprovalModels };
 
 function registration(env: PlannedEnvironment, developer: Engine | null, reviewer: Engine | null) {
-  return { ...(env.approval ? { version: 2, approval: env.approval } : { version: 1 }), dir: env.repo, developer, reviewer, commands: env.commands.map(({ name, run }) => ({ name, run })) };
+  const models = env.models && Object.keys(env.models).length ? { models: env.models } : {};
+  return { ...(env.approval ? { version: 2, approval: env.approval, ...models } : { version: 1 }), dir: env.repo, developer, reviewer, commands: env.commands.map(({ name, run }) => ({ name, run })) };
 }
 
 // Without an approval the registration was never pinned to a commit.
@@ -155,6 +159,7 @@ function matchRegistration(env: PlannedEnvironment, name: string, developer: Eng
   try {
     if (!fs.lstatSync(root).isDirectory() || !fs.lstatSync(path.dirname(root)).isDirectory()) return false;
     const record = readRegistration(env.home, name);
+    if (record.version === 2 && env.previousModels && !isDeepStrictEqual(record.models ?? {}, env.previousModels)) return false;
     const saved = record.version === 2 ? withoutAudit(record) : record;
     const expected = registration(env, developer, reviewer);
     const matches = listProjects(env.home).filter(project => canonicalPath(project.dir) === env.repo);
@@ -168,8 +173,9 @@ function matchRegistration(env: PlannedEnvironment, name: string, developer: Eng
       // Verify the old receipt against its own commit before looking at the new commands.
       const old = priorCommands(saved.approval, name, env.repo);
       // Without an approved commit the reviewer is not settled yet. The approved plan compares it.
-      const verified = old && isDeepStrictEqual(saved, { ...expected, version: 2, approval: saved.approval,
-        reviewer: env.approval ? reviewer : saved.reviewer, commands: old.map(({ name, run }) => ({ name, run })) });
+      const verified = old && isDeepStrictEqual(saved, registration({
+        ...env, models: env.previousModels, approval: saved.approval as LocalApproval, commands: old,
+      }, developer, env.approval ? reviewer : saved.reviewer));
       if (verified) prior = { approval: saved.approval as LocalApproval, commands: old };
       if (!env.approval) return { state: "needsApproval", prior };
       if (!prior) return false;
@@ -210,6 +216,7 @@ export function planSimplePreset(d: SimpleEnvironment, options: SimpleOptions = 
   else if (!d.commands.length) limits.push("No verification commands detected. Delivery review requires verification.");
   if (d.commands.length) limits.push("Verify runs project scripts outside the sandbox. Inspect scripts and lifecycle hooks before applying.");
   let prior: Prior | undefined;
+  let models: ApprovalModels | undefined, previousModels: ApprovalModels | undefined;
   function refusal() {
     if (!d.access.fresh && !d.access.allowed) return { code: "consent_required", message: d.access.message };
     if (!d.repo || !d.hasCommit || Number(d.node.slice(1).split(".")[0]) < 22) return { code: "usage", message: "Use Node 22+ and a Git repository with a commit." };
@@ -217,15 +224,19 @@ export function planSimplePreset(d: SimpleEnvironment, options: SimpleOptions = 
     if (options.approveLocalCommit !== undefined && !approval) return { code: "consent_required", message: "Approve the full current local HEAD with readable npm scripts. Detect again and reconfirm." };
     if (d.manifestMismatch) return { code: "consent_required", message: mismatch };
     if (!NAME_RE.test(name)) return { code: "usage", message: "Supply --name with letters, digits, hyphens or underscores, starting with a letter or digit." };
-    if (options.managed && fs.existsSync(path.join(projectPaths(d.home, name).root, "registration.json"))) {
+    if (options.managed || approval) {
       try {
-        registrationForUpdate(d.home, name, d.committedCommands ?? d.commands);
+        if (options.managed && fs.existsSync(path.join(projectPaths(d.home, name).root, "registration.json"))) {
+          ({ models, previousModels } = settingsForReapproval(d.home, name, d.committedCommands ?? d.commands));
+        } else if (approval) {
+          models = initialApprovalModels(d.home, name);
+        }
       } catch (error) {
         return { code: "ambiguous_project", message: (error as Error).message };
       }
     }
     if (d.registered) {
-      const match = matchRegistration({ ...d, approval }, name, developer, reviewer, options.managed);
+      const match = matchRegistration({ ...d, approval, models, previousModels }, name, developer, reviewer, options.managed);
       if (!match) return { code: "ambiguous_project", message: "Already registered as " + d.registered };
       prior = match.prior;
       if (match.state === "current" && prior) {
@@ -244,7 +255,7 @@ export function planSimplePreset(d: SimpleEnvironment, options: SimpleOptions = 
   if (!reviewer) limits.push(options.reviewer === "none" ? "Independent review disabled by request." : "No qualified independent reviewer.");
   else if (reviewer === developer) limits.push("Review uses a separate read-only session on the same runtime.");
   else limits.push("Review uses the other runtime. A passing review is not guaranteed.");
-  return { ...d, approval, name, managed, developer, reviewer, limits, accepted: options.acceptRuntimeAccess === true, error, previousApproval: prior?.approval, previousCommands: prior?.commands };
+  return { ...d, approval, models, previousModels, name, managed, developer, reviewer, limits, accepted: options.acceptRuntimeAccess === true, error, previousApproval: prior?.approval, previousCommands: prior?.commands };
 }
 
 export type SimplePlan = ReturnType<typeof planSimplePreset>;
@@ -302,10 +313,16 @@ function applyChecked(plan: SimplePlan, lease?: ReturnType<typeof acquireProject
     const checkRegistration = () => {
       if (lease) {
         try {
-          registrationForUpdate(home, name, plan.commands);
+          const current = settingsForReapproval(home, name, plan.commands);
+          if (!isDeepStrictEqual(current, { models: plan.models, previousModels: plan.previousModels })) {
+            throw new Error("Project models changed");
+          }
         } catch (error) {
           throw new Error("Registration changed during setup: " + (error as Error).message);
         }
+      }
+      if (!lease && plan.approval && !isDeepStrictEqual(initialApprovalModels(home, name), plan.models)) {
+        throw new Error("Project models changed");
       }
       const match = matchRegistration(plan, name, developer, reviewer, !!lease);
       const expected = { state: lease ? "update" : "current", prior: plan.previousCommands && { approval: plan.previousApproval, commands: plan.previousCommands } };
@@ -341,6 +358,7 @@ function applyChecked(plan: SimplePlan, lease?: ReturnType<typeof acquireProject
     const validation = validateProject(project);
     if (!validation.ok) throw new Error(validation.issues.map(i => i.message).join("\n"));
     requireRuntimeAccess(project.home);
+    if (plan.approval && !isDeepStrictEqual(initialApprovalModels(home, name), plan.models)) throw new Error("Project models changed");
     if (access.fresh) {
       if (!accessAt(home).fresh) throw new Error("Home changed during setup");
       fs.renameSync(stage, home);
