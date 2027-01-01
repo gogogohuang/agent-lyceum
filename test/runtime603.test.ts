@@ -10,7 +10,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { collectFacts, gateWithFacts } from "../src/review-facts.js";
 import { readLedger } from "../src/review-ledger.js";
 import { runtimeSkipFor, supplementFor } from "../src/review-preflight.js";
@@ -407,4 +407,70 @@ it("does not offer a runtime skip without an eligible reviewer", async () => {
     submittable: false, available: [], blockers: [{ reason: "no_independent_reviewer" }],
   });
   expect(gate().ok).toBe(false);
+});
+
+describe.each(["## Goal", "## Requirements", "", "## Acceptance criteria"])("review clauses in %s", (heading) => {
+  it.each([
+    "跨 Runtime 獨審必須通過",
+    "This task requires an independent cross-runtime review.",
+    "Cross-runtime reviews are required.",
+    "必須通過 typecheck、lint、test 及跨 Runtime 獨審。",
+    "必須取得跨 Runtime 獨審",
+    "Must receive a cross-runtime review.",
+    "必須經跨 Runtime 獨審",
+    "必須由跨 Runtime 獨審確認",
+    "不可免除跨 Runtime 獨審",
+    "Must run typecheck, lint, tests and cross-runtime review.",
+    "With no exceptions cross-runtime review must pass",
+    "Cross-runtime review must pass with no issues",
+    "跨 Runtime 獨審必須通過且不用截圖",
+    "必須通過 typecheck、lint、test 及跨 Runtime 獨審且不用截圖",
+    "必須跨 Runtime 獨審並不需截圖",
+    "Screenshots are optional and cross-runtime review is mandatory.",
+  ])("requires %s", (text) => {
+    expect(taskRequiresCrossRuntime(heading + "\n" + text + "\n## Scope\nsrc")).toBe(true);
+  });
+
+  it.each([
+    "Cross-runtime review is not needed",
+    "Cross-runtime review isn't required",
+    "We don't need an independent cross-runtime review",
+    "跨 Runtime 獨審可省略",
+    "不強求跨 Runtime 獨審",
+    "跨 Runtime 獨審並非必須",
+    "跨 Runtime 獨審並不必要",
+    "Screenshots are required and cross-runtime review is optional.",
+    "Support cross-runtime review",
+    "修正跨 Runtime 獨審的顯示",
+  ])("does not require %s", (text) => {
+    expect(taskRequiresCrossRuntime(heading + "\n" + text + "\n## Scope\nsrc")).toBe(false);
+  });
+});
+
+it.each([
+  ["## Goal\n跨 Runtime 獨審必須通過", undefined],
+  ["## Requirements\nThis task requires an independent cross-runtime review.", false],
+] as const)("blocks a same-runtime verdict after switching for %s", async (task, setting) => {
+  switched(task, setting);
+  expect(facts().runtimePolicy).toMatchObject({ task: true, required: true, conflict: setting === false });
+  expect(await pipeline()).toMatchObject({ review: "skipped" });
+  expect(ledger()).toHaveLength(0);
+  expect(gate().ok).toBe(false);
+  expect(report()?.delivery?.evidence?.gate).toBe("rejected");
+});
+
+it("ignores review fixes while retaining user follow-ups and pinned policy", () => {
+  switched("Ship this change.", false);
+  const dir = path.join(t.fx.runDir, "followups");
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "1.md"), "Fix the cross-runtime review label.");
+  t.setState(s => { s.reopened = [{ at: new Date().toISOString(), review_fix: true }]; });
+  expect(facts().runtimePolicy?.task).toBe(false);
+  fs.writeFileSync(path.join(dir, "2.md"), "## Goal\nMust receive a cross-runtime review.");
+  t.setState(s => { s.reopened!.push({ at: new Date().toISOString() }); });
+  expect(facts().runtimePolicy?.task).toBe(true);
+  t.setState(s => { s.reopened![1]!.review_fix = true; });
+  expect(facts().runtimePolicy?.task).toBe(false);
+  t.setState(s => { s.solo_task_cross = true; });
+  expect(facts().runtimePolicy?.task).toBe(true);
 });

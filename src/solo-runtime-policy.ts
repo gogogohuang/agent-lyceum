@@ -27,28 +27,44 @@ export function taskRequiresCrossRuntime(text: string): boolean {
   return false;
 }
 
+const review = /跨\s*runtime\s*(?:(?:獨立\s*)?(?:獨審|審查|reviews?)|$)|\bcross[- ]runtime\s+(?:independent\s+)?reviews?\b/i;
+
+// A predicate may precede or follow its object. Resolve negated exemptions
+// first, since both the exemption and the positive verb can be substrings.
+function obligation(text: string): boolean | undefined {
+  if (/(?:不可|不得|不能|不應)(?:免除|省略|略過|跳過)|\bnot optional\b|\b(?:cannot|must not) (?:be )?(?:skip|waive|omit)/i.test(text)) return true;
+  if (/(?:不|無|非)(?:必|須|需|用|要求|強制|強求)|免除|可(?:選|省略|略過|跳過)|偏好|建議/i.test(text)) return false;
+  if (/\b(?:optional|prefer(?:red)?|unnecessary|no (?:need|requirement|(?:independent )?cross[- ]runtime)|not (?:requir\w*|need\w*|mandatory|necessary)|must not|may be (?:skipped|omitted))\b/i.test(text)) return false;
+  if (/明訂|必須|必要|需(?!求)|須|要求|強制|\b(?:require[ds]?|must|mandatory|needs?|needed|necessary|shall)\b/i.test(text)) return true;
+  return undefined;
+}
+
 function mandated(text: string, directiveOnly = false) {
-  // An exemption applies to the adjacent review, not to other deliverables.
-  const review = /跨\s*runtime\s*(?:(?:獨立\s*)?(?:獨審|審查|review)|$)|cross[- ]runtime (?:independent )?review/gi;
   const prose = text.replace(/^\s*>.*$/gm, "")
-    .replace(/「[^」]*」|“[^”]*”|‘[^’]*’|\x60[^\x60\n]*\x60|(?<!\w)'[^'\n]*'(?!\w)|"[^"\n]*"/g, "");
-  for (const clause of prose.split(/[。；，,;.!?！？\n]/)) {
-    for (const match of clause.matchAll(review)) {
-      // A directive can govern a list, e.g. 需完整回歸及跨 Runtime 獨審.
-      // Strip the same connectors for requirements and exemptions.
-      const before = clause.slice(Math.max(0, match.index - 80), match.index).trimEnd()
-        .replace(/(?:完整|全套)?回歸(?:測試)?\s*(?:及|和|與)\s*$/, "").trimEnd()
-        .replace(/\b(?:an?|the)$/i, "").trimEnd()
-        .replace(/(?:額外|再)?(?:進行|通過|完成|執行|做)$|\b(?:pass|obtain|perform|conduct|complete|get|have|undergo)$/i, "").trimEnd();
-      const end = match.index + match[0].length;
-      const after = clause.slice(end, end + 80).trimStart();
-      if (/(?:不可|不得|不能)免除\s*$/.test(before)) return true;
-      if (/(?:不必須?|無須|不須|[不無]需要?|免除|不用|不要求|不強制|非必要|可選|偏好|建議|optional|prefer(?:red)?|no need(?: for)?|\bno|\bnot (?:require|need)|not required)\s*(?:額外|再)?$/i.test(before)) continue;
-      if (/^(?:並?非必要|不必|無須|不須|不需|無需|不用|不要求|不強制|可選|為可選|must not be (?:required|mandatory)|(?:is )?(?:optional|not (?:required|mandatory|necessary)|preferred)\b)/i.test(after)) continue;
-      const explicit = /(?:明訂|必須|需要?|須|要求|強制|\brequire[ds]?|\bmust)$/i.test(before) ||
-        /^(?:(?:is )?(?:required|mandatory|not optional)\b|must\b(?!\s+not\b)|為必要)/i.test(after);
-      if (explicit || (!directiveOnly && !/runtime\s*$/i.test(match[0]))) return true;
-    }
+    .replace(/「[^」]*」|“[^”]*”|‘[^’]*’|\x60[^\x60\n]*\x60|(?<!\w)'[^'\n]*'(?!\w)|"[^"\n]*"/g, "")
+    .replace(/n['’]t\b/gi, " not").replace(/[ \t]+/g, " ");
+  // Preserve comma lists with a final conjunction. Other commas separate clauses.
+  for (const sentence of prose.split(/[。；，;.!?！？\n]|但|然而|並?且(?=不|無|必須|需要)|並(?=不需|不用|必須)|\b(?:but|whereas|while)\b/i)) {
+    const clauses = /\band\b/i.test(sentence) ? [sentence] : sentence.split(",");
+    if (clauses.some(clause => mandatesReview(clause, directiveOnly))) return true;
+  }
+  return false;
+}
+
+function mandatesReview(clause: string, directiveOnly: boolean) {
+  // Keep enumeration predicates (需完整回歸及跨 Runtime 獨審). A
+  // coordinated item with its own predicate takes precedence over the list.
+  if (!review.test(clause)) return false;
+  const items = clause.split(/、|,|以及|及|與|和|並?且|\band\b/i);
+  const shared = obligation(clause);
+  for (const item of items) {
+    const match = review.exec(item);
+    if (!match) continue;
+    const before = item.slice(0, match.index);
+    const after = item.slice(match.index + match[0].length);
+    if (/(?:修正|支援|顯示|\bsupport|\bdisplay)\s*$/i.test(before) || /^的(?:顯示|標籤)/.test(after)) continue;
+    const required = obligation(item) ?? shared;
+    if (required ?? (!directiveOnly && !/runtime\s*$/i.test(match[0]))) return true;
   }
   return false;
 }
@@ -56,7 +72,12 @@ function mandated(text: string, directiveOnly = false) {
 export function runtimePolicy(project: ResolvedProject, state: RunState, parts: RequirementPart[] = [], next?: string) {
   const setting = project.crossRuntimeSetting;
   const task = !!state.solo_task_cross || (!!next && taskRequiresCrossRuntime(next)) ||
-    parts.some(p => !p.label.startsWith("repo:") && taskRequiresCrossRuntime(p.bytes.toString()));
+    parts.some(p => {
+      if (p.label.startsWith("repo:")) return false;
+      const segment = /^followup:(\d+)\.md$/.exec(p.label)?.[1];
+      if (segment && state.reopened?.[Number(segment) - 1]?.review_fix) return false;
+      return taskRequiresCrossRuntime(p.bytes.toString());
+    });
   const pinned = !!state.solo_project_cross;
   const required = task || pinned || setting === true || !!project.verify?.require_solo_review;
   return { required, task, pinned, setting: setting ?? "default" as const, conflict: required && setting === false };
