@@ -192,17 +192,23 @@ describe("the watcher cache follows everything the gate reads", () => {
     };
   }
 
-  it("a failed resubmission withdraws the old pass in the next frame", async () => {
+  it("refuses a duplicate pass before dispatch and still withdraws a superseded attempt in the next frame", async () => {
     fixture();
     const shown = watching();
     await review();
     expect(shown()).toBe("passed");
     const ledger = fs.readFileSync(f.ledger, "utf8");
+    let calls = 0;
     const failed = await submitReview({
-      home: f.env.home, project: "demo", implRunId: f.runId, reviewer: "fe-member", invoker: async () => FAIL("quota"), say: () => {},
+      home: f.env.home, project: "demo", implRunId: f.runId, reviewer: "fe-member", invoker: async () => { calls++; return FAIL("quota"); }, say: () => {},
     });
-    expect(failed).toMatchObject({ ok: false });
+    expect(failed).toMatchObject({ ok: false, reason: "invalid-evidence" });
+    expect(calls).toBe(0);
     expect(fs.readFileSync(f.ledger, "utf8")).toBe(ledger);
+    expect(shown()).toBe("passed");
+    expectShown("已完成", READY);
+    // A genuinely superseded marker still invalidates the older approval.
+    write(path.join(f.runDir, "review-attempt"), "superseded");
     expect(shown()).toBeUndefined();
     expectShown("部分完成", "受阻 · 審查證據不符合政策");
   });

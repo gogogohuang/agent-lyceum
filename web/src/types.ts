@@ -47,6 +47,7 @@ export type Delivery = {
   details?: {
     files?: number;
     gateReason?: string;
+    policyUnknown?: boolean;
     reviewerRuntime?: string;
     checks?: { name: string; passed: boolean; result: string }[];
   };
@@ -73,6 +74,7 @@ export type Run = {
   /** A Solo run that is `partial` only because of its cross-runtime review: still waiting, or the delivery gate passes now. */
   review_recovery?: "retry" | "reconcile";
   review_failure?: "auth" | "rate_limit";
+  review_policy?: { required?: boolean; intent?: "unknown" | "inherit" | "required"; source?: string; conflict?: boolean };
   review_status?: "pending" | "passed";
   started_at: string;
   ended_at?: string;

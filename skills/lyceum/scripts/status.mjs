@@ -332,9 +332,20 @@ function blockersOf(run, delivery) {
 const claim = (text) => String(text).replace(/\bhttps?:\/\/\S+/gi, "[link not verified]").slice(0, 600);
 const modeOf = (run) => (run.solo_agent ? "solo" : "team");
 
+export function unresolvedPolicy(run) {
+  const p = run.review_policy;
+  return run.solo_agent && !run.delivery?.report && (!["required", "inherit"].includes(p?.intent) ||
+    !/^[a-f0-9]{64}$/.test(p.source ?? "") || typeof p.required !== "boolean" || (p.intent === "required" && !p.required));
+}
+
 function view(ctx, run, gate, pipeline) {
   const own = isObject(run.delivery) && typeof run.delivery.state === "string" ? run.delivery : undefined;
-  const delivery = own ?? deriveDelivery(run, gate, pipeline);
+  let delivery = own ?? deriveDelivery(run, gate, pipeline);
+  if (delivery.state === "deliverable" && unresolvedPolicy(run)) {
+    delivery = { state: "blocked", reason: "policy_unknown", detail: "Confirm Solo review policy against the original request.",
+      evidence: { ...delivery.evidence, gate: "unknown" } };
+    gate = undefined;
+  }
   const active = Object.entries(run.active ?? {}).map(([agent, a]) => ({ agent, since: a.since, subjects: (a.handling ?? []).map((h) => h.subject) }));
   const live = run.state === "running";
   const steps = Array.isArray(run.steps) && run.steps.length ? { done: run.steps.filter((s) => s.done).length, total: run.steps.length, items: run.steps, source: "run.steps" } : undefined;
@@ -357,10 +368,11 @@ function view(ctx, run, gate, pipeline) {
     task: { summary: run.task_summary ?? null, mode: modeOf(run), agent: run.solo_agent ?? null, started_at: run.started_at ?? null, ended_at: run.ended_at ?? null },
     state: run.state,
     delivery,
+    ...(run.review_policy ? { review_policy: run.review_policy } : {}),
     delivery_source: own ? "cli" : "derived",
     current: { step: run.current_step ?? null, active: live ? active : [], ...(!live && active.length ? { was_active: active } : {}), queued_mail: run.queue?.length ?? 0 },
     blockers: blockersOf(run, delivery),
-    next: own?.next?.length ? own.next.map((n) => step(n.text, n.command)) : nextSteps(ctx, run, delivery),
+    next: delivery.reason === "policy_unknown" ? [step("Check the original task and resolve its review policy before delivery.")] : run.review_policy?.runtime_skip || (run.review_policy?.supplement && delivery.state === "blocked") ? nextSteps(ctx, run, { reason: "review_not_independent" }) : own?.next?.length ? own.next.map((n) => step(n.text, n.command)) : nextSteps(ctx, run, delivery),
     evidence: {
       ...delivery.evidence,
       ...(gate ? { gate_answer: gate.ok ? { passed: true } : { passed: false, reason: gate.reason, detail: gate.detail } } : {}),
@@ -421,8 +433,9 @@ async function gateOp(ctx, wanted) {
     const optional = g.reason === "no-entry" && run.delivery?.evidence?.gate === "not_required";
     return { passed: false, reason: g.reason, detail: g.detail, ...(optional ? { required: false } : {}) };
   }
+  if (unresolvedPolicy(run)) return { passed: false, reason: "runtime-policy", detail: "Solo review policy is missing or unresolved." };
   const { review_id, verdict, reviewer_runtime, head, verify_head, at } = g.entry;
-  return { passed: true, head, review: { review_id, verdict, reviewer_runtime, at }, verified_head: verify_head };
+  return { passed: true, head, review: { review_id, verdict, reviewer_runtime, at, resumes_skip: g.entry.resumes_skip, supplements: g.entry.supplements }, verified_head: verify_head };
 }
 
 // ---- the web page ----

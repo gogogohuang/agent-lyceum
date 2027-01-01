@@ -1348,7 +1348,7 @@ const REVIEW_NEXT: Record<string, string> = {
   "verify-missing": "Let the run's verify pass on the committed work, then submit a review.",
   "verify-stale": "Files changed during or after verify. Resume the run with a follow-up that ends `completed` (verify runs only then), then submit a new review.",
   "runtime-missing": "Read the detail: the reviewer's or the implementer's runtime was not recorded. Submit a new review.",
-  "runtime-policy": "A cross-runtime review is required (verify.cross_runtime or verify.require_solo_review). Submit with a reviewer whose runtime, and whose fallbacks, are none of the runtimes the run ran on.",
+  "runtime-policy": "Check review policy and eligibility with review.mjs candidates. If no authorized path exists, seek human review.",
   "retry-limit": "Review budget exhausted. Seek human review.",
   "verdict-changes_requested": "Fix what the review asked for in a follow-up run, then submit a new review.",
   "verdict-fail": "The review failed the change. Rework the task in a new run.",
@@ -1382,16 +1382,42 @@ const review = program
   );
 
 review
+  .command("resolve-policy <run>")
+  .description("Record the Host interpretation of unresolved Solo task snapshots without changing verification inputs")
+  .option("-p, --project <name>")
+  .requiredOption("--source <digest>")
+  .requiredOption("--decision <intent>")
+  .action(async (query: string, opts: { project?: string; source: string; decision: string }) => {
+    const pr = loadProject(opts.project);
+    const implRunId = runIdFor(pr, query);
+    const lease = acquireProjectLock(pr.paths.root, implRunId);
+    try {
+      const { policyFile } = await import("./solo-runtime-policy.js");
+      const input = { home: home(), project: pr.name, implRunId };
+      const c = collectFacts(input);
+      if (!c.state?.solo_agent || c.runtimePolicy?.intent !== "unknown" || c.runtimePolicy.source !== opts.source ||
+          !["required", "inherit"].includes(opts.decision)) throw Error("Stale, resolved or invalid Solo policy");
+      fs.writeFileSync(policyFile(c.runDir, opts.source), JSON.stringify({ source: opts.source, decision: opts.decision }), { flag: "wx", mode: 0o600 });
+      const policy = collectFacts(input).runtimePolicy;
+      if (policy?.intent !== opts.decision || policy.source !== opts.source) throw Error("Recheck policy after concurrent change");
+      console.log(JSON.stringify(policy));
+    } finally {
+      lease.release();
+    }
+  });
+
+review
   .command("submit <run>")
   .description("Review the committed head of a run with a committed result branch once, read-only, with a global-library or project agent.\n\n  - exits 0 when a verdict was recorded, whether it is pass, changes_requested or fail; the gate decides\n  - exits 1 when the review was refused, voided or failed: nothing is recorded\n  - exits 130 when cancelled")
   .requiredOption("--reviewer <agent>", "a global-library or project agent that reviews; the project's settings apply when it lists the agent")
   .option("-p, --project <name>")
-  .action(async (runQuery: string, opts: { reviewer: string; project?: string }) => {
+  .option("--supplement <source>", "authorize one cross-runtime review for a pass ID or skip:<binding>")
+  .action(async (runQuery: string, opts: { reviewer: string; project?: string; supplement?: string }) => {
     try {
       const pr = loadProject(opts.project);
       const implRunId = runIdFor(pr, runQuery);
       const prior = listRuns(pr, Infinity).find(r => r.state.run_id === implRunId);
-      if (prior?.state.solo_agent && pr.pipeline.enabled && (prior.state.review_reason === "call-failed" || prior.state.review === "pass" || (prior.state.review_rounds ?? 0) > 0)) {
+      if (!opts.supplement && prior?.state.solo_agent && pr.pipeline.enabled && (prior.state.review_reason === "call-failed" || prior.state.review === "pass" || (prior.state.review_rounds ?? 0) > 0)) {
         if (pipelineReviewPending(pr, prior.state, prior.dir)) fail(`Recover the independent review with consent: agent-lyceum resume ${implRunId} -p ${pr.name} without follow-up text.`);
         if (prior.state.review === "exhausted") fail("This delivery exhausted its review budget. Seek human review.");
         fail("This Solo pipeline has already ended its review. Check the gate and seek human review.");
@@ -1399,7 +1425,7 @@ review
       const cancel = cancelOnSignals();
       let r: Awaited<ReturnType<typeof submitReview>>;
       try {
-        r = await submitReview({ home: home(), project: pr.name, implRunId, reviewer: opts.reviewer, signal: cancel.signal });
+        r = await submitReview({ home: home(), project: pr.name, implRunId, reviewer: opts.reviewer, supplement: opts.supplement, signal: cancel.signal });
       } finally {
         cancel.dispose();
       }
@@ -1433,7 +1459,7 @@ review
         console.log(opts.json ? JSON.stringify({ ...res, required: false, report: c.facts.report }) : res.detail);
         return;
       }
-      if (opts.json) console.log(JSON.stringify(res.ok ? { ...res, acceptance: c.acceptance } : res));
+      if (opts.json) console.log(JSON.stringify({ ...res, review_policy: c.runtimePolicy, ...(res.ok ? { acceptance: c.acceptance } : {}) }));
       else if (res.ok) console.log(`ok: run ${implRunId} head ${res.entry.head} passed review ${res.entry.review_id} (reviewer runtime ${res.entry.reviewer_runtime})`);
       else {
         console.log(`reject ${res.reason}: ${res.detail}`);

@@ -138,6 +138,21 @@ async function pinReview(ctx, root) {
   return lines.join("\n") + text.slice(end);
 }
 
+// Only the outer Host chooses a policy. Keep legacy task bytes intact when
+// flags are absent. Core treats missing metadata as unresolved.
+const policyHeading = /^#{1,2}[ \t]+review policy[ \t]*$/im;
+function withReviewPolicy(input, opts, agent) {
+  const policy = opts["review-policy"];
+  const source = opts["policy-source"];
+  if (policy === undefined && source === undefined) return input;
+  if (!input || !agent || !["required", "inherit", "unknown"].includes(policy) ||
+      !source || /\s/u.test(source) || policyHeading.test(input.text))
+    refuse("task_incomplete", "Provide one Solo review policy and its source.");
+  const text = input.text + "\n## Review policy\ncross_runtime: " + policy + "\nsource: " + source + "\n";
+  if (Buffer.byteLength(text) > TASK_MAX) refuse("task_incomplete", "Task with policy exceeds the size limit.");
+  return { ...input, text, content: Buffer.from(text), policy, source };
+}
+
 async function hostTask(input, file, ctx, place, members, agent) {
   try {
     // A plain legacy task needs no contract module. On resume the saved
@@ -146,6 +161,8 @@ async function hostTask(input, file, ctx, place, members, agent) {
     if (!previous && !input?.text.includes("##")) return input;
     const { readHostIntent } = await import("./intent-source.mjs");
     const root = input ? readHostIntent(input.text, previous) : previous;
+    if (input?.policy && (root ? !root.authority.sources.some(s => s.id === input.source) : input.source !== "task"))
+      refuse("task_incomplete", "Unknown review policy source.");
     if (!root) return input;
     // Match IntentSession.resolve for a fresh Solo wake with no scheduler.
     // On resume only Core knows the saved workflow and its active stage.
@@ -190,7 +207,11 @@ async function hostTask(input, file, ctx, place, members, agent) {
     if (ctx.run_id && !previous) throw Error("Missing prior intent");
     checkPrivate(JSON.stringify(root.authority));
     checkPrivate(root.text);
-    const text = await pinReview(ctx, root);
+    let text = await pinReview(ctx, root);
+    if (agent && !policyHeading.test(text)) {
+      // A missing Host decision is explicit even when the caller omitted the flags.
+      text = withReviewPolicy({ text }, { "review-policy": "unknown", "policy-source": root.authority.sources[0].id }, agent).text;
+    }
     const content = Buffer.from(text);
     if (content.length > TASK_MAX) throw Error("Task too large");
     return { text, content, readOnly: root.authority.readOnly };
@@ -477,14 +498,20 @@ async function run(ctx, opts) {
   const input = readTask(opts["task-file"]);
   if (opts.team && opts.agent) refuse("usage", "--team and --agent exclude each other.");
   const place = await resolveProject(ctx, opts.project);
-  const { members, lead, solo_default } = await readMembers(ctx);
+  const { members, lead, solo_default, review, solo_cross_runtime_required } = await readMembers(ctx);
   const candidates = members.map((m) => ({ agent: m.name, runtime: m.runtime }));
   if (opts.agent !== undefined && !members.some((m) => m.name === opts.agent)) refuse("agent_not_found", `"${opts.agent}" is not a member of project ${ctx.project}.`, { candidates });
   const agent = opts.team ? undefined : (opts.agent ?? solo_default ?? undefined);
   if (agent === undefined && !opts["allow-team"]) {
     refuse("team_consent_required", `Project ${ctx.project} would start its Team (${members.length} members), which costs much more than one agent.`, { candidates, next: ["Ask the user: one member (--agent <name>) or the whole Team (--allow-team)."] });
   }
-  const task = await hostTask(input, opts["task-file"], ctx, place, members, agent);
+  const task = await hostTask(withReviewPolicy(input, opts, agent), opts["task-file"], ctx, place, members, agent);
+  if (agent && review.solo_pipeline && review.reviewer &&
+      (opts["review-policy"] === "required" || solo_cross_runtime_required)) {
+    const reviewer = members.find(m => m.name === review.reviewer);
+    if (reviewer && reviewer.runtime === members.find(m => m.name === agent)?.runtime)
+      refuse("config_invalid", "The selected Solo writer and pipeline reviewer share a runtime. Cross-runtime review is required.");
+  }
   const who = agent === undefined ? ["--team"] : ["--agent", agent]; // always said out loud: a changed default cannot turn it into a Team
   const has = await requireOptions(ctx, "run", ["--project", "--task-file", "--name", who[0]]);
   const existing = await listRuns(ctx);
@@ -546,7 +573,7 @@ async function resume(ctx, opts) {
   if (!before.solo_agent && !opts["allow-team"]) refuse("team_consent_required", "This resumes the Team. Get consent before passing --allow-team.");
   const has = await requireOptions(ctx, "resume", ["--project", "--task-file"]);
   const { members, lead } = await readMembers(ctx);
-  follow = await hostTask(follow, opts["task-file"], ctx, place, members, before.solo_agent);
+  follow = await hostTask(withReviewPolicy(follow, opts, before.solo_agent), opts["task-file"], ctx, place, members, before.solo_agent);
   const warnings = [...place.warnings, ...(follow ? sectionWarnings(follow.text) : []), ...(await checkReady(ctx, members, before.solo_agent))];
 
   // The CLI takes a follow-up only for a finished run: an unfinished one is continued first, on its own.
@@ -667,8 +694,8 @@ const flag = { type: "boolean" };
 const waiting = { "wait-ms": text, "poll-ms": text };
 if (isMain(import.meta.url)) {
   await main("launch", {
-    run: { options: { "task-file": text, agent: text, team: flag, "allow-team": flag, "new-run": flag, ...waiting }, action: run },
-    resume: { options: { run: text, "approve-dependencies": text, "allow-team": flag, "task-file": text, "confirm-recover": flag, "local-receipt": text, "selection-evidence": text, "new-run": flag, ...waiting }, action: resume },
+    run: { options: { "task-file": text, "review-policy": text, "policy-source": text, agent: text, team: flag, "allow-team": flag, "new-run": flag, ...waiting }, action: run },
+    resume: { options: { run: text, "approve-dependencies": text, "allow-team": flag, "task-file": text, "review-policy": text, "policy-source": text, "confirm-recover": flag, "local-receipt": text, "selection-evidence": text, "new-run": flag, ...waiting }, action: resume },
     match: { options: { run: text, query: text, "query-file": text }, action: match },
     reconcile: { options: { name: text }, action: reconcile },
     source: { options: { issue: text }, local: true, action: source },

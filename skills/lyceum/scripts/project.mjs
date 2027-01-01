@@ -217,7 +217,7 @@ export async function readMembers(ctx) {
       (review.reviewer !== null && (typeof review.reviewer !== "string" || !review.reviewer.trim()))) {
     refuse("config_invalid", "Check the resolved review settings.");
   }
-  return { members, lead, solo_default: solo, review };
+  return { members, lead, solo_default: solo, review, solo_cross_runtime_required: values["solo.cross_runtime_required"] };
 }
 
 /** Check the setup without starting an agent. `agent`: a Solo run needs only that member's runtime. */

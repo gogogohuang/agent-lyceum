@@ -63,17 +63,22 @@ it.each([
   expect(gate().ok).toBe(false);
 });
 
-it("supersedes a pass even when the new reply reuses the previous evidence", async () => {
+it("preserves an eligible pass and rejects replayed evidence on the next head", async () => {
   fx = makeReviewFixture();
   const first = await submit();
   if (!first.ok) throw Error(first.detail);
   expect(gate().ok).toBe(true);
   expect(await submit(() => first.text)).toMatchObject({
+    ok: false, reason: "invalid-evidence", detail: expect.stringContaining("already"),
+  });
+  expect(gate().ok).toBe(true);
+  fx.fix("src/web/a.txt", "another change");
+  expect(await submit(s => s.replace(/"review_id":"[^"]+"/, '"review_id":"' + first.entry.review_id + '"'))).toMatchObject({
     ok: false,
     reason: "invalid-evidence",
     detail: expect.stringContaining("review_id"),
   });
-  expect(gate()).toMatchObject({ ok: false, reason: "invalid-evidence" });
+  expect(gate()).toMatchObject({ ok: false, reason: "wrong-version" });
   expect(readLedger(fx.ledger).entries).toHaveLength(1);
 });
 

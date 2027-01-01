@@ -681,3 +681,26 @@ it("forwards the exact approval only on confirmed paused Solo resume", () => {
   const [call] = box.starts();
   expect(call![call!.indexOf("--approve-dependencies") + 1]).toBe(args[3]);
 });
+
+it.each(["required", "inherit", "unknown"])("persists the Host decision %s with the Solo request", intent => {
+  const r = run(["--agent", "dev", "--task-file", task(), "--review-policy", intent, "--policy-source", "task"]);
+  expect(r.json.ok, r.stdout).toBe(true);
+  expect(box.runs()[0]!.received).toContain("## Review policy\ncross_runtime: " + intent + "\nsource: task");
+});
+
+it("binds a user follow-up to the same Solo run and rejects a missing source", () => {
+  box.addRun({ run_id: RUN_A, name: "login-1", state: "ended", end_reason: "done", outcome: "completed", ended_at: "2026-12-01T01:00:00Z" });
+  const args = ["--run", RUN_A, "--task-file", task(), "--review-policy", "required"];
+  expect(resume(args).json.error?.code).toBe("task_incomplete");
+  expect(resume([...args, "--policy-source", "absent"]).json.error?.code).toBe("task_incomplete");
+  const r = resume([...args, "--policy-source", "task"]);
+  expect(r.json, r.stdout).toMatchObject({ ok: true, run_id: RUN_A, data: { followup_delivered: true } });
+  expect(box.runs()[0]!.followup).toContain("## Review policy\ncross_runtime: required\nsource: task");
+});
+
+it("refuses a known Solo runtime conflict before launch", () => {
+  box.configure({ values: { ...TEAM, "solo.pipeline.enabled": true, "solo.pipeline.reviewer": "qa", "verify.cross_runtime": false } });
+  const r = run(["--agent", "lead", "--task-file", task(), "--review-policy", "required", "--policy-source", "task"]);
+  expect(r.json.error?.code).toBe("config_invalid");
+  expect(box.starts()).toEqual([]);
+});

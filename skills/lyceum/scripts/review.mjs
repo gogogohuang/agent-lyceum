@@ -8,11 +8,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { invocation } from "./cli-bootstrap.mjs";
-import { call, inProject, isObject, lastLines, needFlags, parse, Refusal, withCli } from "./status.mjs";
+import { call, inProject, isObject, lastLines, needFlags, parse, Refusal, unresolvedPolicy, withCli } from "./status.mjs";
 import { parseArgs } from "node:util";
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
-const OPS = ["candidates", "submit"];
+const OPS = ["candidates", "submit", "resolve-policy"];
 const PERSON = "A person reviews the delivery and decides.";
 const FOLLOW_UP = "Send what has to change as a follow-up to the same run (references/resume.md); a new commit can be reviewed again.";
 
@@ -133,13 +133,13 @@ async function readReviewers(ctx, run, lead) {
   if (resolved.project !== ctx.project || doctor.project !== ctx.project) throw unreadable("The reviewer project");
   const policy = resolved.values[run.solo_agent ? "solo.pipeline.enabled" : "verify.cross_runtime"];
   const crossPolicy = resolved.values["verify.cross_runtime"];
-  const requiresCross = crossPolicy === true && resolved.sources?.["verify.cross_runtime"]?.default !== true;
+  const requiresCross = run.review_policy?.required === true || (crossPolicy === true && resolved.sources?.["verify.cross_runtime"]?.default !== true);
   if (typeof crossPolicy !== "boolean") throw unreadable("The cross-runtime review policy");
 
   const wakes = Array.isArray(run.wakes) ? run.wakes : [];
   const workers = new Set([run.solo_agent ?? lead, ...wakes.map((w) => roleOf(w.agent))].filter(Boolean));
   const writers = wakes.filter(w => w.ok === true && !w.read_only);
-  const wrote = writingRuntimes(writers, run.run_id, wakeMetrics(ctx));
+  const wrote = run.review_policy?.writers ?? writingRuntimes(writers, run.run_id, wakeMetrics(ctx));
   const known = wrote.length > 0 && wrote.every(rt => ["claude-code", "codex", "cursor"].includes(rt));
   const runtimes = known ? [...new Set(wrote)].sort() : [];
   const pipelineReviewer = message("team", /^The solo pipeline reviews each delivery with (\S+) after the run/)?.[1] ?? null;
@@ -151,7 +151,7 @@ async function readReviewers(ctx, run, lead) {
     if (!agent) continue;
     const runtime = resolved.values[key] ?? null;
     const cross = runtime !== null && runtimes.length > 0 && !runtimes.includes(runtime);
-    const why = workers.has(agent) ? "worked_on_run" : !runtime ? "no_runtime" : !installed.has(runtime) ? "runtime_missing" : policy === undefined ? "policy_unknown" : (run.solo_agent || requiresCross) && !known ? "runtime_unknown" : requiresCross && !cross ? "same_runtime" : undefined;
+    const why = workers.has(agent) ? "worked_on_run" : !runtime ? "no_runtime" : !installed.has(runtime) ? "runtime_missing" : policy === undefined || unresolvedPolicy(run) ? "policy_unknown" : (run.solo_agent || requiresCross) && !known ? "runtime_unknown" : requiresCross && !cross ? "same_runtime" : undefined;
     if (why) excluded.push({ agent, runtime, why });
     else available.push({ agent, runtime, cross_runtime: cross });
   }
@@ -166,17 +166,23 @@ async function readReviewers(ctx, run, lead) {
 /** Gate reasons that one review of the current commit can settle. */
 const REVIEWABLE = ["no-entry", "wrong-version"];
 
+function runtimeSkip(run) {
+  return run.solo_agent && run.review === "skipped" && run.review_policy?.runtime_skip;
+}
+
 /** Why the run cannot be reviewed whatever the reviewer, from its report alone. */
 function runProblem(run) {
   if (run.state === "running") return new Refusal("run_active", "The run is still working; there is nothing finished to review.", ["Ask again later: status.mjs show --run " + run.run_id]);
   if (run.state === "waiting") return new Refusal("waiting_answer", "The run waits for the user's answers.", ["See references/recovery.md."]);
   if (run.state !== "ended") return unavailable("not_finished", `The run is ${run.state}, so it has no finished delivery.`, ["See references/recovery.md."]);
+  if (unresolvedPolicy(run)) return unavailable("policy_unknown", "Review the original request and confirmed decisions first.",
+    [run.review_policy?.intent === "unknown" ? "Use review.mjs resolve-policy with the current source digest." : "Check the CLI version and the task snapshots."]);
   if (run.review_recovery === "reconcile" && run.review === "skipped") return unavailable("pipeline_unfinished", "Revalidate the existing review without submitting again.", ["With consent use launch.mjs resume --confirm-recover without a follow-up on this run."]);
   if (run.review_retryable === true && run.review === "skipped" && run.review_failure === "busy") return unavailable("pipeline_unfinished", "The reviewer was busy before this round started.", [`After release and consent use launch.mjs resume --run ${run.run_id} --confirm-recover without a task file. Recheck the gate.`]);
   if (run.review_recovery_blocked && run.review === "skipped") return unavailable("pipeline_reviewed", run.review_recovery_blocked, [PERSON]);
   if (run.review_retryable === true && run.review === "skipped") return unavailable("pipeline_unfinished", "The runtime rejected the review before a verdict.", ["After restoring authentication or quota and obtaining consent, use launch.mjs resume --confirm-recover without a follow-up on this run."]);
-  if (run.review !== undefined) return unavailable("pipeline_reviewed", `The project's pipeline already ended its independent review of this delivery as "${run.review}". It is not submitted again.`, run.review === "pass" ? ["Check whether it still holds: status.mjs gate --run " + run.run_id] : [PERSON, FOLLOW_UP]);
-  if (run.needs_human_review) return unavailable("needs_human_review", "The run is flagged for a person's review; another model review does not replace that.", [PERSON]);
+  if (run.review !== undefined && !runtimeSkip(run) && !(run.review === "pass" && run.review_policy?.supplement)) return unavailable("pipeline_reviewed", `The project's pipeline already ended its independent review of this delivery as "${run.review}". It is not submitted again.`, run.review === "pass" ? ["Check whether it still holds: status.mjs gate --run " + run.run_id] : [PERSON, FOLLOW_UP]);
+  if (run.needs_human_review && !runtimeSkip(run)) return unavailable("needs_human_review", "The run is flagged for a person's review; another model review does not replace that.", [PERSON]);
   if (run.outcome !== "completed" && run.outcome !== "partial") return unavailable(`outcome_${run.outcome ?? "unknown"}`, `The run ended as ${run.outcome ?? "unknown"}, so there is no delivery to review.`, ["See references/recovery.md."]);
   if (run.delivery?.evidence?.review === "exhausted") return unavailable("budget_exhausted", "The review budget of this delivery is used up.", [PERSON]);
 }
@@ -191,7 +197,7 @@ function gateProblem(gate) {
 
 function pipelineProblem(run, who) {
   if (who.active) return new Refusal("run_active", "A process still works on this run (its pipeline may be reviewing it now).", ["Ask again later: status.mjs show --run " + run.run_id]);
-  if (run.solo_agent && (who.pipelineReviewer || who.policy === true)) return unavailable("pipeline_unfinished", `The project's pipeline reviews this delivery with ${who.pipelineReviewer ?? "its configured reviewer"} and has not recorded a result.`, ["With the user's consent, resume the run without a follow-up: the pipeline then finishes its own review."]);
+  if (!runtimeSkip(run) && !run.review_policy?.supplement && run.solo_agent && (who.pipelineReviewer || who.policy === true)) return unavailable("pipeline_unfinished", `The project's pipeline reviews this delivery with ${who.pipelineReviewer ?? "its configured reviewer"} and has not recorded a result.`, ["With the user's consent, resume the run without a follow-up: the pipeline then finishes its own review."]);
 }
 
 async function inspect(ctx, id) {
@@ -199,7 +205,8 @@ async function inspect(ctx, id) {
   const early = runProblem(run);
   if (early) return { run, lead, problem: early };
   const gate = await readGate(ctx, run.run_id);
-  const blocked = gateProblem(gate);
+  const supplement = run.solo_agent && run.review_policy?.required && run.review_policy.supplement;
+  const blocked = supplement && gate?.reason === "runtime-policy" ? undefined : gateProblem(gate);
   if (blocked) return { run, lead, gate, problem: blocked };
   const who = await readReviewers(ctx, run, lead);
   let problem = pipelineProblem(run, who);
@@ -213,7 +220,7 @@ async function inspect(ctx, id) {
     (d === undefined || (d.reason === "ready" && d.state === "deliverable" &&
       d.evidence?.verification === "passed" && d.evidence.review === "not_required"));
   const firstTeam = gate.reason === "no-entry" && !run.solo_agent && d?.reason !== "review_unavailable";
-  if (!problem && !pending && !firstSolo && !firstTeam) {
+  if (!problem && !supplement && !runtimeSkip(run) && !pending && !firstSolo && !firstTeam) {
     problem = unavailable("preflight_unknown", "The review budget or eligibility cannot be confirmed for this revision.", [PERSON]);
   }
   return { run, lead, gate, who, problem };
@@ -227,6 +234,7 @@ async function candidates(ctx, id) {
   if (!who.available.length) blockers.push({ reason: "no_independent_reviewer", detail: `No agent of the project can review this run independently (it ran on ${who.runtimes.join(", ") || "an unknown runtime"}).`, next: ["Add an agent on another runtime to the project.", PERSON] });
   return {
     submittable: blockers.length === 0,
+    review_policy: s.run.review_policy,
     implementer_runtimes: who.runtimes,
     available: who.available,
     excluded: who.excluded,
@@ -259,18 +267,24 @@ async function submit(ctx, id, reviewer, authorized) {
     throw new Refusal("consent_required", `Submitting starts ${reviewer} on ${known.runtime} once, read-only. It reads the task and the committed change of run ${run.run_id}, sends them to that provider and uses its quota.`, ["Ask the user. After a yes, repeat the command with --authorized."], { candidates: who.available });
   }
 
-  const r = await submitOnce(ctx, ["review", "submit", run.run_id, "--reviewer", reviewer, ...inProject(ctx)]);
+  const supplement = run.review_policy?.supplement;
+  const skip = runtimeSkip(run);
+  const source = skip ? "skip:" + skip : supplement;
+  if (source) await needFlags(ctx, ["review", "submit"], ["--supplement"]);
+  const r = await submitOnce(ctx, ["review", "submit", run.run_id, "--reviewer", reviewer,
+    ...(source ? ["--supplement", source] : []), ...inProject(ctx)]);
   const started = /^Reviewing \S+ of run /m.test(r.stderr);
   if (r.code === 130) throw new Refusal("cancelled", "The review was cancelled; nothing was recorded.", ["Submit again only when the user asks for it."], { reviewer_started: started });
   if (r.code === null) throw new Refusal("launch_unknown", "The review process ended without an answer; a review may have been recorded.", ["Do not submit again yet. Check first: status.mjs gate --run " + run.run_id], { reviewer_started: started });
   if (r.code !== 0) {
     const reason = /^(retry-limit|no-verdict|no-findings|invalid-evidence|call-failed|inconsistent-verdict|voided|not-git|requirements-too-large|requirements-not-text|requirements-unreadable|no-run|not-committed|head-moved|verify-missing|verify-stale|runtime-policy|ledger-corrupt|reviewer-unknown|reviewer-is-implementer): /m.exec(r.stderr)?.[1] ?? "refused";
-    throw unavailable(reason, "Review failed (" + reason + ").", ["Check status.mjs gate --run " + run.run_id + " before considering another authorized review."], { reviewer_started: started });
+    throw unavailable(reason, "Review failed (" + reason + ").", reason === "runtime-policy" ? [PERSON] : ["Check status.mjs gate --run " + run.run_id + " before considering another authorized review."], { reviewer_started: started });
   }
   const field = (name) => new RegExp(`^${name}: (.+)$`, "m").exec(r.stdout)?.[1] ?? null;
   const gate = await readGate(ctx, run.run_id);
   return {
     submitted: true,
+    ...(skip ? { resumes_skip: skip } : supplement ? { supplements: supplement } : {}),
     review: { verdict: field("verdict"), review_id: field("review_id"), runtime: field("runtime"), reviewer },
     // The verdict alone decides nothing.
     gate: gate ? gateView(gate) : { passed: false, reason: "gate-unreadable", detail: "The review was recorded, but the gate gave no answer that can be used. Ask it again: status.mjs gate --run " + run.run_id },
@@ -282,7 +296,7 @@ async function submit(ctx, id, reviewer, authorized) {
 function options(argv) {
   let parsed;
   try {
-    parsed = parseArgs({ args: argv, allowPositionals: true, options: { ...Object.fromEntries(["run", "reviewer", "project", "home", "cli-json"].map((k) => [k, { type: "string" }])), authorized: { type: "boolean" } } });
+    parsed = parseArgs({ args: argv, allowPositionals: true, options: { ...Object.fromEntries(["run", "reviewer", "project", "home", "cli-json", "source", "decision"].map((k) => [k, { type: "string" }])), authorized: { type: "boolean" } } });
   } catch {
     throw usage("Check the option names and values.");
   }
@@ -296,6 +310,18 @@ function options(argv) {
 
 const { code, out } = await withCli("review", OPS, process.argv.slice(2), options, async (ctx, { op, values }) => {
   await needFlags(ctx, ["status"], ["--json", "--task-id"]);
+  if (op === "resolve-policy") {
+    if (!["required", "inherit"].includes(values.decision) || !/^[a-f0-9]{64}$/.test(values.source ?? "")) throw usage("Supply --decision required|inherit and --source <digest>.");
+    if (!values.authorized) throw new Refusal("consent_required", "Confirm the historical policy before recording it.", [PERSON]);
+    const { run } = await readRun(ctx, values.run);
+    if (!run.solo_agent || run.review_policy?.intent !== "unknown" || run.review_policy.source !== values.source)
+      throw unavailable("policy_changed", "Only the current unresolved policy may be recorded.", [PERSON]);
+    await needFlags(ctx, ["review", "resolve-policy"], ["--source", "--decision"]);
+    const result = await submitOnce(ctx, ["review", "resolve-policy", run.run_id, "--decision", values.decision, "--source", values.source, ...inProject(ctx)]);
+    const policy = parse(result.stdout);
+    if (result.code !== 0 || policy?.intent !== values.decision || policy.source !== values.source) throw unreadable("Updated review policy");
+    return { review_policy: policy };
+  }
   await needFlags(ctx, ["review", "gate"], ["--json"]);
   await needFlags(ctx, ["review", "submit"], ["--reviewer"]);
   await needFlags(ctx, ["doctor"], ["--resolved", "--json"]);

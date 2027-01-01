@@ -1083,7 +1083,7 @@ it.each(["receipt", "unknown", "external", "timeout"])(
 );
 
 async function timeoutFixture(mode: "cache" | "outside" | "fake" | "external" | "unknown" | "failing") {
-  const { options, task } = fixture();
+  const { options, task } = fixture(document() + "\n## Review policy\ncross_runtime: inherit\nsource: s");
   const { registerReviewer } = await import("./helpers.js");
   registerReviewer(env, "other-reviewer");
   env.editProjectYaml(s => s.replace("  fe-member:\n", "  fe-member:\n    runtime: codex\n") +
@@ -1204,7 +1204,7 @@ it.each(["inventory", "evidence"])("#575 restores #557 with changed %s", async m
   auth.sources.unshift(auth.sources.splice(1,1)[0]);
   lines[2] = JSON.stringify(root);
   lines[4] = JSON.stringify(auth);
-  const { options, task } = fixture(lines.join("\n"));
+  const { options, task } = fixture(lines.join("\n") + "\n## Review policy\ncross_runtime: inherit\nsource: url");
   script.method = "mixed";
   const { registerReviewer } = await import("./helpers.js");
   registerReviewer(env, "other-reviewer");

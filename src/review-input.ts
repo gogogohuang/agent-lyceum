@@ -68,8 +68,8 @@ function gitShow(repoDir: string, head: string, file: string, budget: number, us
   }
 }
 
-/** Task, follow-ups (run dir files, by filename) and the repo instruction files as committed at head. */
-export function collectRequirements(runDir: string, repoDir: string, head: string): { parts: RequirementPart[]; totalBytes: number } {
+/** Task and follow-ups in filename order. */
+export function taskParts(runDir: string): RequirementPart[] {
   const parts: RequirementPart[] = [{ label: "task", bytes: fs.readFileSync(path.join(runDir, "task.md")) }];
   const fdir = path.join(runDir, "followups");
   if (fs.existsSync(fdir)) {
@@ -77,6 +77,11 @@ export function collectRequirements(runDir: string, repoDir: string, head: strin
       parts.push({ label: `followup:${name}`, bytes: fs.readFileSync(path.join(fdir, name)) });
     }
   }
+  return parts;
+}
+
+export function collectRequirements(runDir: string, repoDir: string, head: string): { parts: RequirementPart[]; totalBytes: number } {
+  const parts = taskParts(runDir);
   for (const f of REPO_FILES) {
     const used = parts.reduce((n, p) => n + p.bytes.length, 0);
     if (used > REQUIREMENTS_LIMIT) throw new RequirementsTooLarge(used);

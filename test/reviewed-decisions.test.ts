@@ -44,7 +44,7 @@ it("tidies a reviewed partial Solo delivery before and after clear, with dedupli
   const runId = "solo-287";
   const runDir = path.join(project.paths.runs, runId);
   const summary = await runTeam({
-    project, runDir, task: prepareTask({ text: "Implement the change", cwd: env.repo, runDir }), log: () => {},
+    project, runDir, task: prepareTask({ text: "Implement the change\n## Review policy\ncross_runtime: inherit\nsource: task", cwd: env.repo, runDir }), log: () => {},
     invoker: async (i) => {
       write(path.join(i.workspace!.dir, "changed.txt"), "changed\n");
       write(path.join(outboxDir(i.project, i.agent.name), "done.md"),
@@ -154,7 +154,11 @@ it.each(["unreviewed", "rejected", "new head", "moved branch", "changed task", "
   const project = env.project();
   write(path.join(fx.runDir, "result.md"), `# Delivery\n\n**Outcome:** partial\n\n## Decisions\n${decisions}\n`);
   if (reason !== "unreviewed") expect(await submit(fx.runId)).toMatchObject({ ok: true });
-  if (reason === "rejected") expect(await submit(fx.runId, "changes_requested")).toMatchObject({ ok: true });
+  if (reason === "rejected") {
+    // The older pass must not promote decisions after the next verified revision is rejected.
+    const head = fx.fix("later.txt", "follow-up\n");
+    expect(await submit(fx.runId, "changes_requested")).toMatchObject({ ok: true, entry: { head, verdict: "changes_requested" } });
+  }
   if (reason === "new head") fx.fix("later.txt", "follow-up\n");
   if (reason === "moved branch") fx.commitOnBranch("later.txt", "branch moved\n");
   if (reason === "changed task") fs.appendFileSync(path.join(fx.runDir, "task.md"), "Another requirement.\n");

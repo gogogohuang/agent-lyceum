@@ -1,6 +1,10 @@
+import fs from "node:fs";
+import path from "node:path";
+import { readRegularFileNoFollow } from "./fs-util.js";
+import { evaluateReviewGate } from "./delivery-gate.js";
 import { matchesBusyHistory } from "./review-quota.js";
 import type { CollectedFacts } from "./review-facts.js";
-import { attemptsFor, deliveryEntries } from "./review-ledger.js";
+import { matchesRuntimeSkip, attemptsFor, deliveryEntries } from "./review-ledger.js";
 import type { SubmitRefusal } from "./review-submit.js";
 import { workflowReview } from "./solo-evidence-proof.js";
 
@@ -39,7 +43,10 @@ export function reviewPreflight(c: CollectedFacts, run: NonNullable<CollectedFac
   }
   let workflow: ReturnType<typeof workflowReview>;
   try {
-    workflow = workflowReview(c.runDir, c.state, head, c.projectDir, current);
+    const previous = current.at(-1);
+    const supplement = solo && previous?.head === head && previous.verdict === "pass" && c.policy.crossRuntimeRequired &&
+      c.implRuntimes.includes(previous.reviewer_runtime);
+    workflow = workflowReview(c.runDir, c.state, head, c.projectDir, supplement ? current.slice(0, -1) : current);
   } catch (error) {
     return no("verify-stale", String((error as Error)?.message ?? error).split("\n")[0] ?? "");
   }
@@ -47,7 +54,45 @@ export function reviewPreflight(c: CollectedFacts, run: NonNullable<CollectedFac
     return no("verify-stale", "This head was rejected. Fix the change and verify a new head before review.");
   }
   if ((solo || c.policy.crossRuntimeRequired) && !c.implRuntime) {
-    return no("runtime-policy", `Review requires known implementation runtimes, but run ${run.id} recorded no successful writing wake, so its runtimes are unknown.`);
+    return no("runtime-policy", `Review requires known implementation runtimes, but run ${run.id} has missing or conflicting writing runtime evidence.`);
   }
+  if (c.facts.unknownPolicy) return no("runtime-policy", "Unknown Solo review policy. Resolve the original request before review.");
   return { ok: true, head, base, changesRequested, workflow };
+}
+
+/** Only waive the runtime comparison to establish that every other gate rule holds. */
+export function supplementFor(c: CollectedFacts): string | undefined {
+  const { state, facts } = c;
+  const solo = facts.solo;
+  if (!solo || !state || state.end_reason !== "done" || state.needs_human_review ||
+      (state.review !== undefined && state.review !== "pass") || !facts.run || !c.target ||
+      (state.outcome !== "completed" && state.outcome !== "partial") || !facts.crossRuntimeRequired) return;
+  const gate = evaluateReviewGate(facts);
+  if (gate.ok || gate.reason !== "runtime-policy") return;
+  const other = evaluateReviewGate({ ...facts, crossRuntimeRequired: false });
+  if (!other.ok || other.entry.v !== 2 || other.entry.supplements) return;
+  const rows = deliveryEntries(facts.ledger.entries, state.run_id, solo.delivery);
+  if (rows.some(row => row.head === c.head && row.verdict !== "pass") ||
+      (state.review_rounds ?? 0) >= solo.retryLimit ||
+      !reviewPreflight(c, facts.run, "review ledger").ok) return;
+  return other.entry.review_id;
+}
+
+/** The pipeline refused the configured reviewer before invoking it. No verdict exists for this head. */
+export function runtimeSkipFor(c: CollectedFacts): string | undefined {
+  const { state, facts } = c;
+  if (!state?.runtime_skip || !facts.run || !facts.solo || !c.implRuntime ||
+      state.skill_issue || !c.target || !reviewPreflight(c, facts.run, "review ledger").ok) return;
+  const gate = evaluateReviewGate(facts);
+  if (gate.ok || (gate.reason !== "no-entry" && gate.reason !== "wrong-version")) return;
+  const prior = deliveryEntries(facts.ledger.entries, state.run_id, facts.solo.delivery);
+  const collision = facts.crossRuntimeRequired && matchesRuntimeSkip(state, c.implRuntime, prior);
+  if (!collision && (!c.runtimePolicy?.source || !matchesRuntimeSkip(state, c.implRuntime, prior, c.runtimePolicy.source))) return;
+  // Pre-call refusal never creates an attempt. A later attempt, even without
+  // a verdict, must not be overwritten by this authorization.
+  const previous = facts.ledger.entries.filter(e => e.impl_run_id === state.run_id).at(-1);
+  const marker = path.join(c.runDir, "review-attempt");
+  if (previous ? readRegularFileNoFollow(marker)?.toString() !== previous.review_id
+    : fs.lstatSync(marker, { throwIfNoEntry: false })) return;
+  return state.runtime_skip;
 }

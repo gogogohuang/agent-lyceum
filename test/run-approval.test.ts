@@ -63,7 +63,7 @@ it("keeps A through HEAD advancement during verification, review, status and res
   const a = project();
   const base = head();
   const runDir = path.join(a.paths.runs, "old");
-  const task = prepareTask({ cwd: repo, runDir, text: "Add a file" });
+  const task = prepareTask({ cwd: repo, runDir, text: "Add a file\n## Review policy\ncross_runtime: inherit\nsource: task" });
   let calls = 0;
   const invoker: Invoker = async i => {
     if (++calls > 2) throw Error("unexpected retry");
@@ -94,7 +94,7 @@ it("keeps A through HEAD advancement during verification, review, status and res
   check();
   register(b);
   const resume = check();
-  await runTeam({ project: project(), runDir, invoker, resume, followup: { text: "Update the file" }, log: () => {} });
+  await runTeam({ project: project(), runDir, invoker, resume, followup: { text: "Update the file\n## Review policy\ncross_runtime: inherit\nsource: task" }, log: () => {} });
   const final = check();
   expect(fs.readFileSync(path.join(root, "tests"), "utf8")).toBe("A\nA\n");
   const branch = "refs/heads/" + final.result_branch!.branch;

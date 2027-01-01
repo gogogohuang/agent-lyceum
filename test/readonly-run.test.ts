@@ -1,3 +1,4 @@
+import * as worktree from "../src/worktree.js";
 import { buildRunReport } from "../src/status.js";
 import { collectFacts, gateWithFacts } from "../src/review-facts.js";
 import { runAccess } from "../src/readonly-run.js";
@@ -28,7 +29,7 @@ function task() {
   return ["# Review", "## Intent", JSON.stringify(intent), "## Intent Authority", JSON.stringify(authority)].join("\n");
 }
 
-it.each(["borrowed", "borrowed-new", "borrowed-edit", "pass", "changes_requested", "drift", "dirty", "ignored", "unresolved", "frontmatter"])("AC1 AC2 AC5 SAFE2-6 Skill to Core PR %s", async mode => {
+it.each(["snapshot-gap", "borrowed", "borrowed-new", "borrowed-edit", "pass", "changes_requested", "drift", "dirty", "ignored", "unresolved", "frontmatter"])("AC1 AC2 AC5 SAFE2-6 Skill to Core PR %s", async mode => {
   const box = sandbox({ values: { "team.lead": "fe-member", "agents.fe-member.runtime": "claude-code" } });
   const env = makeEnv();
   try {
@@ -61,14 +62,16 @@ it.each(["borrowed", "borrowed-new", "borrowed-edit", "pass", "changes_requested
     const received = String(box.runs()[0]!.received);
     const text = mode === "frontmatter" ? received.split("## Intent")[0]! : received;
     env.editProjectYaml(y => y + "\nverify:\n  max_rejections: 0\n  commands: [{name: test, run: 'exit 1'}]\n");
+    if (mode === "snapshot-gap") env.editProjectYaml(y => y + "\nsolo: {pipeline: {enabled: true, reviewer: qa-member}}\n");
     const project = env.project();
     const runDir = path.join(project.paths.runs, "pr");
     let calls = 0;
     let workspace = "";
-    await runTeam({ project, runDir, soloAgent: "fe-member", plan: planWorkspace(project),
+    const dispatch = runTeam({ project, runDir, soloAgent: "fe-member", plan: planWorkspace(project),
       task: prepareTask({ text, cwd: env.root, runDir }), log: () => {},
       invoker: async input => {
         calls++;
+        if (mode === "snapshot-gap") vi.spyOn(worktree, "workingTreeHash").mockRejectedValueOnce(Error("snapshot failed"));
         workspace = input.workspace?.root ?? input.project.dir;
         if (mode === "borrowed-edit") write(path.join(workspace, "dist/existing"), "updated");
         if (mode === "borrowed-new") write(path.join(workspace, "dist/new"), "x");
@@ -81,7 +84,18 @@ it.each(["borrowed", "borrowed-new", "borrowed-edit", "pass", "changes_requested
           `---\ntype: done\nsubject: review\noutcome: completed\nreview_head: ${head}\nverdict: ${verdict}\n---\n## Result\n${verdict}\n## Files\nNone\n## Verification\nNot run\n## Decisions\nNone\n## Not done\nNone\n`);
         return { ok: true, text: "", exitCode: 0, timedOut: false };
       } });
+    if (mode === "snapshot-gap") {
+      try {
+        await expect(dispatch).rejects.toThrow(/Workspace snapshot unavailable/);
+        expect(loadRunState(runDir).wakes).toMatchObject([{ ok: false, read_only: true }]);
+      } finally {
+        vi.restoreAllMocks();
+      }
+      return;
+    }
+    await dispatch;
     const state = loadRunState(runDir);
+    if (mode === "dirty") expect(state.wakes[0]?.read_only).toBe(true);
     if (mode.startsWith("borrowed")) {
       expect(workspace).toBe(project.dir);
       expect(state.ignored_baseline).toMatch(/^[a-f0-9]{64}$/);

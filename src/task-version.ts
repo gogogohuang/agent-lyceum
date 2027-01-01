@@ -38,7 +38,7 @@ const headings: Record<string, string> = {
   "來源": "sources", "source": "sources", "acceptance": "acceptance criteria",
 };
 
-function sections(text: string) {
+export function taskSections(text: string, { omitFences = false } = {}) {
   const result = new Map<string, string[]>();
   let lines: string[] = [];
   result.set("", lines);
@@ -47,6 +47,7 @@ function sections(text: string) {
     const mark = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
     if (!fence && mark) fence = mark;
     else if (fence && mark?.startsWith(fence) && line.trim() === mark) fence = "";
+    if (omitFences && (fence || mark)) continue;
     const title = !fence && /^ {0,3}#{1,2}\s+(.+?)\s*#*\s*$/.exec(line)?.[1]?.toLowerCase();
     if (title) {
       const key = Object.hasOwn(headings, title) ? headings[title]! : title;
@@ -66,7 +67,7 @@ type Host = { intent: IntentContract; authority: IntentAuthority };
 const { readHostIntent }: { readHostIntent(text: string, previous?: Host): Host | null } = intentSource;
 
 function parseDocument(text: string, source: string, host?: Host) {
-  const parts = sections(text.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, ""));
+  const parts = taskSections(text.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, ""));
   const body = (name: string) => parts.get(name)?.join("\n").trim();
   const items = (name: string) => parts.get(name)?.map(item).filter(Boolean);
   const raw = body("intent");

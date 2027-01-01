@@ -1,7 +1,7 @@
 import { currentPlan, type Plan } from "./solo-plan.js";
 import { quotaReviewAction, reviewRecovery } from "./review-quota.js";
 import { collectFacts } from "./review-facts.js";
-import { reviewPreflight } from "./review-preflight.js";
+import { reviewPreflight, runtimeSkipFor, supplementFor } from "./review-preflight.js";
 import { ledgerPath } from "./review-ledger.js";
 import { pauseRequested } from "./run-pause.js";
 import { sessionHistory } from "./session-history.js";
@@ -232,6 +232,7 @@ export interface RunReport {
   review?: "pass" | "exhausted" | "fail" | "skipped";
   /** For display: a Solo run that is `partial` only because of its cross-runtime review. `outcome` keeps what was recorded. */
   review_status?: SoloReviewStatus;
+  review_policy?: NonNullable<ReturnType<typeof collectFacts>["runtimePolicy"]> & { writers: string[]; runtime_skip?: string; supplement?: string };
   pr_number?: string;
   verification?: string;
   started_at: string;
@@ -440,7 +441,17 @@ export function buildRunReport(run: { dir: string; state: RunState }, project?: 
   if (lastVerify) lastVerifyOf.set(report, lastVerify); // human output only: `status --json` stays as it was
   const override = activeRoundOverride(s);
   if (override) roundOverrideOf.set(report, override);
+  if (detail && !opts.summary && project && s.solo_agent && s.end_reason) {
+    try {
+      const c = collectFacts({ home: project.home, project: project.name, implRunId: s.run_id });
+      if (c.runtimePolicy) report.review_policy = { ...c.runtimePolicy, writers: c.implRuntimes, runtime_skip: runtimeSkipFor(c), supplement: supplementFor(c) };
+    } catch { /* An unreadable ledger also blocks delivery below. */ }
+  }
   if (project) report.delivery = opts.summary?.delivery ?? (opts.collect ?? deliveryCollector(project))(report, s);
+  if (s.runtime_skip && report.review === "skipped" && report.delivery?.evidence.gate === "passed") {
+    report.review = "pass";
+    delete report.needs_human_review;
+  }
   return report;
 }
 
@@ -593,6 +604,8 @@ export function buildStatusReport(base: ResolvedProject, runId?: string, now = D
   };
   belowCeiling.set(out, below);
   const needReview = listRuns(base, Infinity)
+    .filter(r => !r.state.runtime_skip ||
+      (r.state.run_id === report?.run_id ? report : buildRunReport(r, base, { detail: false })).review !== "pass")
     .filter((r) => awaitsReview({ state: r.state.end_reason && r.state.end_reason !== "waiting" ? "ended" : "running", review: r.state.review, needs_human_review: r.state.needs_human_review }))
     .map((r) => ({ run_id: r.state.run_id, review: r.state.review ?? "needs_human_review", reason: pipelineReason(r.dir) }));
   if (needReview.length) reviewQueueOf.set(out, needReview);

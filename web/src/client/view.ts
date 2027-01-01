@@ -43,6 +43,7 @@ export function runLabel(run: Run): string {
 
 /** A task stays listed until it completed and, for a solo run, the review has no open question. */
 export function isOpen(run: Run): boolean {
+  if (run.delivery?.evidence?.gate === "rejected") return true;
   return !(run.state === "ended" && (run.outcome === "completed" || run.review_status === "passed")) || awaitsReview(run);
 }
 

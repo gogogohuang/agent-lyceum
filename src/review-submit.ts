@@ -1,3 +1,4 @@
+import { acquireProjectLock, type ProjectLease } from "./project-lock.js";
 import { planInstructions } from "./solo-plan.js";
 import { semanticSkills, skillDelivery } from "./semantic-session.js";
 import { openIntent } from "./intent-session.js";
@@ -29,13 +30,13 @@ import { observe } from "./recovery-wake.js";
 import { realInvoker, type Invoker } from "./adapters/index.js";
 import { AgentBusyError, callAgent, resolveCallAgent } from "./call.js";
 import type { GateReason } from "./delivery-gate.js";
-import { collectFacts, type FactsProblem } from "./review-facts.js";
+import { collectFacts, gateWithFacts, type FactsProblem } from "./review-facts.js";
 import { atomicWrite, isRealDir } from "./fs-util.js";
 import { checkVerdict, countFindings, parseFindings } from "./review-findings.js";
 import { buildReviewPrompt, diffOrUndefined } from "./review-input.js";
-import { BUSY_DETAIL } from "./review-quota.js";
-import { reviewPreflight } from "./review-preflight.js";
-import { appendEntry, attemptsFor, deliveryEntries, LedgerCorruptError, type LedgerEntry, ledgerPath, LedgerEntrySchema, readLedger, ReviewLimitError } from "./review-ledger.js";
+import { BUSY_DETAIL, reviewerSettings } from "./review-quota.js";
+import { reviewPreflight, runtimeSkipFor, supplementFor } from "./review-preflight.js";
+import { skipBinding, appendEntry, attemptsFor, deliveryEntries, LedgerCorruptError, type LedgerEntry, ledgerPath, LedgerEntrySchema, readLedger, ReviewLimitError } from "./review-ledger.js";
 
 /** Why a review is not sent (spec 35 G-02, G-03, G-08, G-09, G-10): the reviewer is never called. */
 export type SubmitRefusal =
@@ -46,9 +47,11 @@ export type SubmitRefusal =
 
 export type SubmitResult =
   | { ok: true; entry: LedgerEntry; text: string }
-  | { ok: false; reason: SubmitRefusal | "invalid-evidence" | "call-failed" | "no-verdict" | "no-findings" | "inconsistent-verdict" | "voided" | "cancelled"; detail: string; busy?: boolean; skillIssue?: string };
+  | { ok: false; reason: SubmitRefusal | "invalid-evidence" | "call-failed" | "no-verdict" | "no-findings" | "inconsistent-verdict" | "voided" | "cancelled"; detail: string; busy?: boolean; runtimeSkip?: string; skillIssue?: string };
 
 export interface SubmitOptions {
+  /** Authorized source: a previous pass ID or skip:<digest> for a pre-call refusal. */
+  supplement?: string;
   /** Only the locked pipeline can resume a proven pre-call conflict. */
   busyRetry?: boolean;
   home: string;
@@ -124,7 +127,9 @@ async function invokeReview(o: SubmitOptions, plan?: PlanInput): Promise<SubmitR
   const no = (reason: Extract<SubmitResult, { ok: false }>["reason"], detail: string): SubmitResult => ({ ok: false, reason, detail, ...(skillIssue ? { skillIssue } : {}) });
 
   let reviewerRuntime: string;
+  let settings: string | undefined;
   try {
+    if (o.supplement) settings = reviewerSettings(o.home, o.project, o.reviewer).digest;
     reviewerRuntime = resolveCallAgent(o.home, o.reviewer, o.project).runtime ?? ""; // resolveCallAgent throws when it has none
   } catch (e) {
     return no("reviewer-unknown", `${(e as Error).message} Pick a reviewer from the global library or the project with --reviewer.`);
@@ -136,17 +141,39 @@ async function invokeReview(o: SubmitOptions, plan?: PlanInput): Promise<SubmitR
   if (c.implAgents.includes(o.reviewer)) {
     return no("reviewer-is-implementer", `${o.reviewer} worked on run ${run.id} (its agents: ${c.implAgents.join(", ")}), so its review would not be independent. Pick a reviewer that did not work on the run.`);
   }
+  if (plan && c.facts.unknownPolicy) return no("runtime-policy", "Unknown Solo review policy.");
   if (plan && (!c.target || !c.base || run.branchTip !== c.head || c.facts.ledger.corrupt ||
       c.facts.solo?.error || c.facts.solo?.reviewId !== plan.reviewId))
     return no("invalid-evidence", "Plan review target changed");
   const ready = plan ? { ok: true as const, head: c.head!, base: c.base!, changesRequested: 2, workflow: undefined }
     : reviewPreflight(c, run, ledgerPath(o.home, o.project), o.busyRetry);
-  if (!ready.ok) return no(ready.reason, ready.detail);
+  if (!ready.ok) {
+    if (ready.reason === "runtime-policy" && c.runtimePolicy?.intent === "unknown" && c.state && c.implRuntime) {
+      const prior = deliveryEntries(c.facts.ledger.entries, run.id, c.facts.solo?.delivery);
+      return { ...ready, runtimeSkip: skipBinding(c.state, c.implRuntime, prior, c.runtimePolicy.source) };
+    }
+    return no(ready.reason, ready.detail);
+  }
   const { head, base, changesRequested, workflow } = ready;
   const solo = c.facts.solo;
+  if (!plan && solo && gateWithFacts(c).ok)
+    return no("invalid-evidence", "This delivery already has a valid independent pass.");
+  const retrySkip = o.supplement?.startsWith("skip:");
+  const sourceFor = (facts: ReturnType<typeof collectFacts>) => {
+    const skip = runtimeSkipFor(facts);
+    return skip ? "skip:" + skip : supplementFor(facts);
+  };
+  const source = plan ? undefined : sourceFor(c);
+  if (!plan && (o.supplement !== undefined || (solo && (c.state?.review === "pass" || c.state?.review_reason === "runtime-policy" || c.state?.runtime_skip)) || source)) {
+    if (!o.supplement || o.supplement !== source)
+      return no("invalid-evidence", "A current same-runtime pass or bound runtime-policy refusal and matching authorization are required.");
+  }
   const structured = Boolean(solo || o.structured);
   if (c.policy.crossRuntimeRequired && c.implRuntimes.includes(reviewerRuntime)) {
-    return no("runtime-policy", `A cross-runtime review is required (verify.cross_runtime or verify.require_solo_review); run ${run.id} ran on ${c.implRuntime} and ${o.reviewer} is configured on ${reviewerRuntime}. Pick a reviewer on another runtime.`);
+    const detail = `A cross-runtime review is required by the effective policy; run ${run.id} ran on ${c.implRuntime} and ${o.reviewer} is configured on ${reviewerRuntime}. Pick a reviewer on another runtime.`;
+    const prior = deliveryEntries(c.facts.ledger.entries, run.id, solo?.delivery);
+    return { ok: false, reason: "runtime-policy", detail,
+      runtimeSkip: solo && c.state && c.implRuntime ? skipBinding(c.state, c.implRuntime, prior) : undefined };
   }
 
   const requirements = c.requirements;
@@ -168,8 +195,13 @@ async function invokeReview(o: SubmitOptions, plan?: PlanInput): Promise<SubmitR
   // Outside the agent-lyceum home on purpose: a call refuses a directory inside the home (it could reach other agents' files).
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "agent-lyceum-review-"));
   const checkout = path.join(isolated ? fs.realpathSync(scratch) : scratch, "checkout");
+  let lease: ProjectLease | undefined;
   try {
     const config = resolveProject(o.home, o.project);
+    if (o.supplement) {
+      lease = acquireProjectLock(config.paths.root, run.id);
+      if (sourceFor(collectFacts(o)) !== o.supplement) return no("voided", "Supplement superseded before dispatch");
+    }
     const bound = bindRunProject(c.state?.solo_agent ? soloProject(config, c.state.solo_agent) : config, c.runDir, "run");
     const loadIntent = () => openIntent(bound, c.state?.reopened?.length ?? 0);
     const session = loadIntent();
@@ -179,7 +211,7 @@ async function invokeReview(o: SubmitOptions, plan?: PlanInput): Promise<SubmitR
     };
     if (solo || session) {
       if (!/^[\w-][\w.-]*$/.test(reviewId) || c.facts.ledger.entries.some(e => e.review_id === reviewId)) return no("voided", "invalid or reused review ID");
-      if (solo && !plan) atomicWrite(path.join(c.runDir, "review-attempt"), reviewId);
+      if (solo && !plan && !o.supplement) atomicWrite(path.join(c.runDir, "review-attempt"), reviewId);
     }
     git(repo, ["worktree", "add", "--detach", "--quiet", checkout, head]);
     const refsBefore = refMap(repo);
@@ -331,7 +363,7 @@ async function invokeReview(o: SubmitOptions, plan?: PlanInput): Promise<SubmitR
     if (problems.length) return no("voided", `This review does not count, because the checkout or the repository was not left as it was: ${problems.join("; ")}.`);
 
     if (!r.ok && excluded.size) {
-      return no("runtime-policy", `Review call failed (${r.error ?? "unknown error"}). Skipped reviewer fallback on implementation runtime ${[...excluded].join(", ")}. Retry with an independent reviewer.`);
+      return no("runtime-policy", `Review call failed (${r.error ?? "unknown error"}). Skipped reviewer fallback on implementation runtime ${[...excluded].join(", ")}. Seek human review.`);
     }
     if (!r.ok) return no("call-failed", `The review call failed: ${r.error ?? "unknown error"}. Nothing was recorded; submit again.`);
     if (session) {
@@ -367,7 +399,7 @@ async function invokeReview(o: SubmitOptions, plan?: PlanInput): Promise<SubmitR
     }
     if (!r.used) return no("call-failed", "The call did not say which runtime answered. Nothing was recorded.");
     if (c.policy.crossRuntimeRequired && c.implRuntimes.includes(r.used.runtime)) {
-      return no("runtime-policy", `The review was answered on ${r.used.runtime} after a fallback, one of the runtimes run ${run.id} ran on (${c.implRuntime}); a cross-runtime review is required, so nothing was recorded. Submit again when another runtime can answer, or pick a reviewer whose fallbacks avoid them.`);
+      return no("runtime-policy", `The review was answered on ${r.used.runtime} after a fallback, one of the runtimes run ${run.id} ran on (${c.implRuntime}); a cross-runtime review is required, so nothing was recorded. Seek human review.`);
     }
 
     if (c.target) {
@@ -375,7 +407,8 @@ async function invokeReview(o: SubmitOptions, plan?: PlanInput): Promise<SubmitR
       if (error) return no("invalid-evidence", error);
       const fresh = collectFacts(o);
       if (c.response && (!seen || fresh.response !== c.response)) return no("invalid-evidence", "Response missing or changed during review");
-      const currentWorkflow = workflowReview(c.runDir, fresh.state, head, repo, deliveryEntries(fresh.facts.ledger.entries,run.id,solo?.delivery));
+      const prior = deliveryEntries(fresh.facts.ledger.entries, run.id, solo?.delivery);
+      const currentWorkflow = workflowReview(c.runDir, fresh.state, head, repo, o.supplement && !retrySkip ? prior.slice(0, -1) : prior);
       if (workflow && "code" in workflow && (!seen || fresh.facts.ledger.corrupt)) return no("invalid-evidence", "Missing code review prompt or corrupt ledger");
       if (workflow && !seen) return no("invalid-evidence", "Reviewer did not receive the frozen report");
       if (workflow && "code" in workflow && (!currentWorkflow || !("code" in currentWorkflow) ||
@@ -383,9 +416,13 @@ async function invokeReview(o: SubmitOptions, plan?: PlanInput): Promise<SubmitR
       if (currentWorkflow?.prompt !== workflow?.prompt) return no("voided", "Workflow snapshot changed");
       const issue = currentWorkflow?.check(r.text, verdict);
       if (issue) return no("invalid-evidence", issue);
-      if (fresh.implAgents.includes(o.reviewer) || (fresh.policy.crossRuntimeRequired && fresh.implRuntimes.includes(r.used.runtime)) ||
+      if (o.supplement && (sourceFor(fresh) !== o.supplement ||
+          reviewerSettings(o.home, o.project, o.reviewer).digest !== settings))
+        return no("voided", "Supplement source or reviewer configuration changed during review");
+      if (JSON.stringify(c.runtimePolicy) !== JSON.stringify(fresh.runtimePolicy) || fresh.implAgents.includes(o.reviewer) || (fresh.policy.crossRuntimeRequired && fresh.implRuntimes.includes(r.used.runtime)) ||
           JSON.stringify(fresh.target) !== JSON.stringify(c.target) || fresh.implRuntime !== c.implRuntime ||
-          fresh.facts.solo?.delivery !== solo?.delivery || fresh.base !== base || fresh.facts.run?.branchTip !== head || fs.readFileSync(path.join(c.runDir, "review-attempt"), "utf8") !== reviewId) {
+          fresh.facts.solo?.delivery !== solo?.delivery || fresh.base !== base || fresh.facts.run?.branchTip !== head ||
+          (!retrySkip && fs.readFileSync(path.join(c.runDir, "review-attempt"), "utf8") !== (o.supplement ?? reviewId))) {
         return no("voided", "Review superseded or verified target changed during review");
       }
     }
@@ -393,7 +430,7 @@ async function invokeReview(o: SubmitOptions, plan?: PlanInput): Promise<SubmitR
     // Count again just before writing: another submission may have landed meanwhile.
     const attemptNo = attemptsFor(readLedger(ledgerPath(o.home, o.project)).entries, run.id).total + 1;
     const replyBytes = Buffer.from(r.text, "utf8");
-    if (structured) {
+    const storeReply = () => {
       // The full reply is kept next to the run so a later fix round can read it back; the ledger holds only its digest.
       const reviewsDir = path.join(c.runDir, "reviews");
       try {
@@ -403,6 +440,10 @@ async function invokeReview(o: SubmitOptions, plan?: PlanInput): Promise<SubmitR
       }
       if (!isRealDir(reviewsDir)) return no("voided", `${reviewsDir} is not a real directory (a symlink or a file), so the reply was not stored and nothing was recorded. Remove it, then submit again.`);
       atomicWrite(path.join(reviewsDir, `${reviewId}.md`), replyBytes);
+    };
+    if (structured && !o.supplement) {
+      const refusal = storeReply();
+      if (refusal) return refusal;
     }
     const entry: LedgerEntry = LedgerEntrySchema.parse({
       v: structured ? 2 : 1,
@@ -414,6 +455,8 @@ async function invokeReview(o: SubmitOptions, plan?: PlanInput): Promise<SubmitR
       input_digest: digest,
       verify_head: c.verifyHead,
       ...(c.target ? { evidence: { tree: c.target.tree, verify_digest: c.target.verify_digest, verify_index: c.target.verify_index, read_only: true, ...(workflow ? ("code" in workflow ? { code: workflow.code } : { report: workflow.receipt }) : {}) } } : {}),
+      ...(c.runtimePolicy ? { runtime_policy: c.runtimePolicy } : {}),
+      ...(retrySkip ? { resumes_skip: c.state?.runtime_skip } : o.supplement ? { supplements: o.supplement } : {}),
       impl_runtime: c.implRuntime ?? "",
       ...(solo && c.implRuntimes.includes(r.used.runtime) ? { reviewer_agent: o.reviewer } : {}),
       reviewer_runtime: r.used.runtime,
@@ -426,7 +469,12 @@ async function invokeReview(o: SubmitOptions, plan?: PlanInput): Promise<SubmitR
         : {}),
       ...(r.usage ? { usage: { ...r.usage } } : {}),
     });
-    appendEntry(ledgerPath(o.home, o.project), entry, solo?.retryLimit, solo && c.state?.verify_done ? c.runDir : undefined);
+    appendEntry(ledgerPath(o.home, o.project), entry, solo?.retryLimit, solo && c.state?.verify_done ? c.runDir : undefined,
+      o.supplement ? () => {
+        if (lease?.lost || sourceFor(collectFacts(o)) !== o.supplement) throw new ReviewLimitError("Supplement no longer eligible");
+        if (storeReply()) throw new Error("Invalid review reply directory");
+        atomicWrite(path.join(c.runDir, "review-attempt"), reviewId);
+      } : undefined);
     if (pending && pending.runtime === r.used.runtime) {
       try { closeIntentCall(c.runDir, pending); }
       catch { say("warn   missing review intent receipt"); }
@@ -443,6 +491,7 @@ async function invokeReview(o: SubmitOptions, plan?: PlanInput): Promise<SubmitR
     return no("call-failed", `The review could not be completed: ${firstLine(e)}. Nothing was recorded; submit again.`);
   } finally {
     // A checkout the reviewer deleted, or one never made, is not removable: prune below drops its registration.
+    lease?.release();
     if (fs.existsSync(checkout)) {
       try {
         git(repo, ["worktree", "remove", "--force", "--force", checkout]);

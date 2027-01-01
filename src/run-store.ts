@@ -52,6 +52,9 @@ export interface SentTopic {
 }
 
 export interface ActiveWake {
+  /** Actual Solo attempt, retained if resume converts it to an interrupted wake. */
+  runtime?: Runtime;
+  read_only?: true;
   round: number;
   since: string;
   handling: WakeTopic[];
@@ -180,10 +183,13 @@ export interface RunState {
   skill_delivery_issues?: Record<string, string>;
   /** Why `review` is `skipped` (spec 36 D-11). Absent otherwise and on older runs. */
   review_reason?: string;
+  runtime_skip?: string;
   solo_plans?: Plan[];
   review_rounds?: number;
   workflow?: WorkflowState;
   verify_done?: z.infer<typeof EvidenceMarker>;
+  solo_project_cross?: true;
+  solo_task_cross?: true;
   solo_pin?: { runtime: Runtime; model?: string; effort?: Effort };
   /** Original task followed by distinct explicit requests. Absent on legacy runs. */
   deliveries?: string[];
@@ -384,10 +390,13 @@ const WireState = z
     selection_block: z.string().regex(/^[123]:[a-f0-9]{64}$/).optional(),
     skill_delivery_issues: z.record(z.string(), z.string()).optional(),
     review_reason: z.string().optional(),
+    runtime_skip: z.string().regex(/^[a-f0-9]{64}$/).optional(),
     solo_plans: z.array(PlanRecord).optional(),
     review_rounds: z.number().int().nonnegative().optional(),
     workflow: WorkflowState.optional(),
     verify_done: EvidenceMarker.optional(),
+    solo_project_cross: z.literal(true).optional(),
+    solo_task_cross: z.literal(true).optional(),
     solo_pin: z.object({ runtime: z.enum(RUNTIMES), model: z.string().optional(), effort: z.enum(EFFORTS).optional() }).optional(),
     deliveries: z.array(z.string().regex(/^[a-f0-9]{64}$/)).min(1).optional(),
     verify: z.array(z.any()).optional(),

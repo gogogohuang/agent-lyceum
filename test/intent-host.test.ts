@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { taskPolicy } from "../src/solo-runtime-policy.js";
 import { parseTaskVersion, readTaskVersion } from "../src/task-version.js";
 import { parseTaskIntent } from "../src/intent-contract.js";
 import { RUN_A, sandbox, skill, TEAM, type Sandbox } from "./fixtures/lyceum-skill/launch/harness.js";
@@ -41,6 +42,8 @@ it("sends normalized explicit rules through launch into the TS contract without 
   expect(parsed).toMatchObject({ kind: "root", intent: { request, allow: ["Makefile", "Dockerfile", "測試/建置"],
     exclude: ["test/**"], contract: { deny: ["write-test"], units: [f.unit, { phase: "check", action: "verify", pathIds: [] }] } } });
   expect(text).toContain(JSON.stringify(f.authority));
+  expect(text).toContain("## Review policy\ncross_runtime: unknown\nsource: s");
+  expect(taskPolicy(text)).toBe("unknown");
 });
 
 it.each([
@@ -301,4 +304,16 @@ it("#575 requires an issue snapshot for a URL-only request and preserves confirm
   }
   expect(send(f.task()).ok).toBe(true);
   expect(box.runs()[0]!.received).toContain(JSON.stringify(f.authority));
+});
+
+it("validates the Host policy source and preserves original authority", () => {
+  const f = fixture();
+  const launch = (source: string) => box.sh("launch", ["run", "--task-file", box.file("input.md", f.task()),
+    "--review-policy", "required", "--policy-source", source, "--poll-ms", "50", "--wait-ms", "4000"]).json;
+  expect(launch("unknown-source").error?.code).toBe("task_incomplete");
+  expect(box.starts()).toEqual([]);
+  expect(launch("s").ok).toBe(true);
+  const sent = String(box.runs()[0]!.received);
+  expect(taskPolicy(sent)).toBe("required");
+  expect(parseTaskIntent(sent, f.authority).kind).toBe("root");
 });

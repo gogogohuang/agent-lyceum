@@ -193,6 +193,8 @@ it.each([0, 1])("charges review framing once with a %i-byte shortfall", async sh
   expect(first.framingBytes).toBeGreaterThan(0);
   const limit = first.included.reduce((n: number, item: { bytes: number }) => n + item.bytes, first.framingBytes);
   fs.appendFileSync(path.join(project(), "project.yaml"), `  max_optional_bytes: ${limit - shortfall}\n`);
+  // A valid pass cannot be submitted twice. Keep the same UI scope for the budget check.
+  fx.fix("src/web/a.txt", "a\nupdated\n");
   const prompt = await review("bounded");
   expect(prompt).toContain("checklist-ui");
   expect(prompt.includes("lesson-ui")).toBe(!shortfall);
@@ -214,7 +216,7 @@ it("loads an authorized review skill on Solo review without a Persona mapping", 
 
 function noteFixture() {
   fx = makeReviewFixture({ task: "Add the caption tests" });
-  write(path.join(fx.runDir, "followups", "1.md"), "# Delivery note\n## Goal\nThis is a response-only follow-up. Explain caption in your result reply.\n## Scope\nNo file changes.");
+  write(path.join(fx.runDir, "followups", "1.md"), "# Delivery note\n## Goal\nThis is a response-only follow-up. Explain caption in your result reply.\n## Scope\nNo file changes.\n## Review policy\ncross_runtime: inherit\nsource: task");
   fx.setState(s => { s.reopened = [{ at: new Date().toISOString() }]; });
   fx.fix("src/web/a.txt", "a\nfeature\nagain\n");
   write(path.join(fx.runDir, "done-1.md"), "Previous private output");

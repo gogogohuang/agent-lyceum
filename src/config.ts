@@ -97,6 +97,7 @@ export interface ResolvedAgent {
 }
 
 export interface ResolvedProject {
+  crossRuntimeSetting?: boolean;
   home: string;
   name: string;
   /** The repo agents work in. */
@@ -525,6 +526,7 @@ export function resolveProjectFrom(home: string, name: string, g: ReturnType<typ
     modelTiersFrom,
     ...(g.tidy || p.tidy ? { tidy: { ...stripUndef(g.tidy ?? {}), ...stripUndef(p.tidy ?? {}) } } : {}),
     ...(verify ? { verify } : {}),
+    ...(p.verify?.cross_runtime !== undefined ? { crossRuntimeSetting: p.verify.cross_runtime } : {}),
     ...(p.screenshots !== undefined ? { screenshots: p.screenshots } : {}),
     ...(p.domains ? { domains: p.domains } : {}),
     defaultSoloAgent: p.solo?.default_agent,
@@ -658,6 +660,7 @@ export function resolveProjectWithSources(home: string, name: string): { project
   for (const key of ["solo.default_agent", "solo.pipeline.enabled"]) sources[key] = { default: true };
   if (raw.screenshots !== undefined) sources.screenshots = { file: projectFile, key: "screenshots" };
   sources["verify.cross_runtime"] = raw.verify?.cross_runtime === undefined ? { default: true } : { file: projectFile, key: "verify.cross_runtime" };
+  sources["solo.cross_runtime_required"] = sources["verify.cross_runtime"]!;
   const anyFallback = Object.values(project.agents).some((a) => a.fallback.length > 0);
   for (const k of Object.keys(DISPATCHER_DEFAULTS) as (keyof DispatcherSettings)[]) {
     if (k === "fallback_cooldown_sec" && !anyFallback) continue;
@@ -716,7 +719,8 @@ export function flattenResolved(project: ResolvedProject): Record<string, unknow
   v["solo.pipeline.enabled"] = project.pipeline.enabled;
   if (project.pipeline.reviewer) v["solo.pipeline.reviewer"] = project.pipeline.reviewer;
   if (project.screenshots !== undefined) v.screenshots = project.screenshots;
-  v["verify.cross_runtime"] = project.verify?.cross_runtime ?? false;
+  v["verify.cross_runtime"] = project.crossRuntimeSetting ?? true;
+  v["solo.cross_runtime_required"] = project.crossRuntimeSetting === true;
   const anyFallback = Object.values(project.agents).some((a) => a.fallback.length > 0);
   for (const rt of RUNTIMES) if (project.modelTiers[rt]) v[`model_tiers.${rt}`] = project.modelTiers[rt];
   if (project.runWakeTimeoutSec !== project.dispatcher.wake_timeout_sec) {

@@ -44,6 +44,9 @@ workflow: ${reviewed ? "feature" : "investigate"}
 verify_done: {version: 1, kind: ${reviewed ? "implementation" : "investigation"}, scope: [src], ${reviewed ? `checks: [unit], risks: [api], fixtures: [probes:${pin}]` : "checks: [], risks: [], fixtures: []"}}
 ---
 Inspect source
+## Review policy
+cross_runtime: inherit
+source: task
 ## Acceptance criteria
 - AC-01 Read | {"path":"src/a","start":1,"end":1,"expected":"${expected}"}
 `;
@@ -113,7 +116,7 @@ ${JSON.stringify(configured ? [row, { nonce: row.nonce, id: "unit", method: "com
         return { ok: true, text, exitCode: 0, timedOut: false };
       } }),
     });
-    return { dir: realpathSync(runDir), task, sha, phases, review, cleanup: () => env.cleanup() };
+    return { env, dir: realpathSync(runDir), task, sha, phases, review, cleanup: () => env.cleanup() };
   } catch (error) {
     env.cleanup();
     throw error;
