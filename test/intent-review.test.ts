@@ -20,7 +20,7 @@ afterEach(() => {
   fx?.env.cleanup();
   vi.unstubAllEnvs();
 });
-function setup(deny: string[] = ["write-test"]) {
+function setup(deny: string[] = ["write-test"], inlinePolicy = true) {
   const request = "更新src/web/a.txt。implementation regression-test";
   const limits = { revision: 1, deny, readOnly: false };
   const source = { id: "ticket", version: "v7" };
@@ -59,7 +59,7 @@ function setup(deny: string[] = ["write-test"]) {
   };
   const task = [
     request,
-    "## Review policy", "cross_runtime: inherit", "source: ticket",
+    ...(inlinePolicy ? ["## Review policy", "cross_runtime: inherit", "source: ticket"] : []),
     "## Intent",
     JSON.stringify(intent),
     "## Intent Authority",
@@ -69,7 +69,7 @@ function setup(deny: string[] = ["write-test"]) {
       sources: [{ ...source, text: request }],
     }),
   ].join("\n");
-  fx = makeReviewFixture({ task, rawPolicy: true });
+  fx = makeReviewFixture({ task });
   vi.stubEnv("HOME", fx.env.root);
   vi.stubEnv("CODEX_HOME", undefined);
   vi.stubEnv("CLAUDE_CONFIG_DIR", undefined);
@@ -88,7 +88,7 @@ function setup(deny: string[] = ["write-test"]) {
       say: () => {},
       idGen: () => "rev-1",
     });
-  return { submit, session };
+  return { submit, session, task };
 }
 const answer: Invoker = async (i) => {
   i.observePrompt?.(i.systemPrompt, i.userPrompt);
@@ -195,4 +195,14 @@ it("distinguishes a final insufficient selection from no_match", async () => {
   const call = vi.fn(answer);
   expect(await submit(call)).toMatchObject({ ok: false, skillIssue: "未載入 Skill（必要 Skill 不足）" });
   expect(call).not.toHaveBeenCalled();
+});
+
+it("preserves the original structured task through review selection without an inline policy", async () => {
+  script.fault = "insufficient";
+  const { submit, task } = setup([], false);
+  expect(fs.readFileSync(path.join(fx.runDir, "task.md"))).toEqual(Buffer.from(task));
+  const call = vi.fn(answer);
+  expect(await submit(call)).toMatchObject({ ok: false, skillIssue: "未載入 Skill（必要 Skill 不足）" });
+  expect(call).not.toHaveBeenCalled();
+  expect(fs.existsSync(fx.ledger)).toBe(false);
 });

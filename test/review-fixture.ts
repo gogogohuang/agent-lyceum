@@ -1,5 +1,7 @@
 import { digestOf } from "../src/review-evidence.js";
-import { collectRequirements, inputDigest } from "../src/review-input.js";
+import { collectRequirements, inputDigest, taskParts } from "../src/review-input.js";
+import { policyFile } from "../src/solo-runtime-policy.js";
+import { taskSections } from "../src/task-version.js";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -82,8 +84,16 @@ export function makeReviewFixture(o: FixtureOptions = {}): ReviewFixture {
   const runDir = path.join(env.home, "projects", "demo", "runs", RUN_ID);
   fs.mkdirSync(runDir, { recursive: true });
   const task = o.task ?? "Add the feature line to a.txt.\n";
-  const policy = o.teamRun || o.rawPolicy ? "" : "\n## Review policy\ncross_runtime: inherit\nsource: task\n";
+  const sections = o.teamRun || o.rawPolicy ? undefined : taskSections(task);
+  const defaultPolicy = sections && !sections.has("review policy");
+  const structured = sections?.has("intent");
+  const policy = defaultPolicy && !structured ? "\n## Review policy\ncross_runtime: inherit\nsource: task\n" : "";
   fs.writeFileSync(path.join(runDir, "task.md"), task + policy);
+  if (defaultPolicy && structured) {
+    // openIntent checks the original document. Bind the fixture decision separately.
+    const source = inputDigest(taskParts(runDir));
+    fs.writeFileSync(policyFile(runDir, source), JSON.stringify({ source, decision: "inherit" }), { flag: "wx" });
+  }
   const snapshot = (rev: string) => o.teamRun ? {} : {
     head: rev, input_digest: inputDigest(collectRequirements(runDir, env.repo, rev).parts),
     commands_digest: digestOf(env.project().verify?.commands ?? []),
