@@ -62,11 +62,14 @@ export interface SelectionRetry {
   directives?: Map<string, string | undefined>;
 }
 
+// Keep this the same as bodyOf in runtime-skills.ts, which decides whether a text is already in the prompt.
+const bodyOf = (text: string) => text.trim().replace(/^---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/, "").trim();
+
 // What decides whether one chosen Skill loads. Undefined when it cannot be compared in full.
 function repairEvidence(header: ResolvedSkill, dependencies: boolean, injected: readonly string[]) {
   const read = readRegularFileCappedNoFollow(header.file, 1024 * 1024, { singleLink: true });
   if (!read.ok) return [read.reason];
-  const body = read.buf.toString("utf8").trim().replace(/^---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/, "").trim();
+  const body = bodyOf(read.buf.toString("utf8"));
   const files: unknown[] = [];
   // Only a portable Skill is refused for its dependencies.
   const pending = dependencies ? [header.dir] : [];
@@ -88,7 +91,7 @@ function repairEvidence(header: ResolvedSkill, dependencies: boolean, injected: 
       }
     }
   } catch { return; }
-  return [read.size, sha256Of(read.buf.toString("latin1")), injected.some((text) => text.trim().endsWith(body)), files];
+  return [read.size, sha256Of(read.buf.toString("latin1")), !!body && injected.some((text) => bodyOf(text) === body), files];
 }
 
 export function prepareMethods(

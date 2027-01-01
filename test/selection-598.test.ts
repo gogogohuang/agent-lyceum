@@ -541,6 +541,27 @@ it("#598 rejudges when the text that displaced a required method changes", async
   expect((await select(item, judge("strict"), { previous: twice.block })).failure).toBeUndefined();
 });
 
+it("#598 compares injected text by its whole body, as the loader does", async () => {
+  const item = find("same-unit/without-skill");
+  hostSkill(".agents", "make", "Implement features here", "Work in small steps.");
+  const same = "---\nname: other\n---\nWork in small steps.";
+  const longer = "Additional guidance. Work in small steps.";
+  const first = await select(item, judge("strict"), { injected: [same, longer] });
+  expect(first.failure).toContain("implement / delivery");
+  expect(first.block).toBeTruthy();
+  // Another header, or blank lines around it, leaves the same body in the prompt.
+  for (const text of ["Work in small steps.", "\n---\nname: renamed\n---\n\nWork in small steps.\n"])
+    expect((await select(item, judge("strict"), { injected: [text], previous: first.block })).calls, text).toBe(0);
+  // Text that only ends with the body does not displace the method.
+  for (const text of [longer, "---\nname: other\n---\n" + longer]) {
+    expect((await select(item, judge("strict"), { injected: [text] })).failure, text).toBeUndefined();
+    const out = await select(item, judge("strict"), { injected: [text], previous: first.block });
+    expect(out.calls, text).toBeGreaterThan(0);
+    expect(out.failure, text).toBeUndefined();
+    expect(out.sources.map((s) => s.id), text).toContain("skill:make");
+  }
+});
+
 it("#598 judges again when the key cannot hold the position of the failed method", async () => {
   for (let i = 0; i < 128; i++) hostSkill(".agents", "rule-" + i, "house rules " + i, "one");
   hostSkill(".claude", "last", "mandatory method", "execute scripts/check");

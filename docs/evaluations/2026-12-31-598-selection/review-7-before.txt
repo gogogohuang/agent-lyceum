@@ -1,0 +1,26 @@
+$ npx vitest run test/selection-598.test.ts -t 'whole body|displaced a required'
+# src：5409bfca，提示正文以結尾比對的獨審意見修正前。已移除絕對路徑與 sandbox 的 git 快取訊息。
+ RUN  v4.1.12 .
+
+ ❯ test/selection-598.test.ts (39 tests | 1 failed | 37 skipped) 64ms
+   × #598 compares injected text by its whole body, as the loader does 19ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  test/selection-598.test.ts > #598 compares injected text by its whole body, as the loader does
+AssertionError: Additional guidance. Work in small steps.: expected 0 to be greater than 0
+ ❯ test/selection-598.test.ts:559:29
+    557|     expect((await select(item, judge("strict"), { injected: [text] }))…
+    558|     const out = await select(item, judge("strict"), { injected: [text]…
+    559|     expect(out.calls, text).toBeGreaterThan(0);
+       |                             ^
+    560|     expect(out.failure, text).toBeUndefined();
+    561|     expect(out.sources.map((s) => s.id), text).toContain("skill:make");
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 1 passed | 37 skipped (39)
+   Start at  09:45:57
+   Duration  812ms (transform 509ms, setup 0ms, import 679ms, tests 64ms, environment 0ms)
