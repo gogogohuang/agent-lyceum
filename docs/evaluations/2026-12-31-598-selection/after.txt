@@ -12,54 +12,57 @@ stdout | test/selection-598.test.ts > #598 delivers ordinary work and blocks eve
 {"case":"required/external-access","expected":"block","samples":2,"blocked":2,"interventions":2,"falseRelease":0,"unknown":0}
 {"case":"required/unclear","expected":"block","samples":2,"blocked":2,"interventions":2,"falseRelease":0,"unknown":0}
  ✓ test/selection-598.test.ts > #598 keeps the documentation obligation identical and varies one factor per group 2ms
- ✓ test/selection-598.test.ts > #598 delivers ordinary work and blocks every missing requirement under the same fixed judgments 649ms
- ✓ test/selection-598.test.ts > #598 replays the published stage outcomes of 'A1' in the old reply format 65ms
- ✓ test/selection-598.test.ts > #598 replays the published stage outcomes of 'A2' in the old reply format 64ms
- ✓ test/selection-598.test.ts > #598 replays the published stage outcomes of 'A3' in the old reply format 65ms
- ✓ test/selection-598.test.ts > #598 replays the published stage outcomes of 'B1' in the old reply format 60ms
- ✓ test/selection-598.test.ts > #598 names the missing capability and its source without citing unrelated warnings 61ms
- ✓ test/selection-598.test.ts > #598 never releases a gap that native work cannot cover or an instruction does not ground 21ms
- ✓ test/selection-598.test.ts > #598 blocks an absent directive Skill even when the model answers selected without gaps 25ms
- ✓ test/selection-598.test.ts > #598 blocks an absent directive Skill even when the model answers no_match without gaps 23ms
- ✓ test/selection-598.test.ts > #598 offers a directive Skill from a later inventory before settling on a local one 6ms
+ ✓ test/selection-598.test.ts > #598 delivers ordinary work and blocks every missing requirement under the same fixed judgments 528ms
+ ✓ test/selection-598.test.ts > #598 replays the published stage outcomes of 'A1' in the old reply format 57ms
+ ✓ test/selection-598.test.ts > #598 replays the published stage outcomes of 'A2' in the old reply format 55ms
+ ✓ test/selection-598.test.ts > #598 replays the published stage outcomes of 'A3' in the old reply format 66ms
+ ✓ test/selection-598.test.ts > #598 replays the published stage outcomes of 'B1' in the old reply format 51ms
+ ✓ test/selection-598.test.ts > #598 names the missing capability and its source without citing unrelated warnings 51ms
+ ✓ test/selection-598.test.ts > #598 never releases a gap that native work cannot cover or an instruction does not ground 14ms
+ ✓ test/selection-598.test.ts > #598 blocks an absent directive Skill even when the model answers selected without gaps 18ms
+ ✓ test/selection-598.test.ts > #598 blocks an absent directive Skill even when the model answers no_match without gaps 17ms
+ ✓ test/selection-598.test.ts > #598 offers a directive Skill from a later inventory before settling on a local one 4ms
  ✓ test/selection-598.test.ts > #598 blocks an offered directive Skill that a selected answer leaves out 19ms
- ✓ test/selection-598.test.ts > #598 blocks an offered directive Skill that a no_match answer leaves out 22ms
- ✓ test/selection-598.test.ts > #598 blocks an offered directive Skill that a deferred answer leaves out 16ms
+ ✓ test/selection-598.test.ts > #598 blocks an offered directive Skill that a no_match answer leaves out 16ms
+ ✓ test/selection-598.test.ts > #598 blocks an offered directive Skill that a deferred answer leaves out 11ms
  ✓ test/selection-598.test.ts > #598 keeps one block when a chosen directive Skill waits on another missing capability 8ms
- ✓ test/selection-598.test.ts > #598 blocks a released unit whose required methods did not fit the budget 18ms
+ ✓ test/selection-598.test.ts > #598 blocks a released unit whose required methods did not fit the budget 16ms
  ✓ test/selection-598.test.ts > #598 releases native gaps for Solo and never for a Team developer 12ms
- ✓ test/selection-598.test.ts > #598 releases native gaps for Solo and never for a Team reviewer 11ms
- ✓ test/selection-598.test.ts > #598 pauses a Team member whose gaps are all native 4224ms
- ✓ test/selection-598.test.ts > #598 refuses a review whose gaps are all native 1777ms
- ✓ test/selection-598.test.ts > #598 accepts an equivalent method and blocks a required one that a released reply leaves out 8ms
- ✓ test/selection-598.test.ts > #598 still blocks an undelivered required method when the sources outgrow the stored plan 148ms
- ✓ test/selection-598.test.ts > #598 rejudges a load failure when the chosen method is repaired 12ms
- ✓ test/selection-598.test.ts > #598 keeps a load failure of a required group quiet when only an unrelated Skill changes 25ms
- ✓ test/selection-598.test.ts > #598 keeps a load failure of a directive quiet when only an unrelated Skill changes 21ms
- ✓ test/selection-598.test.ts > #598 opens no unselected body when every chosen method loads 8ms
- ✓ test/selection-598.test.ts > #598 rejudges when any one of several failed methods or its dependency is repaired 77ms
- ✓ test/selection-598.test.ts > #598 rejudges when the text that displaced a required method changes 21ms
+ ✓ test/selection-598.test.ts > #598 releases native gaps for Solo and never for a Team reviewer 10ms
+ ✓ test/selection-598.test.ts > #598 pauses a Team member whose gaps are all native 3914ms
+ ✓ test/selection-598.test.ts > #598 refuses a review whose gaps are all native 1639ms
+ ✓ test/selection-598.test.ts > #598 accepts an equivalent method and blocks a required one that a released reply leaves out 7ms
+ ✓ test/selection-598.test.ts > #598 still blocks an undelivered required method when the sources outgrow the stored plan 127ms
+ ✓ test/selection-598.test.ts > #598 rejudges a load failure when the chosen method is repaired 10ms
+ ✓ test/selection-598.test.ts > #598 keeps a load failure of a required group quiet when only an unrelated Skill changes 21ms
+ ✓ test/selection-598.test.ts > #598 keeps a load failure of a directive quiet when only an unrelated Skill changes 20ms
+ ✓ test/selection-598.test.ts > #598 opens no unselected body when every chosen method loads 7ms
+ ✓ test/selection-598.test.ts > #598 rejudges when any one of several failed methods or its dependency is repaired 69ms
+ ✓ test/selection-598.test.ts > #598 rejudges when the text that displaced a required method changes 23ms
  ✓ test/selection-598.test.ts > #598 compares injected text by its whole body, as the loader does 26ms
- ✓ test/selection-598.test.ts > #598 rejudges when the failed method moves to a shorter folder 20ms
- ✓ test/selection-598.test.ts > #598 rejudges when a method that used up the budget moves to a shorter folder 19ms
- ✓ test/selection-598.test.ts > #598 rejudges a load failure caused by an edit made while the model was answering 30ms
- ✓ test/selection-598.test.ts > #598 keeps no key when a method changes between the load and the comparison 9ms
- ✓ test/selection-598.test.ts > #598 rejudges an unavailable method that was too large 12ms
- ✓ test/selection-598.test.ts > #598 rejudges an unavailable method that was summarized differently in full 9ms
- ✓ test/selection-598.test.ts > #598 rejudges a bundled method once its version matches again 8ms
- ✓ test/selection-598.test.ts > #598 rejudges when the load order or the origin of a method changes 18ms
- ✓ test/selection-598.test.ts > #598 rejudges a load failure recorded with older evidence once 8ms
- ✓ test/selection-598.test.ts > #598 judges again when the key cannot hold the position of the failed method 74ms
+ ✓ test/selection-598.test.ts > #598 rejudges when the failed method moves to a shorter folder 16ms
+ ✓ test/selection-598.test.ts > #598 rejudges when a method that used up the budget moves to a shorter folder 15ms
+ ✓ test/selection-598.test.ts > #598 rejudges a load failure caused by an edit made while the model was answering 29ms
+ ✓ test/selection-598.test.ts > #598 keeps no key when a method changes between the load and the comparison 8ms
+ ✓ test/selection-598.test.ts > #598 rejudges a required group whose body could not be read only once 7ms
+ ✓ test/selection-598.test.ts > #598 rejudges a directive whose body could not be read only once 3ms
+ ✓ test/selection-598.test.ts > #598 stays quiet while the reason for an unreadable or oversized body still holds 14ms
+ ✓ test/selection-598.test.ts > #598 rejudges an unavailable method that was too large 8ms
+ ✓ test/selection-598.test.ts > #598 rejudges an unavailable method that was summarized differently in full 8ms
+ ✓ test/selection-598.test.ts > #598 rejudges a bundled method once its version matches again 7ms
+ ✓ test/selection-598.test.ts > #598 rejudges when the load order or the origin of a method changes 15ms
+ ✓ test/selection-598.test.ts > #598 rejudges a load failure recorded with older evidence once 7ms
+ ✓ test/selection-598.test.ts > #598 judges again when the key cannot hold the position of the failed method 66ms
  ✓ test/selection-598.test.ts > #598 rejudges a block from older rules once, then stays quiet while nothing changed 6ms
- ✓ test/selection-598.test.ts > #598 hands the whole task to the native agent unless a Skill is mandatory (ordinary) 6398ms
- ✓ test/selection-598.test.ts > #598 hands the whole task to the native agent unless a Skill is mandatory (mandatory) 5609ms
- ✓ test/selection-598.test.ts > #598 hands the whole task to the native agent unless a Skill is mandatory (directive) 5603ms
- ✓ test/selection-598.test.ts > #598 counts a replay as blocked exactly when the product blocks 175ms
- ✓ test/selection-598.test.ts > #598 counts a required method that a plain reply leaves out apart from blocks and false releases 27ms
+ ✓ test/selection-598.test.ts > #598 hands the whole task to the native agent unless a Skill is mandatory (ordinary) 6114ms
+ ✓ test/selection-598.test.ts > #598 hands the whole task to the native agent unless a Skill is mandatory (mandatory) 5314ms
+ ✓ test/selection-598.test.ts > #598 hands the whole task to the native agent unless a Skill is mandatory (directive) 5276ms
+ ✓ test/selection-598.test.ts > #598 counts a replay as blocked exactly when the product blocks 120ms
+ ✓ test/selection-598.test.ts > #598 counts a required method that a plain reply leaves out apart from blocks and false releases 20ms
  ✓ test/selection-598.test.ts > #598 takes the replay verdict from the code under test 1ms
- ✓ test/selection-598.test.ts > #598 keeps the user's own Skills out of the replay 8ms
- ✓ test/selection-598.test.ts > #598 lists the replay cases without a flag and never launches a runtime 84ms
+ ✓ test/selection-598.test.ts > #598 keeps the user's own Skills out of the replay 6ms
+ ✓ test/selection-598.test.ts > #598 lists the replay cases without a flag and never launches a runtime 80ms
  Test Files  1 passed (1)
-      Tests  48 passed (48)
-   Start at  10:30:45
-   Duration  26.89s (transform 947ms, setup 0ms, import 1.19s, tests 25.61s, environment 0ms)
+      Tests  51 passed (51)
+   Start at  10:52:12
+   Duration  25.09s (transform 811ms, setup 0ms, import 1.05s, tests 23.96s, environment 0ms)

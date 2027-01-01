@@ -629,6 +629,65 @@ it("#598 keeps no key when a method changes between the load and the comparison"
   expect(again.failure).toBeUndefined();
 });
 
+// Fails the first `times` reads of a body with EIO. Headers are read byte by byte and stay readable.
+async function failingBody<T>(file: string, times: number, run: () => Promise<T>) {
+  const read = fs.readSync, open = fs.openSync;
+  const opened = new Set<number>();
+  let failed = 0;
+  const opens = vi.spyOn(fs, "openSync").mockImplementation(((...args: Parameters<typeof open>) => {
+    const fd = open(...args);
+    if (args[0] === file) opened.add(fd);
+    else opened.delete(fd);
+    return fd;
+  }) as typeof open);
+  const reads = vi.spyOn(fs, "readSync").mockImplementation(((...args: unknown[]) => {
+    if (opened.has(args[0] as number) && args[3] !== 1 && failed < times) {
+      failed++;
+      throw Object.assign(new Error("EIO: i/o error, read"), { code: "EIO" });
+    }
+    return (read as (...a: unknown[]) => number)(...args);
+  }) as typeof read);
+  try {
+    return { out: await run(), failed };
+  } finally {
+    opens.mockRestore();
+    reads.mockRestore();
+  }
+}
+
+it.each([
+  ["required group", judge("strict"), undefined],
+  ["directive", answer(/^(Implement features here|Write regression)/), ["make"]],
+] as const)("#598 rejudges a %s whose body could not be read only once", async (_name, invoke, names) => {
+  const item = find("same-unit/without-skill");
+  const explicit = names && [...names];
+  const file = path.join(hostSkill(".agents", "make", "Implement features here", "Work in small steps."), "SKILL.md");
+  const { out: first, failed } = await failingBody(file, 1, () => select(item, invoke, { explicit }));
+  expect(failed).toBe(1);
+  expect(first.notes).toContain("unavailable: make");
+  expect(first.failure).toContain("載入失敗");
+  const again = await select(item, invoke, { explicit, previous: first.block });
+  expect(again.calls).toBeGreaterThan(0);
+  expect(again.failure).toBeUndefined();
+  expect(again.sources.map((s) => s.id)).toContain("skill:make");
+});
+
+it("#598 stays quiet while the reason for an unreadable or oversized body still holds", async () => {
+  const item = find("same-unit/without-skill");
+  const write = (body: string) => path.join(hostSkill(".agents", "make", "Implement features here", body), "SKILL.md");
+  // Unreadable until repaired, with the same file throughout.
+  const file = write("Work in small steps.");
+  const first = (await failingBody(file, Infinity, () => select(item, judge("strict")))).out;
+  expect(first.block).toBeTruthy();
+  expect((await failingBody(file, Infinity, () => select(item, judge("strict"), { previous: first.block }))).out.calls).toBe(0);
+  expect((await select(item, judge("strict"), { previous: first.block })).failure).toBeUndefined();
+  // One failed read does not matter when the file is refused anyway.
+  write("x".repeat(20000));
+  const large = (await failingBody(file, 1, () => select(item, judge("strict")))).out;
+  expect(large.block).toBeTruthy();
+  expect((await select(item, judge("strict"), { previous: large.block })).calls).toBe(0);
+});
+
 it.each([
   ["too large", "---\nname: make\ndescription: Implement features here\n---\n" + "x".repeat(20000)],
   ["summarized differently in full", "Implement features here\nand more"],

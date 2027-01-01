@@ -69,10 +69,13 @@ const bodyOf = (text: string) => text.trim().replace(/^---[ \t]*\r?\n[\s\S]*?\r?
 // Everything about one chosen Skill that semanticRuntimeSkills reads to load or refuse it. Undefined
 // when it cannot be compared in full. Pin what its resolver returns instead of repeating its rules:
 // the folder is rendered into the prompt and counts toward the budget, and the header that was
-// judged must still equal the file.
-function repairEvidence(header: ResolvedSkill, root: SkillRoot, injected: readonly string[]) {
+// judged must still equal the file. unavailable says that the loader just refused it as such. This
+// is a second read, so if it shows no cause for that, the cause has passed and nothing may be pinned.
+function repairEvidence(header: ResolvedSkill, root: SkillRoot, injected: readonly string[], unavailable: boolean) {
   // Resolve without the lists that would repeat the loader's warnings.
   const skill = resolveSkills([header.name], [{ ...root, warnings: undefined, denied: undefined }]).found[0];
+  const judged = (s: ResolvedSkill) => JSON.stringify([s.summary, s.portable, s.keywords]);
+  if (unavailable && skill && !skill.truncated && judged(skill) === judged(header)) return;
   const body = bodyOf(skill?.text ?? "");
   const files: unknown[] = [];
   // Only a portable Skill is refused for its dependencies.
@@ -310,7 +313,7 @@ export async function prepareSemanticMethods(
     for (const [i, header] of prefix.entries()) {
       if (!names.has(header.name)) continue;
       const root = roots.find((r) => r.dir === path.dirname(header.dir));
-      const evidence = i < 128 && root && settled(header) && repairEvidence(header, root, retry?.injected ?? []);
+      const evidence = i < 128 && root && settled(header) && repairEvidence(header, root, retry?.injected ?? [], notes.includes("unavailable: " + header.name));
       if (!evidence) return;
       positions |= 1n << BigInt(i);
       files.push([header.name, evidence]);

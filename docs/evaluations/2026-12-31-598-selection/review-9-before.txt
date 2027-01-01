@@ -1,0 +1,28 @@
+
+ RUN  v4.1.12 <repo>
+
+ ❯ test/selection-598.test.ts (51 tests | 2 failed | 29 skipped) 313ms
+   × #598 rejudges a required group whose body could not be read only once 8ms
+   × #598 rejudges a directive whose body could not be read only once 2ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  test/selection-598.test.ts > #598 rejudges a required group whose body could not be read only once
+ FAIL  test/selection-598.test.ts > #598 rejudges a directive whose body could not be read only once
+AssertionError: expected 0 to be greater than 0
+ ❯ test/selection-598.test.ts:670:23
+    668|   expect(first.failure).toContain("載入失敗");
+    669|   const again = await select(item, invoke, { explicit, previous: first…
+    670|   expect(again.calls).toBeGreaterThan(0);
+       |                       ^
+    671|   expect(again.failure).toBeUndefined();
+    672|   expect(again.sources.map((s) => s.id)).toContain("skill:make");
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  2 failed | 20 passed | 29 skipped (51)
+   Start at  10:51:53
+   Duration  1.00s (transform 467ms, setup 0ms, import 625ms, tests 313ms, environment 0ms)
+

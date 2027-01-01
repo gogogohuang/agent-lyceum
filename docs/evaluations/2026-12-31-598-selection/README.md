@@ -73,7 +73,7 @@ Host 於 2026-12-31 23:26（台北時間）完成，Runtime 為 Codex。修前�
 
 ### 這次重播的限制
 
-- 修後測的是 4f32c664。之後的 78bc2941 只改變載入失敗後的受阻鍵與續跑比對，Solo 的指令、回覆格式與首次判定不變，但沒有用真實模型另外重跑。再之後的「提示正文的比對」與「載入條件逐項對照」兩次修正也只影響續跑比對，同樣沒有另外用真實模型重跑。
+- 修後測的是 4f32c664。之後的 78bc2941 只改變載入失敗後的受阻鍵與續跑比對，Solo 的指令、回覆格式與首次判定不變，但沒有用真實模型另外重跑。再之後的「提示正文的比對」、「載入條件逐項對照」與「一次性讀取失敗」三次修正也只影響續跑比對，同樣沒有另外用真實模型重跑。
 - 案例是合成的，每組只有 3 個樣本，不能代表實際發生率。
 - 只測 Codex，沒有測 Claude Code。Host 提供的資料沒有列出模型名稱與版本。
 - 重播只到 Solo 實作前的選取，不證明後續實作或交付成功。
@@ -119,7 +119,7 @@ node scripts/real-runtime/selection-598.mjs --runtime codex --runs 3 --allow-mod
 SELECTION_598_REPORT=1 npx vitest run test/selection-598.test.ts
 ```
 
-`before.txt` 是修改 `src` 前的輸出（11 項中 7 項失敗），`after.txt` 是目前版本的輸出（48 項通過）。首次修正後曾以當時的測試檔在 9c36dd14 重跑，逐組次數與 `before.txt` 相同。之後判定者、案例與預期值都沒有修改。
+`before.txt` 是修改 `src` 前的輸出（11 項中 7 項失敗），`after.txt` 是目前版本的輸出（51 項通過）。首次修正後曾以當時的測試檔在 9c36dd14 重跑，逐組次數與 `before.txt` 相同。之後判定者、案例與預期值都沒有修改。
 
 ## 獨審第 1 輪修正
 
@@ -184,6 +184,7 @@ SELECTION_598_REPORT=1 npx vitest run test/selection-598.test.ts
 以下情況無法在續跑時確認是否已修復，因此不留受阻鍵，每次續跑都重新判定：
 
 - 失敗方法排在第 128 個候選之後。
+- 載入端判為 `unavailable`，但計算證據時重讀已看不出拒絕原因，例如一次性的讀取錯誤。
 - 失敗方法或已載入的相關方法，其檔案或目錄在載入開始後才改變，或無法讀取狀態。
 - 相依檔案超過 128 個、含連結或特殊檔案、單檔超過 1 MiB，或無法讀取。
 
@@ -214,7 +215,7 @@ SELECTION_598_REPORT=1 npx vitest run test/selection-598.test.ts
 | 載入端的條件 | 使用的輸入 | 受阻鍵的部分 | 測試 |
 | --- | --- | --- | --- |
 | 沒有選到，或名稱已在提示中（略過） | 候選、`loaded`、指定名稱 | 輸入 | `keeps a load failure of a … quiet` |
-| `unavailable`：找不到、不安全或無法讀取 | 根目錄、實體路徑、存取政策、SKILL.md | 找不到候選時輸入會改變，其餘在證據（解析結果，無結果記為 null） | 沒有逐一測試各種讀取錯誤。共用的解析結果由下兩列測試 |
+| `unavailable`：找不到、不安全或無法讀取 | 根目錄、實體路徑、存取政策、SKILL.md | 找不到候選時輸入會改變，其餘在證據（解析結果，無結果記為 null）。重讀已成功時不留鍵 | `rejudges a … whose body could not be read only once`、`stays quiet while the reason for an unreadable or oversized body still holds`。以 EIO 代表讀取錯誤，其他錯誤碼走同一路徑 |
 | `unavailable`：超過 16 KiB 被截斷 | 正文 | 證據（解析結果） | `rejudges an unavailable method that was too large` |
 | `unavailable`：摘要、`portable` 或 `keywords` 與標頭不同 | 選取當時的標頭、完整檔案 | 輸入（摘要）與證據（標頭、解析結果） | `… summarized differently in full`、`… an edit made while the model was answering` |
 | `unavailable`：`gate` 拒絕 | 計畫排除的檔案、`noDiff`、`needsDiff`、指定名稱 | 輸入（被排除者不在候選）與證據（標頭） | 沒有專屬測試。選取時已用同一規則過濾，只有標頭在等待期間改變才會走到，由上一列的情境代表 |
@@ -233,10 +234,20 @@ SELECTION_598_REPORT=1 npx vitest run test/selection-598.test.ts
 
 - 路徑只要改變就重新判定，不計算新路徑是否真的較短。
 - 檔案在載入開始後改變時不留受阻鍵，下次續跑一定重新判定，見 `keeps no key when a method changes between the load and the comparison`。這項檢查依檔案系統的變更時間，時鐘不一致時可能判斷錯誤。
+- 證據來自載入後的第二次讀取。載入端判為 `unavailable` 而重讀找不到原因時不留受阻鍵，見「一次性讀取失敗」。
 - 模型選取的順序在續跑時未知。它是模型的回覆，不是使用者能修復的輸入，輸入不變時仍為零模型呼叫。
 - 載入規則本身寫在程式裡。日後修改 `src/runtime-skills.ts` 的規則時，須一併提高 `SELECTION_RULES`，舊受阻紀錄才會重新判定。
 
 2be97127 留下的載入失敗紀錄會重新判定一次，見 `rejudges a load failure recorded with older evidence once`。只改或移動無關且未選取的 Skill，而候選順序不變時，仍為零模型呼叫，也不開啟其正文。
+
+## 一次性讀取失敗
+
+`review-9-before.txt` 是補測後、尚未修改 `src` 時的輸出（選取執行的 22 項中 2 項失敗）。修正後逐組次數、Solo 的首次判定、指令與診斷不變，規則版本仍為 4。
+
+- 載入端讀取正文時若遇到一次性錯誤，會判為 `unavailable`。受阻鍵的證據來自第二次讀取，此時已經成功，檔案的變更時間也沒有改變，受阻鍵因此保存了正常檔案的證據，續跑一直沿用受阻結果。
+- 現在會核對重讀結果能否解釋拒絕：仍讀不到、仍被截斷，或摘要、`portable`、`keywords` 仍與標頭不同。都不符合時不留受阻鍵，下次續跑重新判定。
+- 原因仍成立時照常保留受阻鍵，續跑為零模型呼叫。
+- 其他拒絕原因（相依未驗證、版本不符、內容重複、超出預算）都發生在正文讀取成功之後。重讀若失敗，證據會記為 null，檔案恢復可讀後就會重新判定。
 
 ## 已知限制
 
