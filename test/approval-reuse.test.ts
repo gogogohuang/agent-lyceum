@@ -82,3 +82,12 @@ it("starts and verifies three successive Runs with distinct pins and unchanged .
     expect(state.verify?.at(-1)?.passed).toBe(true);
   }
 }, 60000);
+
+it("rejects unknown roles and non-string values in registration models", () => {
+  const config = path.join(projectPaths(home, "demo").root, "registration.json");
+  const record = JSON.parse(fs.readFileSync(config, "utf8"));
+  for (const models of [{ extra: "gpt-custom" }, { developer: 1 }]) {
+    fs.writeFileSync(config, JSON.stringify({ ...record, models }));
+    expect(() => registrationForUpdate(home, "demo")).toThrow(/extra|developer/);
+  }
+});

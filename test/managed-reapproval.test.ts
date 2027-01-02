@@ -4,6 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { git, initGitRepo } from "./helpers.js";
+import { projectPaths } from "../src/paths.js";
 import { projectForRun, resolveProject } from "../src/config.js";
 import { acquireProjectLock, listRunLocks } from "../src/project-lock.js";
 import { applySimplePreset, detectEnvironment, planSimplePreset } from "../src/simple-preset.js";
@@ -169,6 +171,7 @@ it("refuses a stale update after another writer wins and keeps an exact C2 retry
 });
 
 it("rejects unsafe lock state and revoked runtime access without changing registration or trust", async () => {
+  customProject("gpt-custom");
   const { root: project, config, plan } = await pending();
   const original = read(config);
   const locks = path.join(project, "locks");
@@ -301,6 +304,7 @@ it("reuses unchanged verification at new Run planning and records its source", a
 });
 
 it.each([{ pretest: "first" }, { posttest: "last" }, { "type-check": "tsc" }, { test: "different" }])("prompts for changed verification %j", async change => {
+  customProject("gpt-custom");
   const { config } = await changed({ test: "test" }, { test: "test", ...change });
   const before = read(config);
   expect(() => planWorkspace(resolveProject(home, "demo"))).toThrow(/approval required.*Previous:.*New:/);
@@ -356,6 +360,7 @@ it("serializes concurrent new plans and rejects a stale writer after atomic repl
 });
 
 it("never treats an unreadable source .npmrc as absent", async () => {
+  customProject("gpt-custom");
   const { config } = await pending();
   const original = read(config);
   fs.writeFileSync(path.join(root, "unreadable"), "");
@@ -369,4 +374,151 @@ it.each([{ "type-check": "extra" }, { pretest: 42 }])("refuses a shadowed type-c
   const original = read(config);
   expect(() => planWorkspace(resolveProject(home, "demo"))).toThrow(/approval required/);
   expect(read(config)).toBe(original);
+});
+
+function customProject(model: string) {
+  const file = projectPaths(home, "demo").config;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const role = (id: string, runtime: string) => ({ runtime, agent_md: path.resolve("defaults", id, "AGENT.md"), can_edit_agent_md: false });
+  fs.writeFileSync(file, JSON.stringify({ agents: {
+    developer: { ...role("developer", "codex"), resume: true, can_message: ["coordinator"], model },
+    coordinator: { ...role("coordinator", "codex"), resume: true, can_message: "all" },
+    inspector: { ...role("inspector", "claude-code"), can_message: ["coordinator"] },
+  }, reviewers: { reviewer: role("reviewer", "claude-code") },
+    solo: { default_agent: "developer", pipeline: { enabled: true, reviewer: "reviewer" } } }));
+}
+
+it("plans C2 without additional approval for the same registered developer model", async () => {
+  customProject("gpt-custom");
+  const { config } = applySimplePreset(planSimplePreset(await detect(), { ...options, approveLocalCommit: c1 }));
+  const before = resolveProject(home, "demo");
+  head(c2);
+  expect(planWorkspace(resolveProject(home, "demo")).baseSha).toBe(c2);
+  expect(JSON.parse(read(config))).toMatchObject({ approval: { commit: c2 }, reuse: { sourceCommit: c1 },
+    models: { developer: "gpt-custom" } });
+  const after = resolveProject(home, "demo");
+  expect(after.agents.developer!.model).toBe("gpt-custom");
+  expect(after.pipeline).toEqual(before.pipeline);
+});
+
+it("preserves approved models over code commits and removal but stops for a committed .npmrc change", async () => {
+  fs.renameSync(path.join(root, "git"), path.join(root, "unused-git"));
+  initGitRepo(repo, { "package.json": read(path.join(repo, "package.json")), "index.js": "1" });
+  const sha = () => git(repo, "rev-parse", "HEAD");
+  customProject("gpt-custom");
+  const file = projectPaths(home, "demo").config;
+  const settings = JSON.parse(read(file));
+  settings.agents.coordinator.model = "gpt-other";
+  settings.agents.inspector.model = "sonnet";
+  settings.reviewers.reviewer.model = "opus";
+  fs.writeFileSync(file, JSON.stringify(settings));
+  const { config } = applySimplePreset(planSimplePreset(await detect(), { ...options, approveLocalCommit: sha() }));
+  const models = { developer: "gpt-custom", coordinator: "gpt-other", inspector: "sonnet", reviewer: "opus" };
+  for (const change of ["2", "3", "4"]) {
+    const sourceCommit = sha();
+    fs.writeFileSync(path.join(repo, "index.js"), change);
+    git(repo, "commit", "-am", change);
+    if (change === "4") {
+      delete settings.agents.developer.model;
+      fs.writeFileSync(file, JSON.stringify(settings));
+    }
+    expect(planWorkspace(resolveProject(home, "demo")).baseSha).toBe(sha());
+    expect(JSON.parse(read(config))).toMatchObject({ models, approval: { commit: sha() }, reuse: { sourceCommit } });
+  }
+  const before = read(config);
+  fs.writeFileSync(path.join(repo, ".npmrc"), "audit=false\n");
+  git(repo, "add", ".npmrc");
+  git(repo, "commit", "-m", "npm config");
+  expect(() => planWorkspace(resolveProject(home, "demo"))).toThrow(/approval required.*npmrc.*Previous:.*New:/);
+  expect(read(config)).toBe(before);
+}, 60000);
+
+it.each([undefined, "gpt-old"])("renews model snapshot %s only with explicit consent and rechecks it before replacement", async old => {
+  if (old) customProject(old);
+  const { config } = applySimplePreset(planSimplePreset(await detect(), { ...options, approveLocalCommit: c1 }));
+  const before = read(config);
+  if (!old) expect(JSON.parse(before)).not.toHaveProperty("models");
+  head(c2);
+  customProject("gpt-new");
+  expect(() => planWorkspace(resolveProject(home, "demo"))).toThrow("agents.developer.model");
+  const d = await detect();
+  expect(planSimplePreset(d, options)).toMatchObject({ error: { code: "consent_required" },
+    previousModels: old ? { developer: old } : {}, models: { developer: "gpt-new" } });
+  const approved = { ...options, approveLocalCommit: c2 };
+  const plan = planSimplePreset(d, approved);
+  customProject("gpt-changed");
+  expect(() => applySimplePreset(plan)).toThrow("models changed");
+  customProject("gpt-new");
+  const close = fs.closeSync;
+  const spy = vi.spyOn(fs, "closeSync").mockImplementation(fd => {
+    close(fd);
+    if (fs.readdirSync(path.dirname(config)).some(f => f.startsWith(".registration-"))) {
+      spy.mockRestore();
+      customProject("gpt-changed");
+    }
+  });
+  try { expect(() => applySimplePreset(plan)).toThrow("models changed"); }
+  finally { spy.mockRestore(); }
+  expect(read(config)).toBe(before);
+  customProject("gpt-new");
+  expect(applySimplePreset(plan).updated).toBe(true);
+  expect(JSON.parse(read(config)).models).toEqual({ developer: "gpt-new" });
+  expect(applySimplePreset(planSimplePreset(d, approved)).reused).toBe(true);
+  const historical = newRunState({ project: "demo", run_id: "old", workspace_mode: "worktree", lead_workspace: true, base_sha: c1, base_ref: c1 });
+  expect(planWorkspace(resolveProject(home, "demo"), { ...historical, local_approval: JSON.parse(before).approval.digest }).baseSha).toBe(c1);
+  head(c1);
+  expect(planWorkspace(resolveProject(home, "demo")).baseSha).toBe(c1);
+  expect(JSON.parse(read(config)).reuse.sourceCommit).toBe(c2);
+});
+
+it("keeps all other managed fields protected even with a matching model", async () => {
+  customProject("gpt-custom");
+  const { config, d } = await pending();
+  const before = read(config);
+  const file = projectPaths(home, "demo").config;
+  const original = read(file);
+  const changes = {
+    "agents.developer.runtime": "claude-code", "agents.developer.provider": "other",
+    "agents.developer.effort": "medium", "agents.developer.agent_md": undefined,
+    "agents.developer.sandbox": { write: ["/tmp/extra"] }, "agents.developer.allow_web": "search",
+    "agents.developer.allow_mcp": ["mcp__test__tool"], "agents.developer.fallback": [{ model: "gpt-other" }],
+    "agents.extra": { model: "gpt-custom" }, "agents.developer.unknown": true,
+    "reviewers.reviewer.runtime": "codex", "solo.pipeline.enabled": false, "model_tiers": { codex: ["gpt-custom"] },
+  };
+  for (const [field, value] of Object.entries(changes)) {
+    const settings = JSON.parse(original);
+    const keys = field.split(".");
+    const key = keys.pop()!;
+    keys.reduce((parent, name) => parent[name], settings)[key] = value;
+    fs.writeFileSync(file, JSON.stringify(settings));
+    for (const approveLocalCommit of [undefined, c2]) {
+      const error = planSimplePreset(d, { ...options, approveLocalCommit }).error;
+      expect(error?.code, field).toBe("ambiguous_project");
+      expect(error?.message, field).toContain(field.split(".").at(-1));
+    }
+    expect(() => planWorkspace(resolveProject(home, "demo"))).toThrow(field.split(".").at(-1)!);
+    expect(read(config)).toBe(before);
+  }
+});
+
+it("names reviewer model drift and renews only the snapshot at the same SHA", async () => {
+  customProject("gpt-custom");
+  const file = projectPaths(home, "demo").config;
+  const settings = JSON.parse(read(file));
+  settings.reviewers.reviewer.model = "opus";
+  fs.writeFileSync(file, JSON.stringify(settings));
+  const approved = { ...options, approveLocalCommit: c1 };
+  const { config } = applySimplePreset(planSimplePreset(await detect(), approved));
+  const before = JSON.parse(read(config));
+  settings.reviewers.reviewer.model = "sonnet";
+  fs.writeFileSync(file, JSON.stringify(settings));
+  head(c2);
+  expect(() => planWorkspace(resolveProject(home, "demo"))).toThrow("reviewers.reviewer.model");
+  expect(JSON.parse(read(config))).toEqual(before);
+  head(c1);
+  const d = await detect();
+  expect(planSimplePreset(d, options)).toMatchObject({ error: { code: "consent_required" },
+    previousModels: { reviewer: "opus" }, models: { reviewer: "sonnet" } });
+  expect(applySimplePreset(planSimplePreset(d, approved)).updated).toBe(true);
+  expect(JSON.parse(read(config))).toEqual({ ...before, models: { ...before.models, reviewer: "sonnet" } });
 });

@@ -189,6 +189,29 @@ export function loadProjectRaw(home: string, name: string) {
   return loadProjectSettings(home, name).raw;
 }
 
+const ApprovalModels = z.object({
+  developer: z.string(), coordinator: z.string(), inspector: z.string(), reviewer: z.string(),
+}).partial().strict();
+export type ApprovalModels = z.infer<typeof ApprovalModels>;
+const modelRoles = ApprovalModels.keyof().options;
+
+function projectModels(settings: Pick<z.infer<typeof ProjectConfig>, "agents" | "reviewers">) {
+  const models: ApprovalModels = {};
+  for (const role of modelRoles) {
+    const model = (role === "reviewer" ? settings.reviewers : settings.agents)?.[role]?.model;
+    if (model !== undefined) models[role] = model;
+  }
+  return models;
+}
+
+// Before registration there is no preset to merge. Read only project role settings.
+export function initialApprovalModels(home: string, name: string) {
+  const file = projectPaths(home, name).config;
+  return fs.existsSync(file)
+    ? projectModels(readYaml(file, ProjectConfig.pick({ agents: true, reviewers: true }).strip(), "Project settings"))
+    : {};
+}
+
 export function readRegistration(home: string, name: string) {
   const registration = path.join(projectPaths(home, name).root, "registration.json");
   if (!fs.existsSync(registration)) throw new ConfigError(`Project "${name}" config not found: missing v1 registration`);
@@ -201,7 +224,7 @@ export function readRegistration(home: string, name: string) {
   };
   return z.discriminatedUnion("version", [
     z.object({ version: z.literal(1), ...registrationFields }).strict(),
-    z.object({ version: z.literal(2), ...registrationFields, reuse: z.object({
+    z.object({ version: z.literal(2), ...registrationFields, models: ApprovalModels.optional(), reuse: z.object({
       sourceCommit: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/),
       reason: z.literal("unchanged_commands_hooks_npmrc"),
       node: z.string(), npm: z.string(), dependencies: z.enum(["available", "missing", "unknown"]),
@@ -218,6 +241,11 @@ export function registrationForUpdate(home: string, name: string, commands?: App
   return loadProjectSettings(home, name, { commands }).record;
 }
 
+export function settingsForReapproval(home: string, name: string, commands: ApprovalCommands) {
+  const { record, raw } = loadProjectSettings(home, name, { commands, allowModelChanges: true });
+  return { models: projectModels(raw), previousModels: record.version === 2 ? record.models ?? {} : {} };
+}
+
 function changedField(field: string, actual: unknown, expected: unknown): string {
   if (actual && expected && typeof actual === "object" && typeof expected === "object") {
     for (const key of new Set([...Object.keys(actual), ...Object.keys(expected)])) {
@@ -228,7 +256,7 @@ function changedField(field: string, actual: unknown, expected: unknown): string
   return field;
 }
 
-function loadProjectSettings(home: string, name: string, updating?: { commands?: ApprovalCommands }) {
+function loadProjectSettings(home: string, name: string, updating?: { commands?: ApprovalCommands; allowModelChanges?: boolean }) {
   const file = projectPaths(home, name).config;
   const record = readRegistration(home, name);
   const personaSources = new Map<string, SourceInfo>();
@@ -264,6 +292,16 @@ function loadProjectSettings(home: string, name: string, updating?: { commands?:
   if (updating) {
     const base = ProjectConfig.parse(preset);
     const actual = parsed.data;
+    // Extend only existing preset roles. Missing models still use the preset.
+    const models = projectModels(actual);
+    for (const role of modelRoles) {
+      const model = models[role];
+      if (model === undefined) continue;
+      const expected = (role === "reviewer" ? base.reviewers : base.agents)?.[role];
+      if (expected && (updating.allowModelChanges || (record.version === 2 && record.models?.[role] === model))) {
+        expected.model = model;
+      }
+    }
     const changed = (field: string) => { throw new ConfigError("project.yaml changes managed approval field " + field); };
     for (const key of ["agents", "reviewers", "team", "solo", "verify", "model_tiers"] as const) {
       if (!isDeepStrictEqual(actual[key], base[key])) changed(changedField(key, actual[key], base[key]));
