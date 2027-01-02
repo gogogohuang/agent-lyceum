@@ -159,7 +159,7 @@ async function hostTask(input, file, ctx, place, members, agent) {
     // document determines whether plain input would drop existing limits.
     const previous = ctx.run_id ? await priorIntent(ctx) : null;
     if (!previous && !input?.text.includes("##")) return input;
-    const { readHostIntent } = await import("./intent-source.mjs");
+    const { readHostIntent, location } = await import("./intent-source.mjs");
     const root = input ? readHostIntent(input.text, previous) : previous;
     if (input?.policy && (root ? !root.authority.sources.some(s => s.id === input.source) : input.source !== "task"))
       refuse("task_incomplete", "Unknown review policy source.");
@@ -184,7 +184,7 @@ async function hostTask(input, file, ctx, place, members, agent) {
       // Do not echo the task, the invalid role, configuration paths or runtime details.
       const candidates = [...roles].filter(name => (!agent || name === agent) &&
         /^[a-zA-Z0-9_-]+$/.test(name) && !SECRETS.some(re => re.test(name))).map(name => ({ agent: name }));
-      refuse("task_incomplete", `Intent contract.units[${mismatch}].role must exactly match ${expected}.`, {
+      refuse("task_incomplete", `Intent ${location("units", mismatch, root.intent.contract.units[mismatch].id)}.role must exactly match ${expected}.`, {
         candidates,
         next: [ctx.run_id
           ? "Check the original Run roster and saved assignments. Preserve the Run ID and all previous restrictions. Stop if they conflict."
@@ -217,7 +217,10 @@ async function hostTask(input, file, ctx, place, members, agent) {
     return { text, content, readOnly: root.authority.readOnly };
   } catch (error) {
     if (error instanceof Refusal) throw error;
-    refuse("task_incomplete", "Cannot verify Intent and Intent Authority against the original scope.", {
+    const intent = await import("./intent-source.mjs").catch(() => null);
+    const message = intent && error instanceof intent.IntentError
+      ? error.message : "Cannot verify Intent and Intent Authority against the original scope.";
+    refuse("task_incomplete", message, {
       next: ["Rebuild the Host task from trusted sources and the same run’s prior revision. Preserve all restrictions."],
     });
   }

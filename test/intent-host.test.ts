@@ -202,7 +202,7 @@ it("keeps Team verification with its own role and no write paths", () => {
   expect(parsed).toMatchObject({ kind: "root", intent: { contract: { units: [f.unit, verify] } } });
 });
 
-function hostGrant(value: string, excluded: string, expand = false) {
+function grantFixture(value: string, excluded: string, expand = false) {
   const f = fixture(expand ? 2 : 1);
   const text = "Change " + value;
   const decision = "User confirmed: also change src/b.ts";
@@ -227,7 +227,11 @@ function hostGrant(value: string, excluded: string, expand = false) {
     targets.push({ unitId: "b", pathId: "b", action: "write-product", sourceId: s.id, version: s.version, quote: decision });
   }
   Object.assign(f.authority, { targets });
-  return f.task();
+  return { ...f, target: targets[0]! };
+}
+
+function hostGrant(value: string, excluded: string, expand = false) {
+  return grantFixture(value, excluded, expand).task();
 }
 
 it.each([["src/latest.ts", "test"], ["src/docs-loader.ts", "docs"]])("launches a disjoint target %s", (value, excluded) => {
@@ -316,4 +320,41 @@ it("validates the Host policy source and preserves original authority", () => {
   const sent = String(box.runs()[0]!.received);
   expect(taskPolicy(sent)).toBe("required");
   expect(parseTaskIntent(sent, f.authority).kind).toBe("root");
+});
+
+it.each([
+  ["path absent", f => { f.target.quote = "Change"; }, /path a.*quote/],
+  ["role", f => { f.unit.role = "other"; }, /unit u.*role.*match/],
+  ["action", f => { f.unit.action = "write-test"; }, /unit u.*action.*denied/],
+  ["target action", f => { f.target.action = "read"; }, /unit u.*path a.*action/],
+  ["source version", f => { f.contract.sources[0]!.version = "wrong"; }, /path a.*version/],
+  ["target version", f => { f.target.version = "wrong"; }, /path a.*version/],
+  ["missing pathIds", f => { Reflect.deleteProperty(f.unit, "pathIds"); }, /unit u.*missing.*pathIds/],
+  ["missing target pathId", f => { Reflect.deleteProperty(f.target, "pathId"); }, /unit u.*missing.*pathId/],
+  ["missing field", f => { Reflect.deleteProperty(f.unit, "phase"); }, /unit u.*missing.*phase/],
+  ["extra field", f => { Object.assign(f.contract.paths[0]!, { "/Users/private": 1 }); }, /path a.*unexpected/],
+] as [string, (f: ReturnType<typeof grantFixture>) => void, RegExp][])("explains the rejected Intent rule for %s", (_, change, rule) => {
+  const f = grantFixture("src/a.ts", "test");
+  change(f);
+  const { error } = send(f.task());
+  expect(error?.code).toBe("task_incomplete");
+  expect(error?.message).toMatch(rule);
+  expect(JSON.stringify(error)).not.toMatch(/Change src|src\/a\.ts|Users|wrong/);
+  expect(box.starts()).toEqual([]);
+});
+
+it("uses an indexed Intent location for private IDs and hides unknown keys and parser excerpts", () => {
+  const f = fixture();
+  f.unit.id = "/Users/private/key";
+  Object.assign(f.unit, { ["ghp_" + "x".repeat(36)]: true });
+  // Exercise the decoded object, beyond the raw task's credential and home path checks.
+  const task = f.task().replace("/Users", "\\u002fUsers").replace("ghp_", "\\u0067hp_");
+  const { error } = send(task);
+  expect(error?.message).toMatch(/units\[0\].*unexpected/);
+  for (const failure of [error, send(task.replace('"request":', '"request":privateData')).error]) {
+    expect(failure?.code).toBe("task_incomplete");
+    expect(JSON.stringify(failure)).not.toContain(request);
+    expect(JSON.stringify(failure)).not.toMatch(/private|ghp_|Users/);
+  }
+  expect(box.starts()).toEqual([]);
 });
